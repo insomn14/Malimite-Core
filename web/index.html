@@ -1427,6 +1427,19 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .cm-adv summary{cursor:pointer;font-size:.82rem;font-weight:650;padding:.55rem 0}
 .cm-adv-body{display:flex;flex-direction:column;gap:.75rem;padding:.2rem 0 .8rem}
 .cm-foot{display:flex;justify-content:flex-end;gap:.5rem;padding:.8rem 1.4rem 1.1rem;border-top:1px solid var(--border)}
+/* In-app confirm / prompt / alert dialog (replaces the browser's native ones) */
+.ui-dlg-ov{z-index:400}
+.ui-dlg{width:min(440px,100%)}
+.ui-dlg-body{display:flex;gap:.9rem;padding:1.3rem 1.4rem 1rem}
+.ui-dlg-ico{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent-s,#eef2ff);color:var(--accent)}
+.ui-dlg-ico.danger{background:#fee2e2;color:var(--red)}
+.ui-dlg-ico svg{width:18px;height:18px}
+.ui-dlg-txt{min-width:0;flex:1}
+.ui-dlg-txt h3{margin:.1rem 0 .3rem;font-size:1.05rem}
+.ui-dlg-txt p{margin:0;font-size:.85rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.ui-dlg-txt .ctl{width:100%;margin-top:.7rem}
+.ui-dlg-err{margin-top:.35rem;font-size:.74rem;color:#b91c1c}
+.btn.btn-danger-solid{background:var(--red);color:#fff}.btn.btn-danger-solid:hover{filter:brightness(.92)}
 @media(max-width:600px){.cfgp-grid{grid-template-columns:1fr}}
 </style>
 <!-- Vendored, self-hosted (not a CDN) so Decompiled › Functions' syntax highlighting works offline — see THIRD_PARTY_NOTICES.md -->
@@ -1805,7 +1818,7 @@ document.addEventListener('click', async ev => {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (e) {
     if (popup) popup.close();
-    alert('Download failed: ' + (e.message || e));
+    uiAlert('Download failed: ' + (e.message || e));
   }
 });
 
@@ -2354,7 +2367,7 @@ route('home', async function() {
       const msg = `“${file.name}” is not a supported package. Choose an .apk, .ipa or .xapk file.`;
       const err = document.getElementById('drop-error');
       if (err) { err.innerHTML = ico('alert') + `<span>${esc(msg)}</span>`; err.hidden = false; }
-      else alert(msg);
+      else uiAlert(msg);
       return;
     }
     pendingFile = file;
@@ -2415,7 +2428,7 @@ route('home', async function() {
 
   function showRunError(msg) {
     const box = $('#run-error');
-    if (!box) { alert(msg); return; }
+    if (!box) { uiAlert(msg); return; }
     box.textContent = msg;
     box.hidden = !msg;
   }
@@ -2423,7 +2436,7 @@ route('home', async function() {
   async function doUpload(file) {
     showRunError('');
     const dup = duplicateScan();
-    if (dup && !confirm('A scan of this file is already ' + dup.state + '. Running another one now can starve both scans and produce an incomplete result. Continue anyway?')) return;
+    if (dup && !await uiConfirm('A scan of this file is already ' + dup.state + '. Running another one now can starve both scans and produce an incomplete result.', {title: 'Scan already in progress', confirmLabel: 'Run anyway'})) return;
     const mode = $('#llm-mode').value;
     if (mode === 'offensive' && !$('#llm-enabled')?.checked) { if ($('#llm-enabled')) { $('#llm-enabled').checked = true; onLlmToggle(true); } }
     const llmOn = !!$('#llm-enabled')?.checked;
@@ -2846,10 +2859,10 @@ route('scans', async function() {
 window.deleteScan = async function(id, ev) {
   ev?.preventDefault();
   ev?.stopPropagation();
-  if (!confirm('Delete this scan? Its results and uploaded package are removed permanently.')) return;
+  if (!await uiConfirm('Its results and uploaded package are removed permanently.', {title: 'Delete this scan?', confirmLabel: 'Delete', danger: true})) return;
   const r = await fetch('/api/v1/scans/'+encodeURIComponent(String(id)), {method:'DELETE', headers: headers()});
   if (!r.ok && r.status !== 404) {
-    alert('Could not delete scan: ' + (((await r.text().catch(() => '')) || r.statusText).slice(0, 200)));
+    uiAlert('Could not delete scan: ' + (((await r.text().catch(() => '')) || r.statusText).slice(0, 200)));
     return;
   }
   _recentDetails.delete(String(id));
@@ -3274,7 +3287,7 @@ window.startClaudeOauthLogin = async function() {
     setTimeout(() => document.getElementById('oauth-paste-code')?.focus(), 50);
   } catch (e) {
     if (popup) popup.close();
-    alert('Could not start Claude login: ' + (e.message || e));
+    uiAlert('Could not start Claude login: ' + (e.message || e));
   }
 };
 
@@ -3429,14 +3442,14 @@ window.testConfigProvider = async function(provider) {
 };
 
 window.deleteConfigProvider = async function(provider) {
-  if (!confirm(`Remove the stored credentials for ${CONFIG_PROVIDER_META[provider]?.name || provider}? Scans/chat will fall back to the server's .env configuration for this provider, if any.`)) return;
+  if (!await uiConfirm(`Scans and chat will fall back to the server's .env configuration for this provider, if any.`, {title: `Remove credentials for ${CONFIG_PROVIDER_META[provider]?.name || provider}?`, confirmLabel: 'Remove', danger: true})) return;
   try {
     await api(`/config/providers/${provider}`, {method: 'DELETE'});
     _configOpenForm = null;
     await fetchConfigProviders();
     render(renderConfigPage(_configCache));
   } catch (e) {
-    alert('Remove failed: ' + (e.message || e));
+    uiAlert('Remove failed: ' + (e.message || e));
   }
 };
 
@@ -3446,7 +3459,7 @@ window.setConfigDefault = async function(provider) {
     await fetchConfigProviders();
     render(renderConfigPage(_configCache));
   } catch (e) {
-    alert('Could not set default: ' + (e.message || e));
+    uiAlert('Could not set default: ' + (e.message || e));
   }
 };
 
@@ -3634,6 +3647,67 @@ function cmBodyHtml(m) {
     + (rest.length ? cmAdv(m, rest.map(field).join('')) : '');
 }
 
+// Promise-based replacements for confirm()/prompt()/alert(): resolves true/false (confirm), the trimmed
+// string or null (input), or undefined (alert). Esc/backdrop cancel; Enter confirms.
+function uiDialog(o) {
+  return new Promise(resolve => {
+    const prev = document.activeElement;
+    const uid = 'ui-dlg-' + Math.random().toString(36).slice(2, 7);
+    const ov = document.createElement('div');
+    ov.className = 'ae-overlay ui-dlg-ov';
+    ov.innerHTML = `
+      <div class="cm-modal ui-dlg" role="alertdialog" aria-modal="true" aria-labelledby="${uid}-t" aria-describedby="${uid}-m">
+        <div class="ui-dlg-body">
+          <div class="ui-dlg-ico${o.danger ? ' danger' : ''}">${ico(o.danger ? 'trash' : (o.alert ? 'alert' : 'info'))}</div>
+          <div class="ui-dlg-txt">
+            <h3 id="${uid}-t">${esc(o.title || '')}</h3>
+            <p id="${uid}-m">${esc(o.message || '')}</p>
+            ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/><div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
+          </div>
+        </div>
+        <div class="cm-foot">
+          ${o.alert ? '' : `<button type="button" class="btn btn-outline" data-r="cancel">${esc(o.cancelLabel || 'Cancel')}</button>`}
+          <button type="button" class="btn ${o.danger ? 'btn-danger-solid' : 'btn-primary'}" data-r="ok">${esc(o.confirmLabel || 'OK')}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(ov);
+    const inp = ov.querySelector('input');
+    const done = v => {
+      document.removeEventListener('keydown', onKey, true);
+      ov.remove();
+      try { prev?.focus?.(); } catch (_) {}
+      resolve(v);
+    };
+    const accept = () => {
+      if (!inp) return done(o.alert ? undefined : true);
+      const v = inp.value.trim();
+      if (!v && !o.input.allowEmpty) { document.getElementById(uid + '-e').textContent = 'This field cannot be empty.'; inp.focus(); return; }
+      done(v);
+    };
+    const cancel = () => done(o.alert ? undefined : (inp ? null : false));
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+      else if (e.key === 'Enter' && !(e.target.tagName === 'BUTTON')) { e.preventDefault(); accept(); }
+      else if (e.key === 'Tab') {   // keep focus inside the dialog
+        const f = [...ov.querySelectorAll('input,button')];
+        const i = f.indexOf(document.activeElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+    document.addEventListener('keydown', onKey, true);
+    ov.addEventListener('mousedown', e => { if (e.target === ov) cancel(); });
+    ov.querySelector('[data-r=ok]').onclick = accept;
+    const c = ov.querySelector('[data-r=cancel]'); if (c) c.onclick = cancel;
+    // Destructive prompts start on Cancel so a stray Enter can't delete anything.
+    (inp || (o.danger && c) || ov.querySelector('[data-r=ok]')).focus();
+    if (inp) inp.select();
+  });
+}
+const uiConfirm = (message, o = {}) => uiDialog({title: 'Are you sure?', confirmLabel: 'Confirm', ...o, message});
+const uiPrompt = (title, value, o = {}) => uiDialog({title, input: {value}, confirmLabel: 'Save', ...o});
+const uiAlert = (message, title = 'Something went wrong') => uiDialog({alert: true, title, message});
+
 function renderCustomModal() {
   let ov = document.getElementById('cm-overlay');
   if (!_cm) { ov?.remove(); return; }
@@ -3776,12 +3850,12 @@ window.cmSave = async function(force) {
 };
 
 window.deleteCustomProvider = async function(pid) {
-  if (!confirm(`Remove the custom provider "${pid}"? Scans that used it will need another provider.`)) return;
+  if (!await uiConfirm('Scans that used it will need another provider.', {title: `Remove the custom provider "${pid}"?`, confirmLabel: 'Remove', danger: true})) return;
   try {
     await api(`/config/providers/${encodeURIComponent(pid)}`, {method: 'DELETE'});
     await fetchConfigProviders();
     render(renderConfigPage(_configCache));
-  } catch (e) { alert('Remove failed: ' + (e.message || e)); }
+  } catch (e) { uiAlert('Remove failed: ' + (e.message || e)); }
 };
 
 /* Config page's own OAuth status refresh — same backend call as the old upload-form widget
@@ -4861,7 +4935,7 @@ async function tabAssistant(el, id, detail) {
   };
   document.getElementById('chat-new').onclick = () => { if (!st.busy) startFresh(); };
   document.getElementById('chat-del').onclick = async () => {
-    if (st.busy || !st.sid || !confirm('Delete this chat? This cannot be undone.')) return;
+    if (st.busy || !st.sid || !await uiConfirm('This cannot be undone.', {title: 'Delete this chat?', confirmLabel: 'Delete', danger: true})) return;
     const r = await fetch('/api/v1/scans/' + id + '/chat/' + encodeURIComponent(st.sid), {method: 'DELETE', headers: headers()});
     if (!r.ok && r.status !== 404) { showErr('Could not delete chat: HTTP ' + r.status); return; }
     saveSid(null); st.sid = null; st.fresh = false;
@@ -4874,10 +4948,8 @@ async function tabAssistant(el, id, detail) {
   document.getElementById('chat-rename').onclick = async () => {
     if (st.busy || !st.sid) return;
     const current = (st.sessions.find(s => s.id === st.sid) || {}).title || '';
-    const title = prompt('Rename this chat:', current);
-    if (title == null) return;   // cancelled
-    const trimmed = title.trim();
-    if (!trimmed) { showErr('Title cannot be empty.'); return; }
+    const trimmed = await uiPrompt('Rename this chat', current, {message: 'Give this conversation a name you will recognise later.'});
+    if (trimmed == null) return;   // cancelled
     try {
       await api('/scans/' + id + '/chat/' + encodeURIComponent(st.sid), {method: 'PATCH',
         headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: trimmed})});
@@ -5404,7 +5476,7 @@ async function decDownloadZip(ev) {
     a.download = `malimite-decompiled-${decSt.id.slice(0,8)}.zip`;
     a.click();
     URL.revokeObjectURL(a.href);
-  } catch (e) { alert('Download failed: ' + (e.message || e)); }
+  } catch (e) { uiAlert('Download failed: ' + (e.message || e)); }
   finally { btn.disabled = false; }
 }
 
@@ -8736,7 +8808,7 @@ function renderOffensiveCampaign() {
         a.download = `malimite-offensive-kit-${scanId.slice(0,8)}.zip`;
         a.click();
         URL.revokeObjectURL(a.href);
-      } catch (e) { alert('Kit export failed: ' + (e.message||e)); }
+      } catch (e) { uiAlert('Kit export failed: ' + (e.message||e)); }
     });
   }
 }
@@ -8819,7 +8891,7 @@ window.offCopyAllScripts = async function() {
   const all = _offState.targets.filter(t => t.frida_script);
   const use = list.length ? list : all;
   const text = use.map(t => `// === ${t.title||'target'} (${t.phase||''}) ===\n${t.frida_script}`).join('\n\n');
-  if (!text) { alert('No scripts to copy'); return; }
+  if (!text) { uiAlert('No scripts to copy'); return; }
   try { await navigator.clipboard.writeText(text); }
   catch(_) { prompt('Copy scripts:', text); }
 };
