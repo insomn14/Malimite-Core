@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from .. import scanner
 from ..config import settings
-from . import probes, runners
+from . import flows, probes, runners
 from .models import EventEnvelope, SessionCreate
 from .store import dynamic_db_path, ensure_dynamic_store
 
@@ -235,10 +235,10 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
             """INSERT INTO dyn_sessions (session_id, scan_id, runner_id, device_id, device_label, platform,
                  state, mode, package, build_sha256, static_engine, probes_json, options_json, consent_json,
                  created_at)
-               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, '{}', ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, ?, ?, ?)""",
             (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, bundle,
              _sha256_file(apk), str(meta.get("decompiler") or "jadx"), json.dumps(probe_rows),
-             json.dumps(consent), created))
+             json.dumps(body.options.model_dump()), json.dumps(consent), created))
         await db.commit()
     _scan_of[session_id] = scan_dir
     _active_device[session_id] = body.device_id
@@ -247,7 +247,10 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
     payload = {
         "type": "command", "op": "start", "session_id": session_id, "serial": serial,
         "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
-        "apk_sha256": _sha256_file(apk), "probes": [
+        "apk_sha256": _sha256_file(apk),
+        "traffic": {"enabled": body.options.capture_traffic,
+                    "system_ca": body.options.capture_traffic and body.options.system_ca},
+        "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
             for row in probe_rows for defn in [catalog[row["id"]]]],
@@ -333,6 +336,8 @@ async def ingest_event(runner_id: str, raw: dict[str, Any]) -> int | None:
             (env.session_id, env.seq, env.ts_ms, env.source, env.kind, env.probe_id, env.severity_hint,
              env.thread, json.dumps(env.stack), json.dumps(env.data, ensure_ascii=False),
              1 if env.redacted else 0))
+        if env.kind == "net.http":
+            await flows.insert_flow(db, env.session_id, env.seq, env.ts_ms, env.data)
         await db.commit()
     _notify(env.session_id)
     return env.seq

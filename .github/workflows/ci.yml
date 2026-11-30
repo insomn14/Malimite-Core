@@ -52,12 +52,14 @@ jobs:
           cache-dependency-path: web/requirements.txt
 
       - name: Install the web service dependencies
-        run: pip install -r web/requirements.txt
+        run: pip install -r web/requirements.txt "websockets>=13"   # websockets: the DAST runner client, used by web/tests/test_dynamic_runner_e2e.py
 
       - name: Unit tests
         run: python -m unittest discover web/tests   # from the repo root: the tests import web.app
 
-      - name: Runner contract tests (runner/ is stdlib-only)
+      - name: Runner contract tests
+        # websockets is installed in the step above. Frida and mitmproxy are not needed: the Android backend
+        # imports Frida lazily, and the traffic tests use stand-ins.
         run: python -m unittest discover -s runner/tests -t runner
 
   malimite-ci-client:

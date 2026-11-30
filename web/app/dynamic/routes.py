@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Header, Query, WebSocket, WebSocke
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
-from . import probes, runners, sessions
+from . import flows, probes, runners, sessions
 from .models import (DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
@@ -260,3 +260,39 @@ async def stream_session(scan_id: str, session_id: str,
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── traffic (D2) ───────────────────────────────────────────────────────────────
+
+async def _session_dir(scan_id: str, session_id: str):
+    _gate()
+    if await sessions.get_session(scan_id, session_id) is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return settings.scan_dir / scan_id
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/flows")
+async def list_flows(scan_id: str, session_id: str, after_seq: int = Query(-1, ge=-1),
+                     limit: int = Query(200, ge=1, le=500), host: str | None = Query(None, max_length=255),
+                     q: str | None = Query(None, max_length=100), cleartext: bool | None = None
+                     ) -> list[dict[str, Any]]:
+    scan_dir = await _session_dir(scan_id, session_id)
+    return await flows.list_flows(scan_dir, session_id, after_seq, limit, host, q, cleartext)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/flows/{flow_id}")
+async def get_flow(scan_id: str, session_id: str, flow_id: str) -> dict[str, Any]:
+    scan_dir = await _session_dir(scan_id, session_id)
+    flow = await flows.get_flow(scan_dir, session_id, flow_id)
+    if flow is None:
+        raise HTTPException(status_code=404, detail="flow not found")
+    return flow
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/net-candidates")
+async def net_candidates(scan_id: str, session_id: str) -> dict[str, Any]:
+    """Network findings the session's traffic supports. Candidates only: nothing is written to the scan."""
+    scan_dir = await _session_dir(scan_id, session_id)
+    all_flows = await flows.list_flows(scan_dir, session_id, -1, flows.MAX_PAGE)
+    return {"candidates": flows.analyze(all_flows, await flows.pin_events(scan_dir, session_id)),
+            "flow_count": len(all_flows)}

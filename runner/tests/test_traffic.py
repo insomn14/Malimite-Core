@@ -1,0 +1,103 @@
+"""Flow to event conversion: redaction, cleartext and token-in-URL detection, line encoding, and the
+mitmproxy addon driven with stand-in flow objects."""
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+
+from malimite_runner import mitm_addon, traffic
+from malimite_runner.events import validate_event
+
+
+def _flow(**kw):
+    base = {"method": "post", "scheme": "http", "host": "api.example.com", "port": 80, "path": "/login",
+            "query": "user=bob&token=abc123secret&page=2", "status": 200,
+            "req_headers": [("Authorization", "Bearer very-secret"), ("User-Agent", "okhttp"),
+                            ("Cookie", "sid=1")],
+            "resp_headers": [("Set-Cookie", "s=2"), ("Content-Type", "application/json")],
+            "req_content": b"password=hunter2", "resp_content": b"{}"}
+    base.update(kw)
+    return base
+
+
+class FlowToEventTests(unittest.TestCase):
+    def test_sensitive_values_never_appear_in_the_event(self):
+        text = json.dumps(traffic.flow_to_event(_flow()))
+        for secret in ("very-secret", "abc123secret", "hunter2", "sid=1", "s=2"):
+            self.assertNotIn(secret, text)
+
+    def test_redaction_keeps_shape_not_content(self):
+        data = traffic.flow_to_data(_flow())
+        self.assertEqual(data["req_headers"]["authorization"]["len"], len("Bearer very-secret"))
+        self.assertEqual(len(data["req_headers"]["authorization"]["sha256_8"]), 8)
+        self.assertEqual(data["req_headers"]["user-agent"], "okhttp")
+        self.assertEqual(data["query"], "user=bob&token=<redacted>&page=2")
+        self.assertEqual(data["req_body"]["size"], len(b"password=hunter2"))
+
+    def test_cleartext_and_token_in_url_flags(self):
+        data = traffic.flow_to_data(_flow())
+        self.assertTrue(data["cleartext"])
+        self.assertEqual(data["token_in_url"], ["token"])
+        self.assertEqual(data["sensitive_req_headers"], ["authorization", "cookie"])
+        self.assertEqual(traffic.flow_to_event(_flow())["severity_hint"], "MEDIUM")
+
+    def test_https_and_loopback_are_not_cleartext(self):
+        self.assertFalse(traffic.flow_to_data(_flow(scheme="https", port=443))["cleartext"])
+        self.assertFalse(traffic.flow_to_data(_flow(host="127.0.0.1"))["cleartext"])
+        self.assertFalse(traffic.flow_to_data(_flow(host="localhost"))["cleartext"])
+        self.assertFalse(traffic.flow_to_data(_flow(host="::1"))["cleartext"])
+        self.assertEqual(traffic.flow_to_event(_flow(scheme="https", query=""))["severity_hint"], "INFO")
+
+    def test_event_is_a_valid_envelope_once_numbered(self):
+        raw = traffic.flow_to_event(_flow())
+        env = {"schema_version": 1, "session_id": "s", "seq": 1, "ts_ms": 1, "source": raw["source"],
+               "kind": raw["kind"], "probe_id": None, "thread": None, "stack": [], "data": raw["data"],
+               "severity_hint": raw["severity_hint"], "redacted": True}
+        validate_event(env)
+
+    def test_tls_failure_event(self):
+        raw = traffic.tls_failure_event("pinned.example.com", 443, "certificate unknown", "client")
+        self.assertEqual(raw["kind"], "net.tls.pin")
+        self.assertTrue(raw["data"]["likely_pinning"])
+        self.assertFalse(traffic.tls_failure_event("h", 443, "x", "server")["data"]["likely_pinning"])
+
+    def test_line_round_trip_and_garbage(self):
+        ev = traffic.flow_to_event(_flow())
+        self.assertEqual(traffic.decode_line(traffic.encode_line(ev)), ev)
+        self.assertIsNone(traffic.decode_line("some mitmproxy log line"))
+        self.assertIsNone(traffic.decode_line("MALIMITE_EVENT {not json"))
+        self.assertIsNone(traffic.decode_line("MALIMITE_EVENT [1]"))
+
+    def test_header_flood_is_capped(self):
+        many = [(f"X-H{i}", "v") for i in range(500)]
+        self.assertLessEqual(len(traffic.flow_to_data(_flow(req_headers=many))["req_headers"]), traffic.MAX_HEADERS)
+
+
+class AddonTests(unittest.TestCase):
+    def test_response_hook_prints_one_event_line(self):
+        req = SimpleNamespace(method="GET", scheme="https", pretty_host="a.example.com", port=443,
+                              path="/v1/items?api_key=zzz", headers=SimpleNamespace(items=lambda: [("Accept", "*/*")]),
+                              raw_content=b"")
+        resp = SimpleNamespace(status_code=200, headers=SimpleNamespace(items=lambda: []), raw_content=b"abc")
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mitm_addon.MalimiteAddon().response(SimpleNamespace(id="f" * 32, request=req, response=resp))
+        ev = traffic.decode_line(buf.getvalue().strip())
+        self.assertEqual(ev["kind"], "net.http")
+        self.assertEqual(ev["data"]["path"], "/v1/items")
+        self.assertEqual(ev["data"]["token_in_url"], ["api_key"])
+        self.assertNotIn("zzz", buf.getvalue())
+
+    def test_tls_failed_client_hook(self):
+        data = SimpleNamespace(context=SimpleNamespace(server=SimpleNamespace(address=("p.example.com", 443))),
+                               conn=SimpleNamespace(error="unknown ca"))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mitm_addon.MalimiteAddon().tls_failed_client(data)
+        ev = traffic.decode_line(buf.getvalue().strip())
+        self.assertEqual((ev["kind"], ev["data"]["host"], ev["data"]["side"]), ("net.tls.pin", "p.example.com", "client"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,10 @@ log = logging.getLogger("malimite_runner")
 REMOTE_FRIDA = "/data/local/tmp/malimite-frida-server"
 REMOTE_FRIDA_PROCESS = REMOTE_FRIDA.rsplit("/", 1)[-1]  # pidof matches the process name, which is the file name
 REMOTE_FRIDA_PORT = 27042
+TRAFFIC_DIR = "/data/local/tmp/malimite-ca"      # holds the CA store copy used for the system-CA overlay
+USER_CA_FILE = "/sdcard/Download/malimite-mitm-ca.crt"
+PROXY_PREFIX = "127.0.0.1:"
+CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
 
 
 class AndroidBackend(Backend):
@@ -28,6 +32,7 @@ class AndroidBackend(Backend):
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
+        self._traffic_ports: dict[str, int] = {}
 
     # ── adb helpers ─────────────────────────────────────────────────────────────
 
@@ -95,6 +100,70 @@ class AndroidBackend(Backend):
         if port is not None:
             self._dev(serial, "forward", "--remove", f"tcp:{port}")
 
+    # ── traffic capture (D2) ───────────────────────────────────────────────────
+
+    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool) -> list[str]:
+        notes: list[str] = []
+        try:
+            rc, out = self._dev(serial, "reverse", f"tcp:{port}", f"tcp:{port}")
+            if rc != 0:
+                raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
+            self._traffic_ports[serial] = port
+            rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
+            if rc != 0:
+                raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
+            if system_ca:
+                self._install_system_ca(serial, ca_pem)
+                notes.append("proxy CA installed as a system CA until the session ends")
+            else:
+                self._dev(serial, "push", str(ca_pem), USER_CA_FILE)
+                notes.append("proxy CA copied to Downloads/malimite-mitm-ca.crt; install it under "
+                             "Settings > Security > Encryption & credentials. Apps that only trust "
+                             "system CAs will still reject it. Use system CA mode on a rootable emulator.")
+        except Exception:
+            self.teardown_traffic(serial)  # never leave a half-configured device behind
+            raise
+        return notes
+
+    def _install_system_ca(self, serial: str, ca_pem: Path) -> None:
+        name = ca_file_name(ca_pem)
+        self._dev(serial, "root")
+        self._dev(serial, "shell", f"mkdir -p {TRAFFIC_DIR}")
+        rc, out = self._dev(serial, "push", str(ca_pem), f"{TRAFFIC_DIR}/{name}")
+        if rc != 0:
+            raise RuntimeError(f"could not push the CA: {out.strip()[-200:]}")
+        rc, out = self._dev(serial, "shell", system_ca_script(name), timeout=60)
+        if rc != 0:
+            raise RuntimeError("system CA install failed (needs adb root on an emulator or userdebug build): "
+                               + out.strip()[-200:])
+
+    def teardown_traffic(self, serial: str) -> list[str]:
+        failed: list[str] = []
+        steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", ":0"))]
+        port = self._traffic_ports.pop(serial, None)
+        steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
+                      else ("reverse", "--remove-all")))
+        steps.append(("remove the system CA overlay", ("shell", system_ca_teardown_script())))
+        steps.append(("remove the user CA file", ("shell", f"rm -f {USER_CA_FILE}")))
+        for label, args in steps:
+            try:
+                rc, out = self._dev(serial, *args, timeout=30)
+            except Exception as exc:  # the device may be gone; keep going
+                failed.append(f"{label}: {exc}")
+                continue
+            if rc != 0:
+                failed.append(f"{label}: {out.strip()[-120:]}")
+        self._dev(serial, "shell", "settings", "delete", "global", "http_proxy")
+        return failed
+
+    def reconcile_traffic(self, serial: str) -> bool:
+        _, proxy = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
+        _, leftover = self._dev(serial, "shell", f"[ -d {TRAFFIC_DIR} ] && echo yes")
+        if proxy.strip().startswith(PROXY_PREFIX) or "yes" in leftover:
+            self.teardown_traffic(serial)
+            return True
+        return False
+
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
                  on_end: Callable[[str | None], None]) -> RunHandle:
@@ -115,6 +184,46 @@ class AndroidBackend(Backend):
         session.on("detached", run._on_detached)
         device.resume(pid)
         return run
+
+
+def ca_file_name(ca_pem: Path) -> str:
+    """Android looks a CA up by the old-style subject hash: <hash>.0"""
+    proc = subprocess.run(["openssl", "x509", "-subject_hash_old", "-in", str(ca_pem), "-noout"],
+                          capture_output=True, text=True, timeout=15)
+    first = (proc.stdout or "").split()
+    if proc.returncode != 0 or not first:
+        raise RuntimeError("openssl could not compute the CA hash: " + (proc.stderr or "").strip()[:200])
+    return first[0] + ".0"
+
+
+def system_ca_script(ca_name: str) -> str:
+    """Root shell script: copy the current CA store, add ours, and bind-mount the copy over the system
+    store (and over the conscrypt APEX store, including inside the zygote mount namespaces, on Android 14+).
+    Nothing on the system partition is modified; a reboot or teardown_traffic removes it."""
+    q = TRAFFIC_DIR
+    return (
+        "set -e; "
+        f"SRC=/system/etc/security/cacerts; [ -d /apex/com.android.conscrypt/cacerts ] && SRC=/apex/com.android.conscrypt/cacerts; "
+        f"mkdir -p {q}/store; cp $SRC/* {q}/store/; cp {q}/{ca_name} {q}/store/{ca_name}; "
+        f"chmod 644 {q}/store/*; chown root:root {q}/store/*; chcon u:object_r:system_file:s0 {q}/store/* 2>/dev/null || true; "
+        f"mount --bind {q}/store /system/etc/security/cacerts; "
+        "if [ -d /apex/com.android.conscrypt/cacerts ]; then "
+        f"mount --bind {q}/store /apex/com.android.conscrypt/cacerts; "
+        "for pid in $(pidof zygote64 zygote 2>/dev/null); do "
+        f"nsenter --mount=/proc/$pid/ns/mnt -- /bin/mount --bind {q}/store /apex/com.android.conscrypt/cacerts 2>/dev/null || true; "
+        "done; fi"
+    )
+
+
+def system_ca_teardown_script() -> str:
+    return (
+        f"if [ -d {TRAFFIC_DIR} ]; then "
+        "for pid in $(pidof zygote64 zygote 2>/dev/null); do "
+        "nsenter --mount=/proc/$pid/ns/mnt -- /bin/umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true; done; "
+        "umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true; "
+        "umount -l /system/etc/security/cacerts 2>/dev/null || true; "
+        f"rm -rf {TRAFFIC_DIR}; fi"
+    )
 
 
 def combined_script(probes: list[ProbeSpec]) -> str:

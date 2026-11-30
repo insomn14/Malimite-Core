@@ -1,0 +1,15 @@
+id: android.net.pinning-observe
+version: 1.0.0
+platform: android
+title: Observe TLS pinning and trust failures (nothing is bypassed)
+category: NETWORK
+phase: TRANSPORT
+intrusiveness: passive
+tests:
+  rules: []
+  assessment_controls: [ASSESS-SSL-PINNING]
+script: net-pinning-observe.js
+params:
+  max_events_per_sec: {type: int, default: 20}
+emits: [net.tls.pin]
+requires: {frida: ">=16"}

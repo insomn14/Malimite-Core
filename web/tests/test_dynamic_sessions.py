@@ -360,7 +360,7 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
         rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
         self.assertEqual(rows, [])
         rows = self.client.get("/api/v1/dynamic/probes").json()
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 7)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
 
 

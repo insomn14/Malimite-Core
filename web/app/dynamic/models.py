@@ -214,12 +214,22 @@ class ProbeRequest(BaseModel):
     params: dict[str, bool | int | str] = Field(default_factory=dict)
 
 
+class SessionOptions(BaseModel):
+    """Per-session switches. Traffic capture routes ALL of the device's HTTP(S) traffic through the
+    runner's proxy, so it is opt-in and its own line in the consent text."""
+    model_config = ConfigDict(extra="forbid")
+
+    capture_traffic: bool = False
+    system_ca: bool = False   # install the proxy CA as a system CA (rootable emulator only)
+
+
 class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     device_id: str = Field(min_length=1, max_length=200)
     package: str | None = Field(default=None, max_length=200)
     probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
+    options: SessionOptions = Field(default_factory=SessionOptions)
     consent: ConsentIn
 
 

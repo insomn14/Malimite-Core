@@ -32,12 +32,29 @@ class FakeBackend(Backend):
         self._fixture = Path(fixture)
         self._delay = delay_s
         self.prepared: list[tuple[str, str, str, bytes]] = []  # serial, apk path, package, APK bytes
+        self.traffic_calls: list[tuple] = []  # ("setup", serial, system_ca) / ("teardown", serial) / ("reconcile", serial)
+        self.fail_traffic_setup = False
+        self.fail_traffic_teardown: list[str] = []
 
     def list_devices(self) -> list[dict[str, Any]]:
         return [{"serial": "fake-0", "label": "Fake device", "platform": "android"}]
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
+
+    def setup_traffic(self, serial, port, ca_pem, system_ca):
+        self.traffic_calls.append(("setup", serial, system_ca))
+        if self.fail_traffic_setup:
+            raise RuntimeError("fake proxy setup failed")
+        return ["fake note"]
+
+    def teardown_traffic(self, serial):
+        self.traffic_calls.append(("teardown", serial))
+        return list(self.fail_traffic_teardown)
+
+    def reconcile_traffic(self, serial):
+        self.traffic_calls.append(("reconcile", serial))
+        return True
 
     def events(self, session_id: str) -> Iterator[dict[str, Any]]:
         """Synchronous replay, used by the contract tests."""

@@ -18,6 +18,7 @@ from typing import Any, Callable
 from .backends.base import Backend, ProbeSpec, RunHandle
 from .config import Config
 from .events import InvalidEvent, validate_event
+from .mitm import MitmProxy
 
 log = logging.getLogger("malimite_runner")
 MAX_PENDING = 10_000
@@ -34,11 +35,14 @@ class _Session:
     handle: RunHandle | None = None
     stopping: bool = False
     workdir: Path | None = None
+    proxy: Any = None
+    traffic_serial: str | None = None
 
 
 class SessionManager:
     def __init__(self, backend: Backend, cfg: Config, outbox: Callable[[dict[str, Any]], None],
-                 loop: asyncio.AbstractEventLoop):
+                 loop: asyncio.AbstractEventLoop, proxy_factory: Callable[[Path], Any] | None = None):
+        self._proxy_factory = proxy_factory or (lambda confdir: MitmProxy(confdir, mitmdump=cfg.mitmdump))
         self._backend = backend
         self._cfg = cfg
         self._outbox = outbox   # thread-safe enqueue of an outgoing message
@@ -101,6 +105,9 @@ class SessionManager:
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
             await asyncio.to_thread(self._backend.prepare, serial, str(apk), package)
+            traffic = cmd.get("traffic") or {}
+            if traffic.get("enabled"):
+                await asyncio.to_thread(self._start_traffic, sess, serial, bool(traffic.get("system_ca")))
             sess.handle = await asyncio.to_thread(
                 self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
@@ -112,6 +119,57 @@ class SessionManager:
         # The run can finish (or be stopped) before this coroutine resumes; never overwrite that state.
         if sess.state == "preparing":
             self._state(sess, "running")
+
+    def _start_traffic(self, sess: _Session, serial: str, system_ca: bool) -> None:
+        """Start the proxy first, then point the device at it, so the app's first request is captured.
+        Anything that fails here leaves cleanup to _end (it also runs for sessions that never got further)."""
+        sid = sess.session_id
+        proxy = self._proxy_factory((sess.workdir or self._cfg.workdir / sid) / "mitm")
+        sess.proxy = proxy
+        sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
+        proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
+        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca)
+        self._loop.call_soon_threadsafe(self._emit_raw, sess, {
+            "kind": "runner.traffic", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+            "data": {"state": "capturing", "system_ca": system_ca, "notes": notes}})
+
+    def _teardown_traffic(self, sess: _Session) -> None:
+        """Always runs when a session ends, whatever the reason."""
+        proxy, serial = sess.proxy, sess.traffic_serial
+        sess.proxy = None
+        sess.traffic_serial = None
+        if proxy is not None:
+            try:
+                proxy.stop()
+            except Exception as exc:
+                log.warning("stopping the proxy of %s raised: %s", sess.session_id, exc)
+        if serial is None:
+            return
+        try:
+            failed = self._backend.teardown_traffic(serial)
+        except Exception as exc:
+            failed = [str(exc) or exc.__class__.__name__]
+        if failed:
+            log.warning("traffic cleanup for %s left problems: %s", sess.session_id, failed)
+        self._emit_raw(sess, {"kind": "runner.cleanup", "source": "runner", "probe_id": None, "stack": [],
+                              "thread": None, "data": {"clean": not failed, "failed": failed},
+                              "severity_hint": "HIGH" if failed else None})
+
+    def reconcile(self) -> list[str]:
+        """On connect: remove a proxy or CA left behind by an earlier runner process. Devices with a live
+        session of ours are skipped."""
+        busy = {s.traffic_serial for s in self._sessions.values() if s.traffic_serial}
+        cleaned = []
+        for dev in self._backend.list_devices():
+            serial = dev["serial"]
+            if serial in busy:
+                continue
+            try:
+                if self._backend.reconcile_traffic(serial):
+                    cleaned.append(serial)
+            except Exception as exc:
+                log.warning("reconcile of %s failed: %s", serial, exc)
+        return cleaned
 
     def _fetch_apk(self, sess: _Session, cmd: dict[str, Any]) -> Path:
         url = self._cfg.web_url.rstrip("/") + str(cmd["apk_path"])
@@ -206,6 +264,7 @@ class SessionManager:
 
     def _end(self, sess: _Session, state: str, error: str | None = None) -> None:
         sess.handle = None
+        self._teardown_traffic(sess)
         sess.error = error
         if sess.workdir is not None:
             (sess.workdir / "app.apk").unlink(missing_ok=True)

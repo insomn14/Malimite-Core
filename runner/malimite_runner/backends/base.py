@@ -2,6 +2,7 @@
 WebSocket client, the session state machine and the tests do not depend on adb or Frida."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 
@@ -56,3 +57,19 @@ class Backend(ABC):
                  on_end: Callable[[str | None], None]) -> RunHandle:
         """Start the app under the probes. emit receives raw envelope dicts (no seq, no session_id).
         on_end(None) means the run ended normally; on_end(reason) means it failed or was lost."""
+
+    # ── traffic capture (D2). Defaults do nothing, so a backend without a proxy path still works. ──
+
+    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool) -> list[str]:
+        """Route the device's HTTP(S) traffic to 127.0.0.1:port on the runner host and trust the proxy CA.
+        Returns notes for the user (e.g. that the CA still needs a manual install). Raises RuntimeError."""
+        return []
+
+    def teardown_traffic(self, serial: str) -> list[str]:
+        """Undo setup_traffic. Must be safe to call when nothing was set up, and must try every step even
+        when one fails. Returns the steps that failed (empty when the device is clean)."""
+        return []
+
+    def reconcile_traffic(self, serial: str) -> bool:
+        """Remove a proxy or CA that an earlier runner left on the device. True when something was removed."""
+        return False
