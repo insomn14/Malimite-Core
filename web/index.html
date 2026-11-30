@@ -4430,7 +4430,7 @@ function dynRenderFlows(id) {
     <div class="dyn-flow${f.flow_id === dynView.flowSel ? ' sel' : ''}" data-fid="${escAttr(f.flow_id)}" onclick="dynFlowOpen('${id}',this.dataset.fid)">
       <span class="mono ${f.cleartext ? 'dyn-clear' : ''}">${esc(f.method)} ${esc(f.scheme)}</span>
       <span class="mono">${esc(f.status == null ? '-' : f.status)}</span>
-      <span class="host mono" title="${escAttr(f.host + f.path)}">${esc(f.host)}${esc(f.path)}${f.token_in_url.length ? ' <secret in URL>' : ''}</span>
+      <span class="host mono" title="${escAttr(f.host + f.path)}">${esc(f.host)}${esc(f.path)}${f.token_in_url.length ? ' <secret in URL>' : ''}${f.app_owned === false ? ' <span class="badge badge-queued" title="Sent by the system or another app, not the app under test. It is not judged.">system</span>' : f.app_owned === true ? ' <span class="badge badge-done" title="Sent by the app under test">app</span>' : ''}</span>
       <span class="t muted mono">${esc(dynTime(f.ts_ms))}</span>
     </div>`).join('');
 }

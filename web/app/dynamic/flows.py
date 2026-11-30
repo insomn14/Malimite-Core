@@ -21,7 +21,7 @@ async def insert_flow(db: aiosqlite.Connection, session_id: str, seq: int, ts_ms
     if not flow_id:
         return
     flags = {"token_in_url": d.get("token_in_url") or [], "sensitive_req_headers": d.get("sensitive_req_headers") or [],
-             "req_body": d.get("req_body"), "resp_body": d.get("resp_body")}
+             "app_owned": d.get("app_owned"), "req_body": d.get("req_body"), "resp_body": d.get("resp_body")}
     await db.execute(
         """INSERT OR IGNORE INTO dyn_flows (flow_id, session_id, seq, ts_ms, method, scheme, host, port, path,
              status, req_headers_json, resp_headers_json, cleartext, query, flags_json, size_req, size_resp, redacted)
@@ -38,7 +38,8 @@ def _out(r: aiosqlite.Row, detail: bool) -> dict[str, Any]:
            "scheme": r["scheme"], "host": r["host"], "port": r["port"], "path": r["path"], "query": r["query"] or "",
            "status": r["status"], "cleartext": bool(r["cleartext"]), "size_req": r["size_req"],
            "size_resp": r["size_resp"], "token_in_url": flags.get("token_in_url", []),
-           "sensitive_req_headers": flags.get("sensitive_req_headers", [])}
+           "sensitive_req_headers": flags.get("sensitive_req_headers", []),
+           "app_owned": flags.get("app_owned")}  # True / False (system or another app) / None (unknown)
     if detail:
         out["req_headers"] = json.loads(r["req_headers_json"] or "{}")
         out["resp_headers"] = json.loads(r["resp_headers_json"] or "{}")
@@ -94,6 +95,9 @@ async def pin_events(scan_dir, session_id: str) -> list[dict[str, Any]]:
 def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Candidate findings from a session's flows. Pure: no I/O, same input gives the same output.
     Each candidate: {key, kind, title, severity, cwe, hosts, params, evidence_flow_ids, summary}."""
+    # Traffic the runner attributed to another uid (system services, the browser) is shown but never judged.
+    flows = [f for f in flows if f.get("app_owned") is not False]
+    pins = [p for p in pins or [] if p["data"].get("app_owned") is not False]
     out: list[dict[str, Any]] = []
 
     clear_by_host: dict[str, list[dict[str, Any]]] = {}
@@ -125,7 +129,7 @@ def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = Non
                     "summary": f"Query parameter(s) {', '.join(names)} carry secrets. URLs end up in logs, "
                                "proxies and browser history."})
 
-    pinned = sorted({p["data"].get("host", "") for p in (pins or []) if p["data"].get("likely_pinning")})
+    pinned = sorted({p["data"].get("host", "") for p in pins if p["data"].get("likely_pinning")})
     if pinned:
         out.append({"key": "pinning-observed", "kind": "pinning_observed", "severity": "INFO", "cwe": None,
                     "title": "TLS pinning observed", "hosts": pinned, "params": [], "evidence_flow_ids": [],

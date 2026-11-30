@@ -105,6 +105,21 @@ class FlowStorageTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_app_owned_is_stored_and_listed(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self.client.post(BUNDLE_SESSIONS, json=base._body(f"{runner_id}:emu-5554")).json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            for i, owned in enumerate((True, False, None), 1):
+                ws.send_json({"type": "event", "event": _flow_event(sid, i, f"f{i}", app_owned=owned)})
+                ws.receive_json()
+            rows = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows").json()
+            self.assertEqual([r["app_owned"] for r in rows], [True, False, None])
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_filters_and_keyset_paging(self):
         cm, ws, sid = self._session_with_flows()
         try:
@@ -187,6 +202,17 @@ class AnalyzeTests(unittest.TestCase):
                                  {"seq": 2, "data": {"host": "q.example.com", "likely_pinning": False}}])
         self.assertEqual([(c["severity"], c["hosts"]) for c in out], [("INFO", ["p.example.com"])])
         self.assertIn("not evidence of safety", out[0]["summary"])
+
+    def test_flows_and_pins_owned_by_another_uid_are_never_judged(self):
+        data = [self._f("1", cleartext=True, app_owned=False), self._f("2", path="/s", token_in_url=["key"], app_owned=False),
+                self._f("3", host="mine.example.com", cleartext=True, app_owned=True),
+                self._f("4", host="who.example.com", cleartext=True, app_owned=None)]
+        pins = [{"seq": 1, "data": {"host": "sys.example.com", "likely_pinning": True, "app_owned": False}},
+                {"seq": 2, "data": {"host": "app.example.com", "likely_pinning": True, "app_owned": True}}]
+        out = flows.analyze(data, pins)
+        self.assertEqual(sorted(c["key"] for c in out),
+                         ["cleartext:mine.example.com", "cleartext:who.example.com", "pinning-observed"])
+        self.assertEqual([c for c in out if c["kind"] == "pinning_observed"][0]["hosts"], ["app.example.com"])
 
     def test_analyze_is_deterministic(self):
         data = [self._f("1", cleartext=True), self._f("2", path="/z", token_in_url=["token"])]
