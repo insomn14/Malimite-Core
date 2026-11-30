@@ -119,6 +119,10 @@ td.c,th.c{text-align:center}
 .tag{display:inline-block;padding:1px 7px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--muted);margin-right:4px}
 .tag.LLM{border-color:var(--med);color:var(--med)}
 .tag.AI_ASSISTANT{border-color:#8b5cf6;color:#8b5cf6}
+.tag.DYNAMIC{border-color:#0e7490;color:#0e7490}
+.vd{display:inline-block;padding:1px 8px;border-radius:5px;font-size:11px;font-weight:700;border:1px solid var(--line)}
+.vd.CONFIRMED{color:#b91c1c;border-color:#b91c1c}
+.vd.NOT_REPRODUCED,.vd.INCONCLUSIVE{color:var(--muted)}
 /* stat cards */
 .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:8px 0 18px}
 @media (max-width:700px){.stats{grid-template-columns:repeat(3,1fr)}}
@@ -243,6 +247,8 @@ const L = {
   llmNote:["Temuan ini dihasilkan analisis berbasis LLM dan perlu diverifikasi manual sebelum ditindaklanjuti.","This finding was produced by LLM-assisted analysis and requires manual verification before action."],
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
+  dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED bukan bukti bahwa perilaku itu tidak dapat terjadi.","Observed runtime behavior. Any verdict other than CONFIRMED is not proof that the behavior cannot occur."],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -271,6 +277,7 @@ const link = s => /^https?:\/\//.test(s||"") ? `<a href="${esc(s)}" target="_bla
 const list = a => (a && a.length) ? a.map(esc).join(", ") : "—";
 const sev = s => `<span class="sev ${esc(s)}">${pair(SEVL,s)}</span>`;
 const st = s => `<span class="st ${esc(s)}">${pair(STL,s)}</span>`;
+const vd = v => `<span class="vd ${esc(v)}">${esc(v)}</span>`;
 const kvRow = (k,v) => (v===undefined||v===null||v==="") ? "" : `<tr><td class="k">${k}</td><td>${v}</td></tr>`;
 
 /* ---------- derived data ---------- */
@@ -443,11 +450,32 @@ const details = `
         :`<p>${tx(f.remediation)}</p>`}</div>
       ${f.reviewer_note?`<div class="f-sec"><div class="h">${t("reviewerNote")}</div><p>${tx(f.reviewer_note)}</p></div>`:""}
       ${f.reference?`<div class="f-sec"><div class="h">${t("reference")}</div><p class="small">${link(f.reference)}</p></div>`:""}
+      ${f.dynamic?`<div class="f-sec"><div class="h">${t("dynamic")}</div><p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p></div>`:""}
       ${f.source==="LLM"?`<div class="note">${t("llmNote")}</div>`:""}
       ${f.source==="AI_ASSISTANT"?`<div class="note">${t("aiAssistantNote")}</div>`:""}
     </div>
   </article>`).join("")}
 </section>`;
+
+const DY = D.dynamic || null;
+const dynamicSec = DY ? `
+<section class="page flow">
+  ${H("dynamic")}
+  <p class="small muted">${t("dynNote")}</p>
+  ${DY.session ? `<div class="tw"><table><tbody>
+    ${kvRow(t("dynSession"), `<span class="mono small">${esc(DY.session.session_id)}</span>`)}
+    ${kvRow("Device", esc(DY.session.device))}${kvRow("Mode", esc(DY.session.mode))}
+    ${kvRow("Probes", esc((DY.session.probes||[]).join(", ")))}
+    ${kvRow("Consent", esc(((DY.session.consent||{}).actor||"") + (((DY.session.consent||{}).statement_version) ? " · v" + DY.session.consent.statement_version : "")))}
+  </tbody></table></div>` : ""}
+  ${(DY.verdicts||[]).length ? `<div class="tw"><table><thead><tr><th>${t("rule")}</th><th>${t("verdict")}</th><th>${t("reasonL")}</th></tr></thead><tbody>
+  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(DY.network||[]).length ? `<h3>${t("netObs")}</h3><div class="tw"><table><thead><tr><th>${t("level")}</th><th>${t("title")}</th><th>${t("detail")}</th></tr></thead><tbody>
+  ${DY.network.map(c=>`<tr><td>${sev(c.severity)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.summary)}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  <p class="small muted">${esc(DY.disclaimer||"")}</p>
+</section>` : "";
 
 const masvsCats = ["MASVS-STORAGE","MASVS-CRYPTO","MASVS-AUTH","MASVS-NETWORK","MASVS-PLATFORM","MASVS-CODE","MASVS-RESILIENCE","MASVS-PRIVACY"];
 const masvsRow = c => { const fs = F.filter(f=>(f.masvs||"").startsWith(c)); return `<tr><td class="mono small">${c}</td>${SEV.map(s=>`<td class="c">${fs.filter(f=>f.severity===s).length||""}</td>`).join("")}<td class="c"><b>${fs.length||""}</b></td><td class="small">${fs.map(f=>`<a href="#${esc(f._id)}">${esc(f._id)}</a>`).join(", ")||"—"}</td></tr>`; };
@@ -554,7 +582,7 @@ const approval = `
   <footer>Generated by Malimite · scan id ${esc(M.scan_id)}${dur?` · ${esc(dur)}`:""}</footer>
 </section>`;
 
-document.getElementById("app").innerHTML = cover + exec + scope + rating + summary + details + masvs + appendix + approval;
+document.getElementById("app").innerHTML = cover + exec + scope + rating + summary + details + masvs + dynamicSec + appendix + approval;
 document.title = `Malimite VA Report (Android) — ${A.package_name||""}`;
 
 /* language toggle */

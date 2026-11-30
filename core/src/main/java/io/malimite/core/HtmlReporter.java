@@ -44,7 +44,7 @@ public final class HtmlReporter {
      * stale reports and re-render via {@link ReportRenderer}. Keep in sync with
      * {@code web/app/main.py}'s {@code _HTML_REPORT_TEMPLATE_VERSION}.
      */
-    public static final String TEMPLATE_VERSION = "9";
+    public static final String TEMPLATE_VERSION = "10";
 
     private static final String IOS_TEMPLATE_RESOURCE = "/report-template/va-report-ios.html";
     private static final String ANDROID_TEMPLATE_RESOURCE = "/report-template/va-report-android.html";
@@ -61,7 +61,7 @@ public final class HtmlReporter {
         boolean android = "ANDROID".equalsIgnoreCase(r.platform());
         String template = loadTemplate(android ? ANDROID_TEMPLATE_RESOURCE : IOS_TEMPLATE_RESOURCE);
 
-        String json = buildReportJson(r).toString(2);
+        String json = buildReportJson(r, DynamicSummary.load(outputDir)).toString(2);
         // The data lives inside <script type="application/json">...</script>, read via
         // .textContent by the template's own JS — a literal "</script>" in evidence/description
         // text would otherwise truncate that block early. See both templates' top-of-file comment.
@@ -102,18 +102,25 @@ public final class HtmlReporter {
     // ── JSON data contract ──────────────────────────────────────────────────
 
     static JSONObject buildReportJson(AnalysisReport r) {
+        return buildReportJson(r, null);
+    }
+
+    /** {@code dynamic} is null for a scan that never had a finalized dynamic session; the result is then
+     * exactly what it was before dynamic analysis existed (no "dynamic" key, no per-finding "dynamic"). */
+    static JSONObject buildReportJson(AnalysisReport r, DynamicSummary dynamic) {
         JSONObject root = new JSONObject();
         root.put("meta", buildMeta(r));
         root.put("app", "ANDROID".equalsIgnoreCase(r.platform()) ? buildAppAndroid(r) : buildAppIos(r));
         if (r.androidManifest() != null) root.put("manifest", buildManifest(r.androidManifest()));
         root.put("summary", buildSummary(r));
         root.put("controls", buildControls(r));
-        root.put("findings", buildFindings(r));
+        root.put("findings", buildFindings(r, dynamic));
         root.put("code_surface", buildCodeSurface(r));
         if (r.strings() != null && !r.strings().isEmpty()) {
             root.put("strings_sample", buildStringsSample(r));
             root.put("strings_total", r.stringCount());
         }
+        if (dynamic != null) root.put("dynamic", dynamic.reportBlock());
         return root;
     }
 
@@ -219,7 +226,7 @@ public final class HtmlReporter {
         return out;
     }
 
-    private static JSONArray buildFindings(AnalysisReport r) {
+    private static JSONArray buildFindings(AnalysisReport r, DynamicSummary dynamic) {
         JSONArray out = new JSONArray();
         for (var g : groupActiveFindings(r)) {
             var v = g.representative();
@@ -236,7 +243,8 @@ public final class HtmlReporter {
             // output (RuleId prefix "LLM-"), generated and written automatically with no
             // per-finding human confirmation step.
             f.put("source", v.ruleId() != null && v.ruleId().startsWith("AI-") ? "AI_ASSISTANT"
-                    : v.ruleId() != null && v.ruleId().startsWith("LLM-") ? "LLM" : "MASTG");
+                    : v.ruleId() != null && v.ruleId().startsWith("LLM-") ? "LLM"
+                    : DynamicSummary.isDynamicRule(v.ruleId()) ? "DYNAMIC" : "MASTG");
             f.put("category", v.category());
             f.put("cwe", v.cwe());
             String masvs = masvsCategory(v.category());
@@ -255,6 +263,18 @@ public final class HtmlReporter {
             if (notBlank(v.referenceUrl())) f.put("reference", v.referenceUrl());
             if (notBlank(v.overrideNote())) f.put("reviewer_note", v.overrideNote());
             f.put("status", templateStatus(v.status()));
+            // Dynamic verification. A DYN- finding exists only because a session observed it, so it is
+            // CONFIRMED by construction. A static rule gets a verdict only when a finalized session covered it.
+            if (DynamicSummary.isDynamicRule(v.ruleId())) {
+                JSONObject d = new JSONObject();
+                d.put("verdict", "CONFIRMED");
+                d.put("confidence", "HIGH");
+                d.put("reason", "Observed in a dynamic session.");
+                f.put("dynamic", d);
+            } else if (dynamic != null) {
+                JSONObject d = dynamic.verdictFor(v.ruleId());
+                if (d != null) f.put("dynamic", d);
+            }
             out.put(f);
         }
         return out;
