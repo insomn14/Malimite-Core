@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .. import traffic
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -158,6 +159,18 @@ class AndroidBackend(Backend):
         rc, out = self._root_shell(serial, system_ca_script(name))
         if rc != 0:
             raise RuntimeError("system CA install failed: " + out.strip()[-200:])
+
+    def app_uid(self, serial: str, package: str) -> int | None:
+        _, out = self._dev(serial, "shell", "pm", "list", "packages", "-U", package, timeout=15)
+        for line in out.splitlines():
+            if line.strip().startswith(f"package:{package} "):
+                tail = line.rsplit("uid:", 1)[-1].strip().split(",")[0]
+                return int(tail) if tail.isdigit() else None
+        return None
+
+    def proxy_connections(self, serial: str, port: int) -> dict[int, int]:
+        rc, out = self._root_shell(serial, "cat /proc/net/tcp /proc/net/tcp6", timeout=5)
+        return traffic.parse_proxy_connections(out, port) if rc == 0 else {}
 
     def teardown_traffic(self, serial: str) -> list[str]:
         failed: list[str] = []

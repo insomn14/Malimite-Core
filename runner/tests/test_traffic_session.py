@@ -123,6 +123,40 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class OwnerTagTests(TrafficSessionTests):
+    async def test_flows_and_tls_failures_are_tagged_with_the_owner(self):
+        self.backend.uid = 10200
+        self.backend.connections = {41000: 1000}   # a system service holds the only connection
+        await self.mgr.handle_command(_cmd({"enabled": True}))
+        await asyncio.sleep(0.6)
+        proxy = FakeProxy.instances[0]
+        proxy.emit(traffic.flow_to_event({"method": "GET", "scheme": "http", "host": "a.example.com", "path": "/",
+                                          "status": 200}))
+        proxy.emit(traffic.tls_failure_event("b.example.com", 443, "x", "client"))
+        await asyncio.sleep(0.05)
+        owned = [m["event"]["data"].get("app_owned") for m in self.out
+                 if m.get("type") == "event" and m["event"]["kind"] in ("net.http", "net.tls.pin")]
+        self.assertEqual(owned, [False, False])
+        self.mgr._sessions["s1"].tracker._window = 0.3  # let the system connection age out quickly
+        self.backend.connections = {41001: 10200}  # now the app opens one
+        await asyncio.sleep(0.6)
+        proxy.emit(traffic.flow_to_event({"method": "GET", "scheme": "http", "host": "c.example.com", "path": "/"}))
+        await asyncio.sleep(0.05)
+        last = [m for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "net.http"][-1]
+        self.assertIs(last["event"]["data"]["app_owned"], True)
+        self.mgr.stop("s1")
+
+    async def test_unknown_uid_leaves_the_flag_out(self):
+        await self.mgr.handle_command(_cmd({"enabled": True}))  # backend.uid is None
+        await asyncio.sleep(0.05)
+        FakeProxy.instances[0].emit(traffic.flow_to_event({"method": "GET", "scheme": "http", "host": "a.example.com",
+                                                          "path": "/"}))
+        await asyncio.sleep(0.05)
+        data = [m["event"]["data"] for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "net.http"][0]
+        self.assertNotIn("app_owned", data)
+        self.mgr.stop("s1")
+
+
 class HungStopTests(TrafficSessionTests):
     async def test_hung_frida_stop_does_not_leave_the_proxy_or_ca_behind(self):
         import threading

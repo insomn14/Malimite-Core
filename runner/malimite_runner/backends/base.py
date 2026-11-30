@@ -73,3 +73,12 @@ class Backend(ABC):
     def reconcile_traffic(self, serial: str) -> bool:
         """Remove a proxy or CA that an earlier runner left on the device. True when something was removed."""
         return False
+
+    # ── traffic attribution. Defaults say "unknown", so the owner is simply not reported. ──
+
+    def app_uid(self, serial: str, package: str) -> int | None:
+        return None
+
+    def proxy_connections(self, serial: str, port: int) -> dict[int, int]:
+        """{client port on the device: uid} for the device's connections to the proxy port."""
+        return {}

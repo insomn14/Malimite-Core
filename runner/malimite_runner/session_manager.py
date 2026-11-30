@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import traffic
 from .backends.base import Backend, ProbeSpec, RunHandle
 from .config import Config
 from .events import InvalidEvent, validate_event
@@ -39,6 +40,8 @@ class _Session:
     workdir: Path | None = None
     proxy: Any = None
     traffic_serial: str | None = None
+    tracker: Any = None
+    sampler: Any = None
 
 
 class SessionManager:
@@ -109,7 +112,8 @@ class SessionManager:
             await asyncio.to_thread(self._backend.prepare, serial, str(apk), package)
             traffic = cmd.get("traffic") or {}
             if traffic.get("enabled"):
-                await asyncio.to_thread(self._start_traffic, sess, serial, bool(traffic.get("system_ca")))
+                await asyncio.to_thread(self._start_traffic, sess, serial, package,
+                                       bool(traffic.get("system_ca")))
             sess.handle = await asyncio.to_thread(
                 self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
@@ -122,7 +126,7 @@ class SessionManager:
         if sess.state == "preparing":
             self._state(sess, "running")
 
-    def _start_traffic(self, sess: _Session, serial: str, system_ca: bool) -> None:
+    def _start_traffic(self, sess: _Session, serial: str, package: str, system_ca: bool) -> None:
         """Start the proxy first, then point the device at it, so the app's first request is captured.
         Anything that fails here leaves cleanup to _end (it also runs for sessions that never got further)."""
         sid = sess.session_id
@@ -131,6 +135,15 @@ class SessionManager:
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
         notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca)
+        try:
+            app_uid = self._backend.app_uid(serial, package)
+        except Exception:
+            app_uid = None
+        if app_uid is not None:  # without the uid nothing can be attributed, so flows stay "unknown"
+            sess.tracker = traffic.OwnerTracker(app_uid)
+            sess.sampler = traffic.OwnerSampler(
+                sess.tracker, lambda: self._backend.proxy_connections(serial, proxy.port))
+            sess.sampler.start()
         self._loop.call_soon_threadsafe(self._emit_raw, sess, {
             "kind": "runner.traffic", "source": "runner", "probe_id": None, "stack": [], "thread": None,
             "data": {"state": "capturing", "system_ca": system_ca, "notes": notes}})
@@ -138,6 +151,9 @@ class SessionManager:
     def _teardown_traffic(self, sess: _Session) -> None:
         """Always runs when a session ends, whatever the reason."""
         proxy, serial = sess.proxy, sess.traffic_serial
+        if sess.sampler is not None:
+            sess.sampler.stop()
+            sess.sampler = None
         sess.proxy = None
         sess.traffic_serial = None
         if proxy is not None:
@@ -235,6 +251,10 @@ class SessionManager:
         if sess.paused:
             sess.paused_dropped += 1
             return
+        if sess.tracker is not None and raw.get("source") == "mitm" and raw.get("kind") in ("net.http", "net.tls.pin"):
+            owner = sess.tracker.owner()
+            if owner is not None:
+                raw.setdefault("data", {})["app_owned"] = owner
         dropped = int(raw.pop("dropped_before", 0) or 0)
         if dropped:
             self._emit_raw(sess, {"kind": "runner.dropped", "source": "runner", "probe_id": None,

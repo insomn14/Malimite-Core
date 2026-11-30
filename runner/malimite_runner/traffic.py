@@ -8,6 +8,8 @@ the tests, so what the tests check is what the addon sends.
 import hashlib
 import ipaddress
 import json
+import threading
+import time
 import uuid
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
@@ -137,3 +139,89 @@ def decode_line(line: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+# ── who sent it: attribute traffic to the app under test (heuristic) ─────────────
+
+def classify_owner(uids: set[int], app_uid: int | None) -> bool | None:
+    """True: only the app's uid. False: the app's uid is not among them (system service, browser, another
+    app). None: unknown, because the app is unidentified, nothing was seen, or app and others overlap."""
+    if app_uid is None or not uids:
+        return None
+    if uids == {app_uid}:
+        return True
+    return None if app_uid in uids else False
+
+
+class OwnerTracker:
+    """The proxy only sees adb's side of each connection, so the uid is read on the device instead: the
+    connections to the proxy port, with the uid that owns each, are sampled about four times a second.
+    A flow is attributed to the uid of the connection(s) that just opened; failing that, to the uid of the
+    live connections. When several uids overlap the answer is unknown, never a guess."""
+
+    def __init__(self, app_uid: int | None, clock=time.monotonic, window_s: float = 3.0):
+        self.app_uid, self._clock, self._window = app_uid, clock, window_s
+        self._first: dict[int, tuple[float, int]] = {}
+        self._last: dict[int, float] = {}
+        self._lock = threading.Lock()
+
+    def observe(self, conns: dict[int, int]) -> None:
+        """conns: client port on the device -> owning uid, for connections to the proxy port."""
+        now = self._clock()
+        with self._lock:
+            for port, uid in conns.items():
+                if port not in self._first or self._first[port][1] != uid:
+                    self._first[port] = (now, uid)
+                self._last[port] = now
+            for port in [p for p, t in self._last.items() if now - t > 30]:
+                self._last.pop(port, None)
+                self._first.pop(port, None)
+
+    def owner(self) -> bool | None:
+        now = self._clock()
+        with self._lock:
+            fresh = {u for p, (t, u) in self._first.items() if now - t <= self._window}
+            live = {self._first[p][1] for p, t in self._last.items() if now - t <= self._window}
+        return classify_owner(fresh, self.app_uid) if len(fresh) == 1 else classify_owner(live, self.app_uid)
+
+
+def parse_proxy_connections(proc_net_tcp: str, proxy_port: int) -> dict[int, int]:
+    """From the text of /proc/net/tcp and /proc/net/tcp6: {local port: uid} for connections whose remote end
+    is 127.0.0.1:proxy_port. Server-side entries (local port == proxy_port) are skipped."""
+    out: dict[int, int] = {}
+    for line in proc_net_tcp.splitlines():
+        f = line.split()
+        if len(f) < 8 or ":" not in f[1] or ":" not in f[2] or not f[7].isdigit():
+            continue
+        rem_addr, _, rem_port = f[2].partition(":")
+        loc_port = f[1].rpartition(":")[2]
+        try:
+            if int(rem_port, 16) != proxy_port or not rem_addr.endswith("0100007F"):
+                continue
+            out[int(loc_port, 16)] = int(f[7])
+        except ValueError:
+            continue
+    return out
+
+
+class OwnerSampler:
+    """Calls `read()` (-> {client port: uid}) in a background thread and feeds the tracker."""
+
+    def __init__(self, tracker: OwnerTracker, read, interval_s: float = 0.25):
+        self.tracker, self._read, self._interval = tracker, read, interval_s
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tracker.observe(self._read())
+            except Exception:  # a failed read leaves the owner unknown, nothing more
+                pass
+            self._stop.wait(self._interval)

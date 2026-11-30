@@ -35,6 +35,8 @@ class FakeBackend(Backend):
         self.traffic_calls: list[tuple] = []  # ("setup", serial, system_ca) / ("teardown", serial) / ("reconcile", serial)
         self.fail_traffic_setup = False
         self.fail_traffic_teardown: list[str] = []
+        self.uid: int | None = None            # what app_uid() reports
+        self.connections: dict[int, int] = {}  # what proxy_connections() reports
 
     def list_devices(self) -> list[dict[str, Any]]:
         return [{"serial": "fake-0", "label": "Fake device", "platform": "android"}]
@@ -51,6 +53,12 @@ class FakeBackend(Backend):
     def teardown_traffic(self, serial):
         self.traffic_calls.append(("teardown", serial))
         return list(self.fail_traffic_teardown)
+
+    def app_uid(self, serial, package):
+        return self.uid
+
+    def proxy_connections(self, serial, port):
+        return dict(self.connections)
 
     def reconcile_traffic(self, serial):
         self.traffic_calls.append(("reconcile", serial))

@@ -103,3 +103,13 @@ runner/tools/build_java_bridge.sh
 This writes `runner/malimite_runner/_bridge/java-bridge.js` (not committed). The runner puts it in front of the
 probes whenever the Python `frida` module is 17 or newer; restart the runner after building. Without it a session
 fails with a message that names this command. With Frida 16 nothing is needed.
+
+## Which traffic belongs to the app
+
+With capture on, all of the device's HTTP(S) traffic goes through the proxy, so system services and the browser
+show up next to the app. The proxy only sees adb's side of each connection, so the runner reads
+`/proc/net/tcp` and `/proc/net/tcp6` on the device (about four times a second, through `adb root` or `su`) and
+matches the owning uid of each connection to the proxy against the app's uid (`pm list packages -U`). Each
+`net.http` and `net.tls.pin` event then carries `app_owned`: `true` (only the app's uid), `false` (another uid),
+or no flag (unknown: no root, uid not found, or the app and another uid were active at the same moment).
+This is a heuristic. The web side shows `false` traffic with a "system" badge and never builds findings from it.

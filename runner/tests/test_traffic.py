@@ -101,3 +101,41 @@ class AddonTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OwnerTests(unittest.TestCase):
+    def test_classify(self):
+        c = traffic.classify_owner
+        self.assertIsNone(c({10200}, None))
+        self.assertIsNone(c(set(), 10200))
+        self.assertIs(c({10200}, 10200), True)
+        self.assertIs(c({1000}, 10200), False)
+        self.assertIsNone(c({1000, 10200}, 10200))  # overlap: unknown, never a guess
+
+    def test_parse_keeps_only_connections_to_the_proxy_port(self):
+        text = (
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+            "   0: 0100007F:A1B2 0100007F:87FB 01 00000000:00000000 00:00000000 00000000 10200 0 1 1 0 0\n"
+            "   1: 0100007F:87FB 0100007F:A1B2 01 00000000:00000000 00:00000000 00000000 2000 0 1 1 0 0\n"
+            "   2: 0100007F:C3D4 0100007F:1F90 01 00000000:00000000 00:00000000 00000000 10300 0 1 1 0 0\n"
+            "   3: 0000000000000000FFFF00000100007F:E5F6 0000000000000000FFFF00000100007F:87FB 01 00000000:00000000 "
+            "00:00000000 00000000 1000 0 1 1 0 0\n")
+        self.assertEqual(traffic.parse_proxy_connections(text, 0x87FB), {0xA1B2: 10200, 0xE5F6: 1000})
+
+    def test_tracker_prefers_the_connection_that_just_opened(self):
+        now = [100.0]
+        t = traffic.OwnerTracker(10200, clock=lambda: now[0])
+        t.observe({1: 1000})              # a system connection, old by the time the app connects
+        now[0] = 110.0
+        t.observe({1: 1000, 2: 10200})
+        self.assertIs(t.owner(), True)    # only the app's connection is new
+        now[0] = 120.0
+        t.observe({1: 1000})
+        self.assertIs(t.owner(), False)   # only the system's is live
+
+    def test_tracker_is_unknown_when_uids_overlap_or_nothing_is_seen(self):
+        now = [0.0]
+        t = traffic.OwnerTracker(10200, clock=lambda: now[0])
+        self.assertIsNone(t.owner())
+        t.observe({1: 1000, 2: 10200})
+        self.assertIsNone(t.owner())
