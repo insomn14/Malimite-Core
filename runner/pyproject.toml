@@ -1,0 +1,19 @@
+[project]
+name = "malimite-runner"
+version = "0.1.0"
+description = "Host-side runner for Malimite Dynamic Analysis: adb + Frida, connects outbound to the web service"
+requires-python = ">=3.10"
+dependencies = ["websockets>=13"]
+
+[project.optional-dependencies]
+android = ["frida==17.5.2"]
+
+[project.scripts]
+malimite-runner = "malimite_runner.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["malimite_runner", "malimite_runner.backends"]

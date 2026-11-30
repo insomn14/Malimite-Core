@@ -1,0 +1,15 @@
+id: android.storage.file-write
+version: 1.0.0
+platform: android
+title: Trace files opened for writing
+category: STORAGE
+phase: SECRETS
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0202]
+  assessment_controls: []
+script: file-write-trace.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [storage.file.write]
+requires: {frida: ">=16"}

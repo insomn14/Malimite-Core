@@ -1,0 +1,15 @@
+id: android.ipc.intent-recv
+version: 1.0.0
+platform: android
+title: Trace intents received by Activities (extras not read)
+category: IPC
+phase: SESSION
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0372, MASTG-TEST-0374]
+  assessment_controls: []
+script: intent-recv.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [ipc.intent.recv]
+requires: {frida: ">=16"}

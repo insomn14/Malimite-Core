@@ -60,12 +60,21 @@ _AI_FIX_COLUMNS = [
 ]
 
 
+# Dynamic verification (docs/dynamic-analysis, PLAN.md 3.2). All nullable, so scans without a
+# dynamic session read exactly as before. DynVerdict is the verdict of the rule's latest session.
+_DYNAMIC_COLUMNS = [
+    ("DynVerdict",    "TEXT"),
+    ("DynSessionId",  "TEXT"),
+    ("DynEvidenceRef", "TEXT"),
+]
+
+
 async def _ensure_triage_columns(db) -> None:
-    """ALTER TABLE Vulnerabilities to add any missing triage / AI-fix / source columns."""
+    """ALTER TABLE Vulnerabilities to add any missing triage / AI-fix / source / dynamic columns."""
     async with db.execute("PRAGMA table_info(Vulnerabilities)") as cur:
         rows = await cur.fetchall()
     existing = {r[1].lower() for r in rows}  # column names (case-insensitive)
-    for col, decl in _TRIAGE_COLUMNS + _AI_FIX_COLUMNS + _SOURCE_COLUMN:
+    for col, decl in _TRIAGE_COLUMNS + _AI_FIX_COLUMNS + _SOURCE_COLUMN + _DYNAMIC_COLUMNS:
         if col.lower() not in existing:
             try:
                 await db.execute(f"ALTER TABLE Vulnerabilities ADD COLUMN {col} {decl}")

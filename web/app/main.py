@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 import aiofiles
-from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from .agent import anthropic_oauth, llm_config, loop as agent_loop, ondemand, ru
 from .agent.llm import PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, LlmError, resolve_llm
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
+from .dynamic import routes as dynamic_routes, sessions as dynamic_sessions
 from .models import ScanDetail, ScanMeta
 
 _ACCEPTED_EXTENSIONS = (".ipa", ".apk", ".xapk")   # .xapk = split-APK bundle, merged into one APK by the CLI
@@ -65,6 +66,10 @@ async def _lifespan(_: FastAPI):
     if not settings.api_key:
         log.warning("API_KEY is not set: anyone who can reach this port can upload scans, read results and "
                     "spend this server's LLM quota through the AI Assistant. Set API_KEY and/or bind to 127.0.0.1.")
+    if settings.dynamic_enabled:
+        aborted = await dynamic_sessions.reconcile_on_startup()
+        if aborted:
+            log.warning("dynamic: marked %d session(s) aborted: the web service restarted during them", aborted)
     retention_task = asyncio.create_task(_retention_loop())
     try:
         yield
@@ -90,6 +95,13 @@ def _check_auth(request: Request) -> None:
     key = request.headers.get("X-Api-Key", "")
     if not hmac.compare_digest(key.encode("utf-8"), settings.api_key.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+# Dynamic Analysis routes share the API-key check of every other /api/v1 route.
+app.include_router(dynamic_routes.router, dependencies=[Depends(_check_auth)])
+app.include_router(dynamic_routes.scan_router, dependencies=[Depends(_check_auth)])
+# The runner socket authenticates with its own token (dynamic/runners.py), not the API key.
+app.include_router(dynamic_routes.ws_router)
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────

@@ -1441,6 +1441,31 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .ui-dlg-err{margin-top:.35rem;font-size:.74rem;color:#b91c1c}
 .btn.btn-danger-solid{background:var(--red);color:#fff}.btn.btn-danger-solid:hover{filter:brightness(.92)}
 @media(max-width:600px){.cfgp-grid{grid-template-columns:1fr}}
+
+/* Dynamic tab (D1) */
+.dyn-stack{display:flex;flex-direction:column;gap:1rem}
+.dyn-probes{display:flex;flex-direction:column;gap:.5rem;margin-top:.25rem}
+.dyn-probe{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;cursor:pointer}
+.dyn-probe input{margin-top:.2rem}
+.dyn-consent{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
+.dyn-table-wrap{overflow-x:auto}
+.dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
+.dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
+.dyn-row{cursor:pointer}
+.dyn-row:hover,.dyn-row.sel{background:var(--bg)}
+.dyn-console-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem}
+.dyn-spacer{flex:1}
+.dyn-filter{margin:.5rem 0}
+.dyn-filter input{width:100%;max-width:420px}
+.dyn-events{border:1px solid var(--border);border-radius:var(--radius);max-height:520px;overflow:auto;background:var(--surface)}
+.dyn-ev{border-bottom:1px solid var(--border);padding:.45rem .6rem;cursor:pointer;font-size:.86rem}
+.dyn-ev:last-child{border-bottom:0}
+.dyn-ev-head{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.dyn-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;flex:1 1 200px;min-width:0}
+.dyn-detail{display:none;margin-top:.4rem}
+.dyn-ev.open .dyn-detail{display:block}
+.dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
+@media (max-width:640px){.dyn-console-head{gap:.35rem}.dyn-preview{white-space:normal}}
 </style>
 <!-- Vendored, self-hosted (not a CDN) so Decompiled › Functions' syntax highlighting works offline — see THIRD_PARTY_NOTICES.md -->
 <link rel="stylesheet" href="/vendor/hljs/styles/atom-one-dark.min.css"/>
@@ -3888,21 +3913,21 @@ route('config', async function() {
 
 
 /* ── scan detail view ── */
-const TABS = ['summary','vulnerabilities','assessment','decompiled','llm','assistant','log','downloads'];
+const TABS = ['summary','vulnerabilities','assessment','dynamic','decompiled','llm','assistant','log','downloads'];
 
 function tabsForDetail(detail) {
   const mode = String(detail?.llm_mode || '').toLowerCase().replace(/-/g, '_');
   const showOff = mode === 'offensive' || mode === 'offense' || mode === 'frida' || mode === 'bypass';
-  const tabs = TABS.filter(t => t !== 'assistant' || detail?.state === 'done');
+  const tabs = TABS.filter(t => (t !== 'assistant' || detail?.state === 'done') && (t !== 'dynamic' || dynamicAvailable(detail)));
   if (!showOff) return tabs;
   const i = tabs.indexOf('llm');
   tabs.splice(i >= 0 ? i : tabs.length, 0, 'offensive');
   return tabs;
 }
 
-const TAB_ICONS = {summary:'layers', vulnerabilities:'bug', assessment:'shield', decompiled:'code',
+const TAB_ICONS = {summary:'layers', vulnerabilities:'bug', assessment:'shield', dynamic:'zap', decompiled:'code',
   offensive:'crosshair', llm:'sparkles', assistant:'message', log:'terminal', downloads:'download'};
-const TAB_LABELS = {llm:'LLM Findings', assistant:'AI Assistant'};
+const TAB_LABELS = {llm:'LLM Findings', assistant:'AI Assistant', dynamic:'Dynamic'};
 
 function tabLabel(t) {
   return TAB_LABELS[t] || (t.charAt(0).toUpperCase() + t.slice(1));
@@ -3980,6 +4005,7 @@ route('scan', async function(id, tab='summary', sub, params) {
   // first) still has it before the Vulnerabilities tab renders.
   try { await fetchConfigProviders(); } catch (_) { /* dropdowns fall back to "no providers" below */ }
 
+  await loadDynamicStatus();  // decides whether the Dynamic tab exists for this scan
   const tabs = tabsForDetail(detail);
   if (tab === 'offensive' && !tabs.includes('offensive')) tab = 'summary';
   const tabsHtml = tabs.map(t =>
@@ -4065,6 +4091,7 @@ window.goTab = function(id, tab) {
 };
 
 async function renderTab(id, tab, detail, nav = {}) {
+  if (tab !== 'dynamic') abortDynamicStream();  // leaving the console must close its live stream
   const el = document.getElementById('tab-content');
   if (!el) return;
   document.getElementById('app')?.classList.toggle('main-wide', tab === 'decompiled');
@@ -4085,6 +4112,7 @@ async function renderTab(id, tab, detail, nav = {}) {
         break;
       case 'vulnerabilities': await tabVulnerabilities(el, id, detail); break;
       case 'assessment':      await tabAssessment(el, id, detail); break;
+      case 'dynamic':        await tabDynamic(el, id, detail); break;
       case 'decompiled':      await tabDecompiled(el, id, detail, nav); break;
       case 'offensive':   await tabOffensive(el, id, detail); break;
       case 'llm':         await tabLlm(el, id, detail); break;
@@ -4096,6 +4124,290 @@ async function renderTab(id, tab, detail, nav = {}) {
   } catch(e) {
     el.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ── Dynamic tab (Android, D1): devices, session launcher with consent, live console ──
+   Shown only when the server reports DYNAMIC_ENABLED and the scan is a finished .apk. Every
+   request goes through api() or headers(), so the X-Api-Key check applies here too. */
+const dynGlobal = { enabled: false };
+const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
+                  error: null, filter: '', ctl: null, probes: null };
+const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
+                   device_lost:'error', done:'done', error:'error', aborted:'error'};
+const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'device_lost'];
+
+async function loadDynamicStatus() {
+  try { dynGlobal.enabled = !!(await api('/dynamic/status')).enabled; }
+  catch (_) { dynGlobal.enabled = false; }
+  return dynGlobal.enabled;
+}
+function dynamicAvailable(detail) {
+  return dynGlobal.enabled && String(detail?.state || '') === 'done' && /\.apk$/i.test(String(detail?.filename || ''));
+}
+function dynBadge(state) {
+  return `<span class="badge badge-${DYN_BADGE[state] || 'queued'}">${esc(state)}</span>`;
+}
+function dynTime(ms) {
+  return ms ? new Date(ms).toLocaleTimeString() : '';
+}
+function abortDynamicStream() {
+  if (dynView.ctl) { dynView.ctl.abort(); dynView.ctl = null; }
+}
+
+async function tabDynamic(el, id, detail) {
+  if (!dynamicAvailable(detail)) {
+    el.innerHTML = '<div class="empty">Dynamic analysis needs a finished Android (.apk) scan and DYNAMIC_ENABLED=true on the server.</div>';
+    return;
+  }
+  if (dynView.scanId !== id) {
+    abortDynamicStream();
+    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
+  }
+  el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const [devices, probes, sessions] = await Promise.all([
+    api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`)]);
+  dynView.probes = probes;
+  el.innerHTML = dynHtml(id, devices, probes, sessions, detail);
+  if (dynView.sid) await dynOpenConsole(id, dynView.sid);
+}
+
+function dynHtml(id, devices, probes, sessions, detail) {
+  const deviceOpts = devices.length
+    ? devices.map(d => `<option value="${escAttr(d.device_id)}"${d.busy_session_id ? ' disabled' : ''}>${esc(d.label)} (${esc(d.runner_label)})${d.busy_session_id ? ' · busy' : ''}</option>`).join('')
+    : '';
+  const probeRows = probes.map(p => `
+    <label class="dyn-probe">
+      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" checked onchange="dynFormCheck('${id}')">
+      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
+      <span class="muted"> · ${esc(p.intrusiveness)} · ${esc(p.phase)}</span></span>
+    </label>`).join('');
+  const sessionRows = sessions.length
+    ? sessions.map(s => `
+      <tr class="dyn-row${s.session_id === dynView.sid ? ' sel' : ''}" onclick="dynOpen('${id}','${s.session_id}')">
+        <td>${dynBadge(s.state)}</td>
+        <td class="mono">${esc(s.session_id.slice(0, 8))}</td>
+        <td>${esc(s.device_label || '')}</td>
+        <td>${esc(String((s.probes || []).length))} probe(s)</td>
+        <td>${esc(String(s.event_count || 0))}</td>
+        <td class="muted">${esc(dynTime(s.created_at ? s.created_at * 1000 : 0))}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="6" class="muted">No sessions yet.</td></tr>';
+  const noRunner = !devices.length ? `
+    <div class="alert alert-info">
+      No device is connected. Start a runner on the machine that has the device. The runner connects out to this server.
+      <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
+      <div id="dyn-token"></div>
+    </div>` : '';
+  return `
+    <div class="dyn-stack">
+      <div class="card">
+        <h3>Devices</h3>
+        ${noRunner}
+        ${devices.length ? `<div class="muted">${devices.length} device(s) connected. Package: <span class="mono">${esc(detail.bundle_id || '')}</span></div>` : ''}
+      </div>
+      <div class="card">
+        <h3>Start a session</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem">Runs the app on the device with passive probes. Probes observe, they do not change behavior. Nothing is sent to the app's network or changed on the device beyond installing this APK.</p>
+        <div class="field"><label>Device</label>
+          <select id="dyn-device" onchange="dynFormCheck('${id}')" ${devices.length ? '' : 'disabled'}>
+            <option value="">${devices.length ? 'Choose a device' : 'No device connected'}</option>${deviceOpts}
+          </select></div>
+        <div class="field"><label>Probes</label><div class="dyn-probes">${probeRows}</div></div>
+        <label class="dyn-consent">
+          <input type="checkbox" id="dyn-consent" onchange="dynFormCheck('${id}')">
+          <span>I am authorized to test this app on this device. I understand the session installs the APK and records runtime behavior, and that events are stored for this scan.</span>
+        </label>
+        <div style="margin-top:.75rem"><button type="button" class="btn btn-primary" id="dyn-start" disabled onclick="dynStart('${id}')">Start session</button></div>
+        <div id="dyn-msg"></div>
+      </div>
+      <div class="card">
+        <h3>Sessions</h3>
+        <div class="dyn-table-wrap"><table class="dyn-table">
+          <thead><tr><th>State</th><th>Session</th><th>Device</th><th>Probes</th><th>Events</th><th>Created</th></tr></thead>
+          <tbody>${sessionRows}</tbody></table></div>
+      </div>
+      ${dynView.sid ? dynConsoleShell(id) : ''}
+    </div>`;
+}
+
+function dynConsoleShell(id) {
+  return `
+    <div class="card" id="dyn-console">
+      <div class="dyn-console-head">
+        <h3 style="margin:0">Live console</h3>
+        <span id="dyn-state"></span>
+        <span class="muted mono" id="dyn-sid"></span>
+        <span class="dyn-spacer"></span>
+        <button type="button" class="btn btn-ghost btn-sm" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="dyn-stop" onclick="dynControl('${id}','stop')">Stop</button>
+      </div>
+      <div id="dyn-error"></div>
+      <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
+      <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
+    </div>`;
+}
+
+function dynFormCheck(id) {
+  const btn = document.getElementById('dyn-start');
+  if (!btn) return;
+  const device = document.getElementById('dyn-device')?.value;
+  const consent = document.getElementById('dyn-consent')?.checked;
+  const probes = [...document.querySelectorAll('input[name="dyn-probe"]:checked')].length;
+  btn.disabled = !(device && consent && probes);
+}
+
+async function dynStart(id) {
+  const msg = document.getElementById('dyn-msg');
+  const body = {
+    device_id: document.getElementById('dyn-device').value,
+    probes: [...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => ({id: i.value})),
+    consent: {accepted: true, statement_version: '2026-11', scope_note: ''},
+  };
+  try {
+    const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    abortDynamicStream();
+    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null});
+    goTab(id, 'dynamic');
+  } catch (e) {
+    if (msg) msg.innerHTML = `<div class="alert alert-error" style="margin-top:.75rem">${esc(e.message)}</div>`;
+  }
+}
+
+function dynOpen(id, sid) {
+  abortDynamicStream();
+  Object.assign(dynView, {sid, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
+  goTab(id, 'dynamic');
+}
+
+async function dynControl(id, op) {
+  if (!dynView.sid) return;
+  try {
+    const s = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/${op}`, {method: 'POST'});
+    dynSetState(s.state, s.error);
+  } catch (e) {
+    document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+async function dynNewToken() {
+  const box = document.getElementById('dyn-token');
+  try {
+    const t = await api('/dynamic/runners/token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label: 'runner'})});
+    const cmd = `MALIMITE_RUNNER_TOKEN=${t.token} MALIMITE_WEB_URL=${location.origin} MALIMITE_FRIDA_SERVER=/path/to/frida-server malimite-runner`;
+    box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now.</p><pre class="dyn-pre">${esc(cmd)}</pre>`;
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+function dynSetFilter(v) {
+  dynView.filter = v || '';
+  dynRenderEvents();
+}
+
+function dynSetState(state, error) {
+  dynView.state = state;
+  dynView.error = error || null;
+  const st = document.getElementById('dyn-state');
+  if (st) st.innerHTML = state ? dynBadge(state) : '';
+  const sid = document.getElementById('dyn-sid');
+  if (sid && dynView.sid) sid.textContent = dynView.sid.slice(0, 8);
+  const err = document.getElementById('dyn-error');
+  if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
+  const active = DYN_ACTIVE.includes(state);
+  for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active]]) {
+    const b = document.getElementById(sel);
+    if (b) b.disabled = !on;
+  }
+}
+
+async function dynOpenConsole(id, sid) {
+  const base = `/scans/${id}/dynamic/sessions/${sid}`;
+  if (!dynView.events.length) {
+    for (;;) {
+      const page = await api(`${base}/events?after_seq=${dynView.lastSeq}&limit=500`);
+      for (const ev of page) dynAdd(ev);
+      if (page.length < 500) break;
+    }
+  }
+  const row = await api(base);
+  dynSetState(row.state, row.error);
+  dynRenderEvents();
+  if (DYN_ACTIVE.includes(row.state)) dynStream(id, sid);
+}
+
+function dynAdd(ev) {
+  if (dynView.seen.has(ev.seq)) return;
+  dynView.seen.add(ev.seq);
+  dynView.events.push(ev);
+  if (ev.seq > dynView.lastSeq) dynView.lastSeq = ev.seq;
+}
+
+function dynRenderEvents() {
+  const box = document.getElementById('dyn-events');
+  if (!box) return;
+  const f = dynView.filter.trim().toLowerCase();
+  const rows = dynView.events.filter(e => !f || String(e.kind).toLowerCase().startsWith(f));
+  if (!rows.length) {
+    box.innerHTML = `<div class="muted" style="padding:.75rem">${dynView.events.length ? 'No events match this filter.' : 'No events yet. Interact with the app on the device.'}</div>`;
+    return;
+  }
+  box.innerHTML = rows.map(e => `
+    <div class="dyn-ev" onclick="this.classList.toggle('open')">
+      <div class="dyn-ev-head">
+        <span class="mono muted">${esc(dynTime(e.ts_ms))}</span>
+        <span class="mono">${esc(e.kind)}</span>
+        <span class="muted mono">${esc(e.probe_id || e.source)}</span>
+        ${e.severity_hint ? sevBadge(e.severity_hint) : ''}
+        <span class="dyn-preview muted">${esc(JSON.stringify(e.data).slice(0, 140))}</span>
+      </div>
+      <div class="dyn-detail">
+        <pre class="dyn-pre">${esc(JSON.stringify(e.data, null, 2))}</pre>
+        ${(e.stack || []).length ? `<pre class="dyn-pre">${esc(e.stack.join('\n'))}</pre>` : ''}
+      </div>
+    </div>`).join('');
+}
+
+async function dynStream(id, sid) {
+  abortDynamicStream();
+  const ctl = new AbortController();
+  dynView.ctl = ctl;
+  let attempts = 0;
+  while (!ctl.signal.aborted && attempts < 5) {
+    try {
+      const h = headers({});
+      if (dynView.lastSeq >= 0) h['Last-Event-ID'] = String(dynView.lastSeq);
+      const r = await fetch(`/api/v1/scans/${id}/dynamic/sessions/${sid}/stream`, {headers: h, signal: ctl.signal});
+      if (!r.ok) throw new Error(`stream ${r.status}`);
+      attempts = 0;
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = '', finished = false;
+      while (!finished) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, {stream: true});
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          let event = 'message', data = '';
+          for (const line of chunk.split('\n')) {
+            if (line.startsWith('event: ')) event = line.slice(7);
+            else if (line.startsWith('data: ')) data += line.slice(6);
+          }
+          if (event === 'event' && data) { dynAdd(JSON.parse(data)); dynRenderEvents(); }
+          else if (event === 'status' && data) { const s = JSON.parse(data); dynSetState(s.state, s.error); }
+          else if (event === 'end') { finished = true; }
+        }
+      }
+      if (finished) { ctl.abort(); break; }
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      attempts++;
+      await new Promise(res => setTimeout(res, 1500));
+    }
+  }
+  if (dynView.ctl === ctl) dynView.ctl = null;
 }
 
 /* ── AI Assistant tab ── */

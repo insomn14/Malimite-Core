@@ -1,0 +1,442 @@
+"""Dynamic sessions: state machine, persistence in dynamic.sqlite, event ingestion, live fan-out.
+
+One session is one probe run against one device for one scan (PLAN.md 5.1). Every state change
+goes through transition(), so an illegal move is an error and never a silent write. Events are
+validated against the envelope model before they are stored, and stored by (session, seq), so a
+runner that resends after a reconnect cannot create duplicates.
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import secrets
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+from pydantic import ValidationError
+
+from .. import scanner
+from ..config import settings
+from . import probes, runners
+from .models import EventEnvelope, SessionCreate
+from .store import dynamic_db_path, ensure_dynamic_store
+
+log = logging.getLogger("malimite")
+
+TERMINAL = frozenset({"done", "error", "aborted"})
+ACTIVE = frozenset({"created", "preparing", "running", "paused", "stopping", "device_lost"})
+_ALLOWED = {
+    "created": {"preparing", "aborted", "error"},
+    "preparing": {"running", "error", "device_lost", "stopping", "aborted"},
+    "running": {"paused", "stopping", "device_lost", "aborted", "error", "done"},
+    "paused": {"running", "stopping", "aborted", "error"},
+    "device_lost": {"running", "error", "stopping", "aborted"},
+    "stopping": {"done", "error", "aborted"},
+}
+
+
+class SessionError(Exception):
+    status = 400
+
+
+class InvalidRequest(SessionError):
+    status = 400
+
+
+class NotFound(SessionError):
+    status = 404
+
+
+class Conflict(SessionError):
+    status = 409
+
+
+class InvalidTransition(Conflict):
+    pass
+
+
+# In-memory indexes. They are rebuilt from the databases at startup (reconcile_on_startup).
+_scan_of: dict[str, Path] = {}          # session_id -> scan directory
+_active_device: dict[str, str] = {}      # session_id -> device_id, while the session is active
+_apk: dict[str, tuple[Path, float]] = {}  # one-shot-ish APK tokens: token -> (file, expiry)
+_subs: dict[str, set[asyncio.Event]] = {}
+
+
+def transition_allowed(current: str, new: str) -> bool:
+    return current == new or new in _ALLOWED.get(current, set())
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _connect(scan_dir: Path) -> aiosqlite.Connection:
+    return aiosqlite.connect(dynamic_db_path(scan_dir))
+
+
+async def _fetch_row(scan_dir: Path, session_id: str) -> dict[str, Any] | None:
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM dyn_sessions WHERE session_id = ?", (session_id,)) as cur:
+            row = await cur.fetchone()
+    return dict(row) if row else None
+
+
+async def _locate(session_id: str) -> Path | None:
+    scan_dir = _scan_of.get(session_id)
+    if scan_dir is not None:
+        return scan_dir
+    for db_file in settings.scan_dir.glob("*/" + "dynamic.sqlite"):
+        if await _fetch_row(db_file.parent, session_id):
+            _scan_of[session_id] = db_file.parent
+            return db_file.parent
+    return None
+
+
+def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
+    out = {k: row[k] for k in (
+        "session_id", "scan_id", "runner_id", "device_id", "device_label", "platform", "state", "mode",
+        "package", "created_at", "started_at", "finished_at", "error")}
+    out["probes"] = json.loads(row["probes_json"] or "[]")
+    out["consent"] = json.loads(row["consent_json"] or "null")
+    out["event_count"] = event_count
+    return out
+
+
+async def _set_state(scan_dir: Path, session_id: str, new: str, error: str | None = None) -> dict[str, Any]:
+    """Apply one transition, checking it against the table. Raises InvalidTransition."""
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None:
+        raise NotFound("session not found")
+    current = row["state"]
+    if current == new:
+        return row
+    if not transition_allowed(current, new):
+        raise InvalidTransition(f"cannot move a {current} session to {new}")
+    now = int(time.time())
+    sets = ["state = ?"]
+    args: list[Any] = [new]
+    if new == "running" and row["started_at"] is None:
+        sets.append("started_at = ?")
+        args.append(now)
+    if new in TERMINAL:
+        sets.append("finished_at = ?")
+        args.append(now)
+        _active_device.pop(session_id, None)
+    if error is not None:
+        sets.append("error = ?")
+        args.append(error[:500])
+    args.append(session_id)
+    async with _connect(scan_dir) as db:
+        await db.execute(f"UPDATE dyn_sessions SET {', '.join(sets)} WHERE session_id = ?", args)
+        await db.commit()
+    _notify(session_id)
+    return await _fetch_row(scan_dir, session_id) or row
+
+
+def _notify(session_id: str) -> None:
+    for ev in list(_subs.get(session_id, ())):
+        ev.set()
+
+
+def subscribe(session_id: str) -> asyncio.Event:
+    ev = asyncio.Event()
+    _subs.setdefault(session_id, set()).add(ev)
+    return ev
+
+
+def unsubscribe(session_id: str, ev: asyncio.Event) -> None:
+    _subs.get(session_id, set()).discard(ev)
+
+
+# ── APK hand-off to the runner ─────────────────────────────────────────────────
+
+def issue_apk_token(scan_dir: Path) -> str:
+    now = time.time()
+    for tok in [t for t, (_, exp) in _apk.items() if exp < now]:
+        del _apk[tok]
+    token = secrets.token_urlsafe(24)
+    _apk[token] = (scan_dir / "upload.apk", now + settings.dynamic_apk_token_ttl_s)
+    return token
+
+
+def resolve_apk_token(token: str) -> Path | None:
+    entry = _apk.get(token)
+    if entry is None or entry[1] < time.time():
+        return None
+    return entry[0]
+
+
+# ── create, start, control ─────────────────────────────────────────────────────
+
+async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-key") -> dict[str, Any]:
+    meta = scanner._read_meta(scan_id)
+    if meta is None:
+        raise NotFound("scan not found")
+    filename = str(meta.get("filename") or "")
+    if not filename.lower().endswith(".apk"):
+        raise InvalidRequest("Dynamic analysis currently supports Android .apk scans only (iOS arrives in D5; "
+                             "XAPK bundles are not supported yet).")
+    if not body.consent.accepted:
+        raise InvalidRequest("Consent is required: the session will run code on a device and record its behavior.")
+    scan_dir = settings.scan_dir / scan_id
+    apk = scan_dir / "upload.apk"
+    if not apk.exists():
+        raise InvalidRequest("The scan's APK is no longer stored, so it cannot be installed on a device.")
+
+    scan_json = scanner._read_scan_json(scan_id) or {}
+    bundle = scan_json.get("bundleIdentifier")
+    if not bundle:
+        raise InvalidRequest("The scan does not record a package name.")
+    if body.package and body.package != bundle:
+        raise InvalidRequest(f"Scope lock: this session may only target the scan's package {bundle}.")
+
+    runner_id, _, serial = body.device_id.partition(":")
+    conn = runners.get(runner_id)
+    if conn is None:
+        raise Conflict("The runner for this device is offline.")
+    device = next((d for d in conn.devices if d.get("device_id") == body.device_id), None)
+    if device is None:
+        raise NotFound("device not found on that runner")
+    if body.device_id in _active_device.values():
+        raise Conflict("This device already has an active session. Stop it first.")
+
+    catalog = probes.load_catalog()
+    probe_rows: list[dict[str, Any]] = []
+    for req in body.probes:
+        defn = catalog.get(req.id)
+        if defn is None:
+            raise InvalidRequest(f"unknown probe: {req.id}")
+        try:
+            params = probes.resolve_params(defn, req.params)
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        probe_rows.append({"id": defn.manifest.id, "version": defn.manifest.version,
+                           "sha256": defn.sha256, "params": params})
+
+    session_id = uuid.uuid4().hex
+    created = int(time.time())
+    consent = {"accepted": True, "statement_version": body.consent.statement_version,
+               "scope_note": body.consent.scope_note, "actor": actor, "ts": created}
+    await ensure_dynamic_store(scan_dir)
+    async with _connect(scan_dir) as db:
+        await db.execute(
+            """INSERT INTO dyn_sessions (session_id, scan_id, runner_id, device_id, device_label, platform,
+                 state, mode, package, build_sha256, static_engine, probes_json, options_json, consent_json,
+                 created_at)
+               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, '{}', ?, ?)""",
+            (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, bundle,
+             _sha256_file(apk), str(meta.get("decompiler") or "jadx"), json.dumps(probe_rows),
+             json.dumps(consent), created))
+        await db.commit()
+    _scan_of[session_id] = scan_dir
+    _active_device[session_id] = body.device_id
+
+    token = issue_apk_token(scan_dir)
+    payload = {
+        "type": "command", "op": "start", "session_id": session_id, "serial": serial,
+        "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
+        "apk_sha256": _sha256_file(apk), "probes": [
+            {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
+             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
+            for row in probe_rows for defn in [catalog[row["id"]]]],
+    }
+    try:
+        await conn.send(payload)
+    except Exception as exc:  # the socket died between the check and the send
+        await _set_state(scan_dir, session_id, "error", error=f"could not reach runner: {exc}")
+        raise Conflict("The runner disconnected before the session could start.") from exc
+    await _set_state(scan_dir, session_id, "preparing")
+    return _row_out(await _fetch_row(scan_dir, session_id) or {}, 0)
+
+
+async def control(session_id: str, op: str) -> dict[str, Any]:
+    scan_dir = await _locate(session_id)
+    if scan_dir is None:
+        raise NotFound("session not found")
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None:
+        raise NotFound("session not found")
+    if op == "stop" and row["state"] in TERMINAL:
+        return _row_out(row, 0)  # idempotent
+    target = {"stop": "stopping", "pause": "paused", "resume": "running"}[op]
+    if not transition_allowed(row["state"], target):
+        raise InvalidTransition(f"cannot {op} a {row['state']} session")
+    conn = runners.get(row["runner_id"]) if row["runner_id"] else None
+    if conn is None:
+        if op == "stop":
+            row = await _set_state(scan_dir, session_id, "aborted", error="runner offline at stop")
+            return _row_out(row, 0)
+        raise Conflict("The runner for this session is offline.")
+    await conn.send({"type": "command", "op": op, "session_id": session_id})
+    row = await _set_state(scan_dir, session_id, target)
+    return _row_out(row, 0)
+
+
+# ── runner messages ────────────────────────────────────────────────────────────
+
+async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -> None:
+    kind = msg.get("type")
+    conn.last_seen = time.time()
+    if kind == "hello":
+        conn.devices = [dict(d, device_id=f"{conn.runner_id}:{d.get('serial') or d.get('device_id')}",
+                             runner_id=conn.runner_id, label=d.get("label") or "device",
+                             platform=d.get("platform") or "android", serial=d.get("serial") or "")
+                        for d in msg.get("devices") or []]
+        reported = [str(s) for s in msg.get("active_sessions") or []]
+        known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
+        stop = [sid for sid in reported if sid not in known]
+        conn.active_sessions = [sid for sid in reported if sid in known]
+        # A session this runner owned but no longer reports (for example after a restart of the runner
+        # process) is gone on the device side. Abort it, and keep the events already stored.
+        for sid in [s for s in known if s not in reported]:
+            scan_dir = await _locate(sid)
+            if scan_dir is not None:
+                try:
+                    await _set_state(scan_dir, sid, "aborted", error="runner reconnected without this session")
+                except InvalidTransition:
+                    pass
+        await conn.send({"type": "hello_ack", "accepted": True, "server_version": "0.1.0",
+                         "min_schema_version": 1, "stop_sessions": stop})
+    elif kind == "heartbeat":
+        return
+    elif kind == "event":
+        seq = await ingest_event(conn.runner_id, msg.get("event") or {})
+        if seq is not None:
+            await conn.send({"type": "ack", "session_id": (msg.get("event") or {}).get("session_id"), "seq": seq})
+    elif kind == "session_state":
+        await apply_runner_state(conn.runner_id, str(msg.get("session_id")), str(msg.get("state")),
+                                 msg.get("error"))
+    else:
+        log.warning("runner %s sent an unknown message type %r", conn.runner_id, kind)
+
+
+async def ingest_event(runner_id: str, raw: dict[str, Any]) -> int | None:
+    try:
+        env = EventEnvelope.model_validate(raw)
+    except ValidationError as exc:
+        log.warning("runner %s sent an invalid event: %s", runner_id, exc.errors()[0]["msg"])
+        return None
+    scan_dir = await _locate(env.session_id)
+    if scan_dir is None:
+        return None
+    row = await _fetch_row(scan_dir, env.session_id)
+    if row is None or row["runner_id"] != runner_id:
+        return None  # an event for a session this runner does not own is dropped
+    async with _connect(scan_dir) as db:
+        await db.execute(
+            """INSERT OR IGNORE INTO dyn_events (session_id, seq, ts_ms, source, kind, probe_id,
+                 severity_hint, thread, stack_json, data_json, redacted)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (env.session_id, env.seq, env.ts_ms, env.source, env.kind, env.probe_id, env.severity_hint,
+             env.thread, json.dumps(env.stack), json.dumps(env.data, ensure_ascii=False),
+             1 if env.redacted else 0))
+        await db.commit()
+    _notify(env.session_id)
+    return env.seq
+
+
+async def apply_runner_state(runner_id: str, session_id: str, state: str, error: str | None) -> None:
+    scan_dir = await _locate(session_id)
+    if scan_dir is None:
+        return
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None or row["runner_id"] != runner_id:
+        return
+    try:
+        await _set_state(scan_dir, session_id, state, error=error)
+    except InvalidTransition:
+        log.warning("runner %s reported an impossible state change for %s: %s -> %s",
+                    runner_id, session_id, row["state"], state)
+
+
+async def on_runner_lost(runner_id: str) -> None:
+    for sid, did in list(_active_device.items()):
+        if did.startswith(runner_id + ":"):
+            scan_dir = await _locate(sid)
+            if scan_dir is not None:
+                try:
+                    await _set_state(scan_dir, sid, "aborted", error="runner disconnected")
+                except InvalidTransition:
+                    pass
+
+
+async def reconcile_on_startup() -> int:
+    """Sessions that were active when the web service stopped cannot be trusted: their runner's
+    state is unknown. They become aborted; events already stored are kept."""
+    n = 0
+    if not settings.scan_dir.exists():
+        return 0
+    for db_file in settings.scan_dir.glob("*/dynamic.sqlite"):
+        async with aiosqlite.connect(db_file) as db:
+            placeholders = ",".join("?" for _ in ACTIVE)
+            cur = await db.execute(
+                f"UPDATE dyn_sessions SET state = 'aborted', error = 'web service restarted', "
+                f"finished_at = ? WHERE state IN ({placeholders})", (int(time.time()), *ACTIVE))
+            n += cur.rowcount
+            await db.commit()
+    _active_device.clear()
+    return n
+
+
+# ── queries ────────────────────────────────────────────────────────────────────
+
+async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
+    scan_dir = settings.scan_dir / scan_id
+    if not dynamic_db_path(scan_dir).exists():
+        return []
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+                "SELECT s.*, (SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id) AS event_count "
+                "FROM dyn_sessions s WHERE s.scan_id = ? ORDER BY s.created_at DESC", (scan_id,)) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+    return [_row_out(r, int(r["event_count"])) for r in rows]
+
+
+async def get_session(scan_id: str, session_id: str) -> dict[str, Any] | None:
+    scan_dir = settings.scan_dir / scan_id
+    if not dynamic_db_path(scan_dir).exists():
+        return None
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None or row["scan_id"] != scan_id:
+        return None
+    return _row_out(row, await count_events(scan_dir, session_id))
+
+
+async def count_events(scan_dir: Path, session_id: str) -> int:
+    async with _connect(scan_dir) as db:
+        async with db.execute("SELECT COUNT(*) FROM dyn_events WHERE session_id = ?", (session_id,)) as cur:
+            return int((await cur.fetchone())[0])
+
+
+async def list_events(scan_dir: Path, session_id: str, after_seq: int = -1, limit: int = 200,
+                      kind: str | None = None) -> list[dict[str, Any]]:
+    limit = max(1, min(limit, 500))
+    sql = ("SELECT seq, ts_ms, source, kind, probe_id, severity_hint, thread, stack_json, data_json, redacted "
+           "FROM dyn_events WHERE session_id = ? AND seq > ?")
+    args: list[Any] = [session_id, after_seq]
+    if kind:
+        sql += " AND kind LIKE ?"
+        args.append(kind.rstrip("*") + "%")
+    sql += " ORDER BY seq LIMIT ?"
+    args.append(limit)
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(sql, args) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+    return [{"seq": r["seq"], "ts_ms": r["ts_ms"], "source": r["source"], "kind": r["kind"],
+             "probe_id": r["probe_id"], "severity_hint": r["severity_hint"], "thread": r["thread"],
+             "stack": json.loads(r["stack_json"] or "[]"), "data": json.loads(r["data_json"] or "{}"),
+             "redacted": bool(r["redacted"])} for r in rows]

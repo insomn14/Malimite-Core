@@ -1,0 +1,278 @@
+"""Dynamic Analysis contracts, schema version 1: event envelope, probe manifest, status.
+
+This module is the Python source of truth for the contract. The runner (runner/malimite_runner)
+has its own stdlib validator that must accept and reject the same inputs; the cross-check test
+in web/tests/test_dynamic_models.py runs both against runner/tests/fixtures/. The JSON Schemas in
+docs/dynamic-analysis/schemas/ are generated from these models:
+
+    python -m web.app.dynamic.models docs/dynamic-analysis/schemas
+
+and a test fails when the committed files drift from the models.
+"""
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, Strict, field_validator, model_validator
+
+SCHEMA_VERSION = 1
+
+KIND_NAMESPACES = frozenset({
+    "crypto", "keystore", "keychain", "storage", "net", "webview", "ipc",
+    "detect", "clipboard", "log", "biometric", "runtime", "runner",
+})
+_KIND_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$")
+# Keys that carry secret material. With redacted=true the runner must replace their values with
+# {len, sha256_8, preview_masked}, so a raw value under one of these keys is rejected here.
+SENSITIVE_KEYS = frozenset({"key", "secret", "password", "token", "plaintext", "value"})
+_PROBE_ID_RE = re.compile(r"^(android|ios)\.[a-z0-9][a-z0-9.-]*@\d+\.\d+\.\d+$")
+_PROBE_NAME_RE = re.compile(r"^(android|ios)\.[a-z0-9][a-z0-9.-]*$")
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
+_SCRIPT_RE = re.compile(r"^[a-z0-9][a-z0-9-]*\.js$")
+
+Severity = Literal["INFO", "LOW", "MEDIUM", "HIGH"]
+Source = Literal["frida", "mitm", "logcat", "fsdiff", "ui", "runner"]
+Platform = Literal["android", "ios"]
+
+
+def validate_kind(kind: str) -> str:
+    """Event kinds are namespace.dot names from the v1 catalog (PROTOCOL.md, section 3)."""
+    if not _KIND_RE.match(kind) or kind.split(".", 1)[0] not in KIND_NAMESPACES:
+        raise ValueError(f"unknown event kind: {kind!r}")
+    return kind
+
+
+class EventEnvelope(BaseModel):
+    """One event from a runner: the only shape that crosses the runner-web boundary."""
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1]
+    session_id: str = Field(min_length=1, max_length=64)
+    seq: Annotated[int, Strict(), Field(ge=0)]
+    ts_ms: Annotated[int, Strict(), Field(ge=0)]
+    source: Source
+    kind: str
+    probe_id: str | None = None
+    thread: str | None = None
+    stack: list[str] = Field(default_factory=list, max_length=64)
+    data: dict[str, Any] = Field(default_factory=dict)
+    severity_hint: Severity | None = None
+    redacted: bool = True
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _version_not_bool(cls, v: Any) -> Any:
+        if isinstance(v, bool):  # True == 1 in Python; the wire format must say 1
+            raise ValueError("schema_version must be the integer 1")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind_known(cls, v: str) -> str:
+        return validate_kind(v)
+
+    @field_validator("probe_id")
+    @classmethod
+    def _probe_id_pinned(cls, v: str | None) -> str | None:
+        if v is not None and not _PROBE_ID_RE.match(v):
+            raise ValueError("probe_id must be <platform.name>@<semver>")
+        return v
+
+    @model_validator(mode="after")
+    def _secrets_redacted(self) -> "EventEnvelope":
+        if self.redacted:
+            leaked = sorted(k for k in self.data if k.lower() in SENSITIVE_KEYS)
+            if leaked:
+                raise ValueError(f"sensitive keys must be redacted before leaving the runner: {leaked}")
+        return self
+
+
+class ProbeParam(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["bool", "int", "str"]
+    default: bool | int | str
+
+
+class ProbeTests(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rules: list[str] = Field(default_factory=list)
+    assessment_controls: list[str] = Field(default_factory=list)
+
+
+class VerdictRule(BaseModel):
+    """Declarative verdict condition. Interpreted by correlate.py in D3; no free code here."""
+    model_config = ConfigDict(extra="forbid")
+
+    when: dict[str, Any] = Field(min_length=1)
+    rule: str
+    result: Literal["CONFIRMED", "NOT_REPRODUCED", "INCONCLUSIVE"]
+    confidence: Literal["HIGH", "MEDIUM", "LOW"]
+
+
+class ProbeManifest(BaseModel):
+    """Manifest of one probe (PLAN.md 4.1). The YAML loader arrives with D1; the shape is fixed now."""
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    version: str
+    platform: Platform
+    title: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1)
+    phase: str = Field(min_length=1)
+    intrusiveness: Literal["passive", "active", "bypass"]
+    tests: ProbeTests
+    script: str
+    params: dict[str, ProbeParam] = Field(default_factory=dict)
+    emits: list[str] = Field(min_length=1)
+    verdict: list[VerdictRule] = Field(default_factory=list)
+    requires: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _id_shape(cls, v: str) -> str:
+        if not _PROBE_NAME_RE.match(v):
+            raise ValueError("probe id must look like android.<area>.<name>")
+        return v
+
+    @field_validator("version")
+    @classmethod
+    def _version_shape(cls, v: str) -> str:
+        if not _SEMVER_RE.match(v):
+            raise ValueError("probe version must be MAJOR.MINOR.PATCH")
+        return v
+
+    @field_validator("script")
+    @classmethod
+    def _script_shape(cls, v: str) -> str:
+        if not _SCRIPT_RE.match(v):
+            raise ValueError("script must be a bare file name ending in .js (no directories)")
+        return v
+
+    @field_validator("emits")
+    @classmethod
+    def _emits_known(cls, v: list[str]) -> list[str]:
+        for kind in v:
+            validate_kind(kind)
+        return v
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "ProbeManifest":
+        if not self.id.startswith(self.platform + "."):
+            raise ValueError("probe id prefix must match its platform")
+        for rule in self.verdict:
+            if rule.rule not in self.tests.rules:
+                raise ValueError(f"verdict rule {rule.rule!r} is not listed in tests.rules")
+        return self
+
+
+class RunnerInfo(BaseModel):
+    """Placeholder entry; populated when runners connect (D1)."""
+    model_config = ConfigDict(extra="allow")
+
+
+class DeviceInfo(BaseModel):
+    """Placeholder entry; populated from runner health reports (D1)."""
+    model_config = ConfigDict(extra="allow")
+
+
+class DynamicStatus(BaseModel):
+    enabled: bool
+    runners: list[RunnerInfo] = Field(default_factory=list)
+    devices: list[DeviceInfo] = Field(default_factory=list)
+
+
+def write_json_schemas(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, model in (("event-v1.schema.json", EventEnvelope),
+                        ("probe-manifest-v1.schema.json", ProbeManifest)):
+        (out_dir / name).write_text(json.dumps(model.model_json_schema(), indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    write_json_schemas(Path(sys.argv[1]))
+
+
+# ── REST request and response models (API, not the runner contract) ──────────
+
+class ConsentIn(BaseModel):
+    """Recorded with every session. The web service refuses to start a session without it."""
+    model_config = ConfigDict(extra="forbid")
+
+    accepted: bool
+    statement_version: str = Field(min_length=1, max_length=32)
+    scope_note: str = Field(default="", max_length=500)
+
+
+class ProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=120)
+    params: dict[str, bool | int | str] = Field(default_factory=dict)
+
+
+class SessionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str = Field(min_length=1, max_length=200)
+    package: str | None = Field(default=None, max_length=200)
+    probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
+    consent: ConsentIn
+
+
+class RunnerTokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+
+
+class RunnerTokenOut(BaseModel):
+    runner_id: str
+    label: str
+    token: str  # shown once; only its SHA-256 is stored
+
+
+class DeviceOut(BaseModel):
+    device_id: str
+    runner_id: str
+    runner_label: str
+    platform: Literal["android", "ios"]
+    label: str
+    serial: str
+    busy_session_id: str | None = None
+
+
+class ProbeOut(BaseModel):
+    id: str
+    version: str
+    platform: Platform
+    title: str
+    category: str
+    phase: str
+    intrusiveness: Literal["passive", "active", "bypass"]
+    rules: list[str]
+    assessment_controls: list[str]
+    emits: list[str]
+    params: dict[str, ProbeParam]
+    sha256: str
+
+
+class SessionOut(BaseModel):
+    session_id: str
+    scan_id: str
+    runner_id: str | None
+    device_id: str | None
+    device_label: str | None
+    platform: str
+    state: str
+    mode: str
+    package: str | None
+    probes: list[dict[str, Any]]
+    created_at: int | None
+    started_at: int | None
+    finished_at: int | None
+    error: str | None
+    event_count: int = 0

@@ -1,0 +1,15 @@
+id: android.detect.root-frida
+version: 1.0.0
+platform: android
+title: Observe root and Frida artifact checks (observe-only)
+category: ROOT_DETECTION
+phase: ENVIRONMENT
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0324]
+  assessment_controls: [ASSESS-ROOT-DETECTION, ASSESS-FRIDA-DETECTION]
+script: detect-root-frida.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [detect.root, detect.frida]
+requires: {frida: ">=16"}

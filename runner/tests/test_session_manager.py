@@ -1,0 +1,113 @@
+"""SessionManager with FakeBackend: states, sequence numbers, acks, replay after reconnect, pause,
+stop, and refusal of a probe whose source does not match its pinned hash."""
+import asyncio
+import hashlib
+import unittest
+from pathlib import Path
+
+from malimite_runner.backends.fake import FakeBackend
+from malimite_runner.config import Config
+from malimite_runner.session_manager import SessionManager, _Session
+
+FIXTURE = Path(__file__).parent / "fixtures" / "sample-events.jsonl"
+LIB = "function makeMalimite() {}"
+BODY = "Java.perform(function () {});"
+SOURCE = LIB + "\n" + BODY
+SHA = hashlib.sha256(SOURCE.encode("utf-8")).hexdigest()
+
+
+def _cfg():
+    return Config(web_url="http://127.0.0.1:1", token="t", workdir=Path("/tmp/malimite-runner-test"))
+
+
+def _start_cmd(sha=SHA, body=BODY):
+    return {"type": "command", "op": "start", "session_id": "s1", "serial": "fake-0",
+            "package": "com.example", "apk_path": "/x", "apk_sha256": "",
+            "probes": [{"id": "android.crypto.cipher-trace", "version": "1.0.0", "sha256": sha,
+                        "lib": LIB, "body": body, "params": {}}]}
+
+
+class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.out = []
+        self.backend = FakeBackend(FIXTURE, delay_s=0.0)
+        self.mgr = SessionManager(self.backend, _cfg(), self.out.append, asyncio.get_running_loop())
+        # Skip the real APK download: the fake backend does not need a file.
+        self.mgr._fetch_apk = lambda sess, cmd: Path("/dev/null")
+
+    async def _settle(self, timeout=2.0):
+        for _ in range(int(timeout / 0.02)):
+            await asyncio.sleep(0.02)
+            if any(m.get("state") in ("done", "error") for m in self.out if m.get("type") == "session_state"):
+                await asyncio.sleep(0.05)
+                return
+
+    async def test_start_runs_to_done_with_numbered_events(self):
+        await self.mgr.handle_command(_start_cmd())
+        await self._settle()
+        states = [m["state"] for m in self.out if m.get("type") == "session_state"]
+        self.assertEqual(states, ["preparing", "running", "done"])
+        events = [m["event"] for m in self.out if m.get("type") == "event"]
+        self.assertEqual([e["seq"] for e in events], [1, 2, 3, 4])
+        self.assertTrue(all(e["session_id"] == "s1" for e in events))
+        self.assertEqual(events[1]["probe_id"], "android.crypto.cipher-trace@1.0.0")  # from the fixture
+        self.assertEqual([p[:3] for p in self.backend.prepared], [("fake-0", "/dev/null", "com.example")])
+
+    async def test_pinned_hash_mismatch_is_refused_before_any_device_call(self):
+        await self.mgr.handle_command(_start_cmd(sha="0" * 64))
+        states = [m for m in self.out if m.get("type") == "session_state"]
+        self.assertEqual(states[-1]["state"], "error")
+        self.assertIn("pinned hash", states[-1]["error"])
+        self.assertEqual(self.backend.prepared, [])
+
+    async def test_ack_clears_pending_and_replay_resends_the_rest(self):
+        self.backend = FakeBackend(FIXTURE, delay_s=0.0)
+        self.mgr._backend = self.backend
+        await self.mgr.handle_command(_start_cmd())
+        await self._settle()
+        self.mgr.ack("s1", 1)
+        self.mgr.ack("s1", 2)
+        replay = self.mgr.replay_messages()
+        event_seqs = [m["event"]["seq"] for m in replay if m["type"] == "event"]
+        self.assertEqual(event_seqs, [3, 4])
+        self.assertEqual([m["state"] for m in replay if m["type"] == "session_state"], ["done"])
+
+    def _live_session(self, sid="s1"):
+        """A session in `running` without a device run, so the test controls every event."""
+        self.mgr._sessions[sid] = _Session(session_id=sid, state="running")
+
+    async def test_pause_drops_events_and_reports_the_count_on_resume(self):
+        self._live_session()
+        self.mgr._set_paused("s1", True)
+        self.mgr._on_raw_event("s1", {"kind": "crypto.cipher.init", "data": {"algorithm": "AES"}})
+        self.mgr._on_raw_event("s1", {"kind": "crypto.cipher.init", "data": {"algorithm": "DES"}})
+        self.assertEqual([m for m in self.out if m.get("type") == "event"], [])
+        self.mgr._set_paused("s1", False)
+        last = [m["event"] for m in self.out if m.get("type") == "event"][-1]
+        self.assertEqual(last["kind"], "runner.dropped")
+        self.assertEqual(last["data"], {"count": 2, "reason": "paused"})
+
+    async def test_stop_is_idempotent_and_final(self):
+        self._live_session()
+        self.mgr.stop("s1")
+        self.mgr.stop("s1")
+        states = [m["state"] for m in self.out if m.get("type") == "session_state"]
+        self.assertEqual(states, ["stopping", "done"])
+
+    async def test_rate_limit_drop_count_is_reported_before_the_next_event(self):
+        self._live_session()
+        self.mgr._on_raw_event("s1", {"kind": "net.http", "data": {"host": "a"}, "dropped_before": 7})
+        kinds = [m["event"]["kind"] for m in self.out if m.get("type") == "event"]
+        self.assertEqual(kinds, ["runner.dropped", "net.http"])
+        self.assertEqual(self.out[-2]["event"]["data"], {"count": 7, "reason": "rate_limit"})
+
+    async def test_invalid_event_from_a_probe_is_not_sent(self):
+        self._live_session()
+        before = len([m for m in self.out if m.get("type") == "event"])
+        self.mgr._on_raw_event("s1", {"kind": "storage.prefs.write", "data": {"key": "SECRET"}})
+        after = len([m for m in self.out if m.get("type") == "event"])
+        self.assertEqual(before, after)
+
+
+if __name__ == "__main__":
+    unittest.main()

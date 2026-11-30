@@ -1,0 +1,81 @@
+"""FakeBackend: replays recorded envelopes. Used by the contract tests and by the runner's
+end-to-end tests when no device is attached."""
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from ..events import InvalidEvent, validate_event
+from .base import Backend, ProbeSpec, RunHandle
+
+
+def _load_fixture(path: Path, session_id: str) -> Iterator[dict[str, Any]]:
+    last_seq = -1
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            ev = validate_event(json.loads(line))
+        except (json.JSONDecodeError, InvalidEvent) as exc:
+            raise InvalidEvent(f"{path.name} line {lineno}: {exc}") from exc
+        if ev["seq"] <= last_seq:
+            raise InvalidEvent(f"{path.name} line {lineno}: seq {ev['seq']} is not increasing")
+        last_seq = ev["seq"]
+        yield {**ev, "session_id": session_id}
+
+
+class FakeBackend(Backend):
+    """Replays a fixture file. delay_s spaces the events out so tests can observe state changes."""
+
+    def __init__(self, fixture: Path, delay_s: float = 0.0):
+        self._fixture = Path(fixture)
+        self._delay = delay_s
+        self.prepared: list[tuple[str, str, str, bytes]] = []  # serial, apk path, package, APK bytes
+
+    def list_devices(self) -> list[dict[str, Any]]:
+        return [{"serial": "fake-0", "label": "Fake device", "platform": "android"}]
+
+    def prepare(self, serial: str, apk_path: str, package: str) -> None:
+        self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
+
+    def events(self, session_id: str) -> Iterator[dict[str, Any]]:
+        """Synchronous replay, used by the contract tests."""
+        return _load_fixture(self._fixture, session_id)
+
+    def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
+                 emit: Callable[[dict[str, Any]], None],
+                 on_end: Callable[[str | None], None]) -> RunHandle:
+        return _FakeRun(self, emit, on_end)
+
+
+class _FakeRun(RunHandle):
+    def __init__(self, backend: FakeBackend, emit, on_end):
+        self._backend = backend
+        self._emit = emit
+        self._on_end = on_end
+        self._stopped = threading.Event()
+        self._paused = threading.Event()
+        self._thread = threading.Thread(target=self._play, daemon=True)
+        self._thread.start()
+
+    def _play(self) -> None:
+        for raw in _load_fixture(self._backend._fixture, "run"):
+            if self._stopped.is_set():
+                return
+            while self._paused.is_set() and not self._stopped.is_set():
+                time.sleep(0.01)
+            if self._backend._delay:
+                time.sleep(self._backend._delay)
+            raw = {k: v for k, v in raw.items() if k != "session_id"}
+            self._emit(raw)
+        self._on_end(None)
+
+    def pause(self) -> None:
+        self._paused.set()
+
+    def resume(self) -> None:
+        self._paused.clear()
+
+    def stop(self) -> None:
+        self._stopped.set()
