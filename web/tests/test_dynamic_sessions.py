@@ -81,12 +81,12 @@ class DynamicSessionTestCase(unittest.TestCase):
                 return row
             time.sleep(0.02)
 
-    def _connect(self, token, devices=(DEVICE,)):
+    def _connect(self, token, devices=(DEVICE,), active_sessions=()):
         ws_cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect",
                                               headers={"Authorization": f"Bearer {token}"})
         ws = ws_cm.__enter__()
         ws.send_json({"type": "hello", "runner_id": "x", "version": "0.0.0",
-                      "devices": list(devices), "active_sessions": []})
+                      "devices": list(devices), "active_sessions": list(active_sessions)})
         self.assertEqual(ws.receive_json()["type"], "hello_ack")
         return ws_cm, ws
 
@@ -300,6 +300,55 @@ class SessionLifecycleTests(DynamicSessionTestCase):
         finally:
             cm2.__exit__(None, None, None)
             cm.__exit__(None, None, None)
+
+
+class ReplacedConnectionTests(DynamicSessionTestCase):
+    def _start(self, ws, runner_id):
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+        self.assertEqual(r.status_code, 201, r.text)
+        session_id = r.json()["session_id"]
+        self.assertEqual(ws.receive_json()["op"], "start")
+        return session_id, None
+
+    def test_replaced_socket_closing_does_not_abort_the_new_socket_sessions(self):
+        """The same runner reconnects (network blip) and reports its session. Closing the old socket
+        after the new one attached must leave the session alone."""
+        import time
+        runner_id, token = self._runner()
+        old_cm, old_ws = self._connect(token)
+        session_id, _ = self._start(old_ws, runner_id)
+        old_ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+        self._wait_state(session_id, "running")
+
+        new_cm, new_ws = self._connect(token, active_sessions=[session_id])
+        try:
+            old_cm.__exit__(None, None, None)
+            time.sleep(0.5)
+            session = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()
+            self.assertEqual(session["state"], "running")
+            self.assertIsNone(session["error"])
+            new_ws.send_json({"type": "session_state", "session_id": session_id, "state": "done"})
+            self.assertEqual(self._wait_state(session_id, "done")["state"], "done")
+        finally:
+            new_cm.__exit__(None, None, None)
+
+    def test_restarted_runner_without_the_session_aborts_it(self):
+        """A new runner process has no memory of the session: it reports no active sessions, so the
+        web service aborts the session, keeping what was already stored."""
+        runner_id, token = self._runner()
+        old_cm, old_ws = self._connect(token)
+        session_id, _ = self._start(old_ws, runner_id)
+        old_ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+        self._wait_state(session_id, "running")
+
+        new_cm, new_ws = self._connect(token, active_sessions=[])
+        try:
+            session = self._wait_state(session_id, "aborted")
+            self.assertEqual(session["state"], "aborted")
+            self.assertEqual(session["error"], "runner reconnected without this session")
+        finally:
+            new_cm.__exit__(None, None, None)
+            old_cm.__exit__(None, None, None)
 
 
 class SseTests(DynamicSessionTestCase):
