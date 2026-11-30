@@ -1,0 +1,71 @@
+# Running the Dynamic Analysis runner (Android)
+
+The runner runs on the machine that has the device, next to adb. It connects out to the web
+service, so no port on the device machine is opened (ADR-001). Status: D1, tested on an Android
+emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.1.
+
+## Requirements
+
+- Python 3.10 or newer, with `websockets` and `frida==16.5.1` (see `runner/requirements.txt`).
+  The frida version must match the frida-server binary exactly.
+- adb on the PATH, or `MALIMITE_ADB` pointing at it.
+- A frida-server binary for the device architecture, version 16.5.1, from the Frida releases page.
+- A device that runs adbd as root (`adb root` succeeds): emulators, or userdebug builds.
+  Production devices are not supported in D1.
+
+## Environment
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
+| `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
+| `MALIMITE_FRIDA_SERVER` | yes, for Android | Path to the frida-server binary. |
+| `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
+| `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
+| `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
+| `MALIMITE_ADB` | no | adb binary, default `adb`. |
+| `MALIMITE_RUNNER_WORKDIR` | no | Where downloaded APKs go while a session runs. Each APK is deleted when its session ends. |
+
+## Start
+
+    cd runner
+    PYTHONPATH=$PWD MALIMITE_RUNNER_TOKEN=... MALIMITE_WEB_URL=http://127.0.0.1:7070 \
+      MALIMITE_FRIDA_SERVER=/path/to/frida-server-16.5.1-android-x86_64 python3 -m malimite_runner -v
+
+Add `--fake FIXTURE` to replay a recorded event file instead of driving a device. That mode needs
+no Frida and no device, and is what the contract tests use.
+
+The web service must run with `DYNAMIC_ENABLED=true`. Without it, the runner's connection is
+refused.
+
+## What the runner does for a session
+
+1. Downloads the scan's APK from the web service and checks its SHA-256.
+2. Runs `adb root`, makes sure frida-server runs on the device (pushes it to
+   `/data/local/tmp/malimite-frida-server` and starts it on port 27042, replacing an old copy when
+   the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t`.
+3. Verifies every probe's pinned hash, then spawns the app under Frida, attaches, loads one
+   combined script, and resumes the app.
+4. Streams numbered events to the web service and keeps each one until it is acked, so a dropped
+   connection does not lose events.
+5. On stop, unloads the script, detaches, and removes the forward. The app keeps running. The
+   APK file is deleted.
+
+## Known limits (D1)
+
+- The device must be rooted, as above. Root detection inside the app is observed, not bypassed.
+  Apps that check for root and exit will end their session with `error: detached: process-terminated`.
+  The events before the exit are kept.
+- The frida-server binary is not downloaded automatically. Put the right version on disk yourself.
+- Pause drops events on the runner and reports the count when the session resumes
+  (`runner.dropped`, reason `paused`). The app itself keeps running.
+- Only `.apk` scans. XAPK bundles and iOS are not supported yet.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Session goes to `error` with "frida-server did not start" | adbd is not root, or port 27042 on the device is taken. Run `adb root` and check `adb shell pidof malimite-frida-server`. |
+| `error: detached: process-terminated` right after start | Often the app's own root or Frida check. Check the app's own log (`adb logcat`) for the reason. |
+| "probe ... does not match its pinned hash" | The probe files changed after the session was created. Create a new session. |
+| Device list is empty | `adb devices` must show `device` (not `unauthorized`). Use `MALIMITE_ADB_CONNECT` for network devices. |

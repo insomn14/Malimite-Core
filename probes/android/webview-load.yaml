@@ -1,0 +1,15 @@
+id: android.webview.load
+version: 1.0.0
+platform: android
+title: Trace WebView.loadUrl targets (query string dropped)
+category: WEBVIEW
+phase: TRANSPORT
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0233, MASTG-TEST-0235, MASTG-TEST-0252]
+  assessment_controls: []
+script: webview-load.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [webview.load]
+requires: {frida: ">=16"}

@@ -1,0 +1,15 @@
+id: android.storage.prefs-write
+version: 1.0.0
+platform: android
+title: Trace SharedPreferences string writes (values redacted)
+category: STORAGE
+phase: SECRETS
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0287]
+  assessment_controls: []
+script: prefs-write-trace.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [storage.prefs.write]
+requires: {frida: ">=16"}

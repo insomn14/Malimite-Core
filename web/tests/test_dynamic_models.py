@@ -111,7 +111,7 @@ class SchemaFilesTests(unittest.TestCase):
                     generated = json.loads((Path(tmp) / name).read_text(encoding="utf-8"))
                     committed = json.loads((SCHEMA_DIR / name).read_text(encoding="utf-8"))
                     self.assertEqual(committed, generated,
-                                     f"regenerate with: python -m web.app.dynamic.models docs/dynamic-analysis/schemas")
+                                     "regenerate with: python -m web.app.dynamic.models docs/dynamic-analysis/schemas")
 
 
 class RunnerAgreementTests(unittest.TestCase):

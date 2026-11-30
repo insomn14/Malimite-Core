@@ -1,0 +1,368 @@
+"""Sessions end to end over the real WebSocket and REST routes, with a runner that replays
+recorded events through runner/malimite_runner's FakeBackend. Covers the consent gate, scope lock,
+runner-offline handling, ownership of events, state transitions, SSE resume, and startup recovery."""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from web.app import main
+from web.app.config import settings
+from web.app.dynamic import runners, sessions
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "runner"))
+from malimite_runner.backends.fake import FakeBackend  # noqa: E402
+
+FIXTURE = REPO / "runner" / "tests" / "fixtures" / "sample-events.jsonl"
+BUNDLE = "owasp.mstg.uncrackable1"
+SCAN = "scan-1"
+DEVICE = {"serial": "emu-5554", "label": "Pixel_7 (emulator)", "platform": "android"}
+
+
+def _body(device_id, **over):
+    body = {"device_id": device_id, "probes": [{"id": "android.crypto.cipher-trace"}],
+            "consent": {"accepted": True, "statement_version": "2026-11", "scope_note": "lab build"}}
+    body.update(over)
+    return body
+
+
+class DynamicSessionTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.scans = root / "scans"
+        self.patches = [
+            patch.object(settings, "dynamic_enabled", True),
+            patch.object(settings, "scan_dir", self.scans),
+            patch.object(settings, "dynamic_runners_path", str(root / "runners.json")),
+            patch.object(settings, "api_key", ""),
+        ]
+        for p in self.patches:
+            p.start()
+        runners.reset_live()
+        sessions._active_device.clear()
+        sessions._scan_of.clear()
+        sessions._apk.clear()
+        self._make_scan(SCAN, bundle=BUNDLE)
+        self.client = TestClient(main.app)
+        self.client.__enter__()
+
+    def tearDown(self):
+        self.client.__exit__(None, None, None)
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    def _make_scan(self, scan_id, bundle=BUNDLE, filename="app.apk"):
+        d = self.scans / scan_id
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(json.dumps({"scan_id": scan_id, "filename": filename, "state": "done",
+                                                 "decompiler": "jadx"}))
+        (d / "scan.json").write_text(json.dumps({"bundleIdentifier": bundle}))
+        (d / "upload.apk").write_bytes(b"APKBYTES")
+
+    def _runner(self, label="lab"):
+        tok = self.client.post("/api/v1/dynamic/runners/token", json={"label": label}).json()
+        return tok["runner_id"], tok["token"]
+
+    def _wait_state(self, session_id, state, timeout=3.0):
+        """Runner messages are handled on the socket's task, so a state change sent just before an HTTP
+        call may land a moment later. Poll instead of assuming ordering across the two channels."""
+        import time
+        deadline = time.time() + timeout
+        while True:
+            row = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()
+            if row.get("state") == state or time.time() > deadline:
+                return row
+            time.sleep(0.02)
+
+    def _connect(self, token, devices=(DEVICE,)):
+        ws_cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect",
+                                              headers={"Authorization": f"Bearer {token}"})
+        ws = ws_cm.__enter__()
+        ws.send_json({"type": "hello", "runner_id": "x", "version": "0.0.0",
+                      "devices": list(devices), "active_sessions": []})
+        self.assertEqual(ws.receive_json()["type"], "hello_ack")
+        return ws_cm, ws
+
+
+class RunnerTokenAndSocketTests(DynamicSessionTestCase):
+    def test_bad_token_is_refused(self):
+        from starlette.websockets import WebSocketDisconnect
+        with self.assertRaises(WebSocketDisconnect):
+            with self.client.websocket_connect("/api/v1/dynamic/runners/connect",
+                                               headers={"Authorization": "Bearer nope"}) as ws:
+                ws.receive_json()
+
+    def test_token_is_stored_hashed_and_listed_without_secret(self):
+        runner_id, token = self._runner("bench")
+        raw = Path(settings.dynamic_runners_path).read_text()
+        self.assertNotIn(token, raw)
+        listed = self.client.get("/api/v1/dynamic/runners").json()
+        self.assertEqual([r["runner_id"] for r in listed], [runner_id])
+        self.assertNotIn("token_sha256", listed[0])
+
+    def test_devices_appear_after_hello_and_status_reports_them(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            devices = self.client.get("/api/v1/dynamic/devices").json()
+            self.assertEqual(devices[0]["device_id"], f"{runner_id}:emu-5554")
+            status = self.client.get("/api/v1/dynamic/status").json()
+            self.assertTrue(status["enabled"])
+            self.assertEqual(len(status["devices"]), 1)
+        finally:
+            cm.__exit__(None, None, None)
+
+
+class SessionCreationTests(DynamicSessionTestCase):
+    def test_consent_is_required(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(f"{runner_id}:emu-5554", consent={"accepted": False,
+                                                                              "statement_version": "1"}))
+            self.assertEqual(r.status_code, 400)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_offline_runner_is_a_conflict(self):
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body("r-missing:emu-5554"))
+        self.assertEqual(r.status_code, 409)
+
+    def test_scope_lock_rejects_another_package(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(f"{runner_id}:emu-5554", package="com.other.app"))
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("Scope lock", r.json()["detail"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_ios_and_xapk_scans_are_refused(self):
+        self._make_scan("scan-x", filename="app.xapk")
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post("/api/v1/scans/scan-x/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            self.assertEqual(r.status_code, 400)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_unknown_probe_and_bad_param_are_refused(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(f"{runner_id}:emu-5554", probes=[{"id": "android.nope"}]))
+            self.assertEqual(r.status_code, 400)
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(f"{runner_id}:emu-5554",
+                                            probes=[{"id": "android.crypto.cipher-trace",
+                                                     "params": {"max_events_per_sec": "lots"}}]))
+            self.assertEqual(r.status_code, 400)
+        finally:
+            cm.__exit__(None, None, None)
+
+
+class SessionLifecycleTests(DynamicSessionTestCase):
+    def _start(self, ws, runner_id):
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+        self.assertEqual(r.status_code, 201, r.text)
+        session_id = r.json()["session_id"]
+        command = ws.receive_json()
+        self.assertEqual(command["op"], "start")
+        self.assertEqual(command["session_id"], session_id)
+        self.assertEqual(command["package"], BUNDLE)
+        return session_id, command
+
+    def test_full_flow_events_stored_acked_and_done(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, command = self._start(ws, runner_id)
+            self.assertEqual(len(command["probes"]), 1)
+            self.assertEqual(command["probes"][0]["id"], "android.crypto.cipher-trace")
+            apk = self.client.get(command["apk_path"])
+            self.assertEqual(apk.content, b"APKBYTES")
+
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            for ev in FakeBackend(FIXTURE).events(session_id):
+                ws.send_json({"type": "event", "event": ev})
+                ack = ws.receive_json()
+                self.assertEqual(ack, {"type": "ack", "session_id": session_id, "seq": ev["seq"]})
+
+            session = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()
+            self.assertEqual(session["state"], "running")
+            self.assertEqual(session["event_count"], 4)
+            events = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/events").json()
+            self.assertEqual([e["kind"] for e in events],
+                             ["runner.progress", "crypto.cipher.init", "net.http", "runner.dropped"])
+            self.assertEqual(events[1]["data"]["algorithm"], "AES/ECB/PKCS5Padding")
+            filtered = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/events",
+                                       params={"kind": "net."}).json()
+            self.assertEqual([e["kind"] for e in filtered], ["net.http"])
+
+            stop = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/stop").json()
+            self.assertEqual(stop["state"], "stopping")
+            self.assertEqual(ws.receive_json()["op"], "stop")
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "done"})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})  # keeps the loop turning
+            final = self._wait_state(session_id, "done")
+            self.assertEqual(final["state"], "done")
+            self.assertIsNotNone(final["finished_at"])
+            again = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/stop")
+            self.assertEqual(again.json()["state"], "done")  # stop is idempotent
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_session_list_carries_event_counts(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, _ = self._start(ws, runner_id)
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            for ev in FakeBackend(FIXTURE).events(session_id):
+                ws.send_json({"type": "event", "event": ev})
+                ws.receive_json()
+            rows = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions").json()
+            self.assertEqual(rows[0]["event_count"], 4)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_pause_and_resume(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, _ = self._start(ws, runner_id)
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            self._wait_state(session_id, "running")
+            paused = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/pause").json()
+            self.assertEqual(paused["state"], "paused")
+            self.assertEqual(ws.receive_json()["op"], "pause")
+            resumed = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/resume").json()
+            self.assertEqual(resumed["state"], "running")
+            self.assertEqual(ws.receive_json()["op"], "resume")
+            again = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/resume")
+            self.assertEqual(again.status_code, 200)  # resuming a running session is a no-op
+            self.assertEqual(again.json()["state"], "running")
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_one_active_session_per_device(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            self._start(ws, runner_id)
+            second = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            self.assertEqual(second.status_code, 409)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_disconnect_aborts_active_session_and_keeps_its_events(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        session_id, _ = self._start(ws, runner_id)
+        ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+        ws.send_json({"type": "event", "event": next(FakeBackend(FIXTURE).events(session_id))})
+        ws.receive_json()
+        cm.__exit__(None, None, None)
+        session = self._wait_state(session_id, "aborted")
+        self.assertEqual(session["state"], "aborted")
+        self.assertEqual(session["error"], "runner disconnected")
+        self.assertEqual(session["event_count"], 1)
+
+    def test_invalid_and_foreign_events_are_not_stored(self):
+        runner_id, token = self._runner()
+        other_id, other_token = self._runner("other")
+        cm, ws = self._connect(token)
+        cm2, ws2 = self._connect(other_token, devices=(dict(DEVICE, serial="emu-2"),))
+        try:
+            session_id, _ = self._start(ws, runner_id)
+            leak = {"schema_version": 1, "session_id": session_id, "seq": 1, "ts_ms": 1, "source": "frida",
+                    "kind": "storage.prefs.write", "data": {"pref_name": "t", "key": "SECRET-VALUE"}}
+            ws.send_json({"type": "event", "event": leak})
+            foreign = {"schema_version": 1, "session_id": session_id, "seq": 2, "ts_ms": 2, "source": "runner",
+                       "kind": "runner.progress", "data": {}}
+            ws2.send_json({"type": "event", "event": foreign})
+            ws2.send_json({"type": "heartbeat", "ts_ms": 1})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})
+            events = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/events").json()
+            self.assertEqual(events, [])
+        finally:
+            cm2.__exit__(None, None, None)
+            cm.__exit__(None, None, None)
+
+
+class SseTests(DynamicSessionTestCase):
+    def test_stream_resumes_after_last_event_id_and_ends_when_terminal(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            session_id = r.json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            for ev in FakeBackend(FIXTURE).events(session_id):
+                ws.send_json({"type": "event", "event": ev})
+                ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "error",
+                          "error": "frida lost the process"})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})
+
+            body = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/stream",
+                                   headers={"Last-Event-ID": "2"}).text
+            ids = [line[4:] for line in body.splitlines() if line.startswith("id: ")]
+            self.assertEqual(ids, ["3", "4"])
+            self.assertIn("event: status", body)
+            self.assertIn("frida lost the process", body)
+            self.assertTrue(body.rstrip().endswith("event: end\ndata: {}"))
+        finally:
+            cm.__exit__(None, None, None)
+
+
+class RecoveryAndGatingTests(DynamicSessionTestCase):
+    def test_startup_marks_active_sessions_aborted(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+        session_id = r.json()["session_id"]
+        import asyncio
+        n = asyncio.run(sessions.reconcile_on_startup())
+        self.assertEqual(n, 1)
+        cm.__exit__(None, None, None)
+        session = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()
+        self.assertEqual(session["state"], "aborted")
+        self.assertEqual(session["error"], "web service restarted")
+
+    def test_everything_but_status_is_404_when_disabled(self):
+        with patch.object(settings, "dynamic_enabled", False):
+            self.assertEqual(self.client.get("/api/v1/dynamic/probes").status_code, 404)
+            self.assertEqual(self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions").status_code, 404)
+            self.assertEqual(self.client.post("/api/v1/dynamic/runners/token", json={"label": "x"}).status_code, 404)
+            self.assertEqual(self.client.get("/api/v1/dynamic/status").json(), {"enabled": False, "runners": [],
+                                                                                 "devices": []})
+
+    def test_transition_table(self):
+        self.assertTrue(sessions.transition_allowed("running", "paused"))
+        self.assertFalse(sessions.transition_allowed("done", "running"))
+        self.assertFalse(sessions.transition_allowed("created", "running"))
+
+    def test_probe_listing_filters_by_intrusiveness(self):
+        rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
+        self.assertEqual(rows, [])
+        rows = self.client.get("/api/v1/dynamic/probes").json()
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

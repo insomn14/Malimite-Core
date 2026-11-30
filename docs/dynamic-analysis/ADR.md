@@ -105,6 +105,33 @@ which CI cannot provide.
 
 Decision: D1 to D4 target Android. D5 covers iOS. D6 (CI and automation) is in the backlog.
 
+## ADR-010: One Frida script per session, with each probe wrapped
+
+Status: Accepted (found in D1 testing).
+
+Context: the first D1 design loaded one Frida script per probe. With two or more scripts in the
+same app process, Android's app process died with `process-terminated` in every combination tried,
+including two empty `Java.perform` scripts. One script containing several `Java.perform` blocks
+ran cleanly. The probe helper is included once, and each probe body runs inside its own function
+with its own `Malimite` instance (`probeId`, rate limit).
+
+Consequences: a probe cannot be reloaded on its own while a session runs. That is acceptable for
+D1, where probes are chosen at session start. Per-probe rate limits still apply.
+
+## ADR-011: The web service sends probe source and the runner verifies it
+
+Status: Accepted.
+
+Context: a runner that loads probe code from its own disk can drift from what the web service
+reviewed and recorded.
+
+Decision: the start command carries each probe's `lib` and `body`. The session records the
+SHA-256 of `lib + "\n" + body` at creation. The runner recomputes it before loading anything and
+refuses the session on a mismatch. The runner has no probe catalog of its own.
+
+Consequences: the session record proves exactly which code ran, and a stale runner cannot run
+different probe code. Each start sends the full probe text, a few kilobytes per probe.
+
 ## Notes from D0
 
 - The feature flag is `DYNAMIC_ENABLED` (default `false`). With it off, no dynamic route returns

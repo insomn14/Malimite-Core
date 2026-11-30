@@ -19,7 +19,7 @@ class FakeBackendTests(unittest.TestCase):
 
     def test_lists_one_fake_device(self):
         devices = FakeBackend(FIXTURE).list_devices()
-        self.assertEqual(devices[0]["device_id"], "fake-0")
+        self.assertEqual(devices[0]["serial"], "fake-0")
 
     def test_rejects_non_increasing_seq(self):
         lines = [

@@ -1,13 +1,58 @@
-"""Interface every device backend implements. D1 adds the adb/Frida backend; D2 adds mitmproxy."""
+"""What a device backend must provide. The session manager talks only to this interface, so the
+WebSocket client, the session state machine and the tests do not depend on adb or Frida."""
 from abc import ABC, abstractmethod
-from typing import Iterator
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+
+@dataclass(frozen=True)
+class ProbeSpec:
+    id: str
+    version: str
+    sha256: str       # pins lib + "\n" + body
+    lib: str          # shared helpers (probes/lib/common.js)
+    body: str         # the probe's own script
+    params: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def source(self) -> str:
+        return self.lib + "\n" + self.body
+
+    def verified(self) -> bool:
+        import hashlib
+        return hashlib.sha256(self.source.encode("utf-8")).hexdigest() == self.sha256
+
+    @property
+    def pinned_id(self) -> str:
+        return f"{self.id}@{self.version}"
+
+
+class RunHandle(ABC):
+    """One running probe set on one app. Calls may come from any thread."""
+
+    @abstractmethod
+    def pause(self) -> None: ...
+
+    @abstractmethod
+    def resume(self) -> None: ...
+
+    @abstractmethod
+    def stop(self) -> None:
+        """Detach and clean up. Must be idempotent."""
 
 
 class Backend(ABC):
     @abstractmethod
-    def list_devices(self) -> list[dict]:
-        """Devices this backend can see, as {device_id, label, platform}."""
+    def list_devices(self) -> list[dict[str, Any]]:
+        """Devices this backend can drive: {serial, label, platform}."""
 
     @abstractmethod
-    def events(self, session_id: str) -> Iterator[dict]:
-        """Validated event envelopes for one session, in seq order."""
+    def prepare(self, serial: str, apk_path: str, package: str) -> None:
+        """Install the APK and make the device ready for instrumentation. Raises RuntimeError."""
+
+    @abstractmethod
+    def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
+                 emit: Callable[[dict[str, Any]], None],
+                 on_end: Callable[[str | None], None]) -> RunHandle:
+        """Start the app under the probes. emit receives raw envelope dicts (no seq, no session_id).
+        on_end(None) means the run ended normally; on_end(reason) means it failed or was lost."""

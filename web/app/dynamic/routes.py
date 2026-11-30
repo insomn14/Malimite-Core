@@ -1,15 +1,262 @@
-"""REST routes for Dynamic Analysis. Mounted with the same API-key dependency as the rest of
-the API (see web/app/main.py). Only the status endpoint exists in D0."""
-from fastapi import APIRouter
+"""REST, SSE and WebSocket routes for Dynamic Analysis.
+
+Every route except /dynamic/status returns 404 while DYNAMIC_ENABLED is off, so a default install
+exposes nothing beyond the status flag. The REST routers get the API-key check from main.py. The
+runner socket is not under that check: a runner authenticates with its own token.
+"""
+import asyncio
+import json
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Header, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
-from .models import DynamicStatus
+from . import probes, runners, sessions
+from .models import (DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
+scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
+ws_router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
+
+
+_background: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+def _gate() -> None:
+    if not settings.dynamic_enabled:
+        raise HTTPException(status_code=404, detail="Dynamic analysis is disabled (DYNAMIC_ENABLED=false)")
+
+
+def _raise(exc: sessions.SessionError) -> None:
+    raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+def _device_list() -> list[dict[str, Any]]:
+    out = []
+    for conn in runners.all_live():
+        for d in conn.devices:
+            busy = next((sid for sid, did in sessions._active_device.items() if did == d["device_id"]), None)
+            out.append(DeviceOut(device_id=d["device_id"], runner_id=conn.runner_id, runner_label=conn.label,
+                                 platform=d.get("platform") or "android", label=d.get("label") or "device",
+                                 serial=d.get("serial") or "", busy_session_id=busy).model_dump())
+    return out
 
 
 @router.get("/status", response_model=DynamicStatus)
 async def dynamic_status() -> DynamicStatus:
-    # Runners and devices stay empty until runners can connect (D1). The UI uses this endpoint
-    # to decide whether to show the Dynamic tab at all.
-    return DynamicStatus(enabled=settings.dynamic_enabled)
+    if not settings.dynamic_enabled:
+        return DynamicStatus(enabled=False)
+    return DynamicStatus(
+        enabled=True,
+        runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True,
+                  "devices": len(c.devices)} for c in runners.all_live()],
+        devices=_device_list())
+
+
+@router.post("/runners/token", response_model=RunnerTokenOut, status_code=201)
+async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
+    _gate()
+    runner_id, token = runners.create_runner_token(body.label)
+    return RunnerTokenOut(runner_id=runner_id, label=body.label, token=token)
+
+
+@router.get("/runners")
+async def list_runners() -> list[dict[str, Any]]:
+    _gate()
+    live = {c.runner_id for c in runners.all_live()}
+    return [dict(r, connected=r["runner_id"] in live) for r in runners.list_runner_records()]
+
+
+@router.get("/devices")
+async def list_devices() -> list[dict[str, Any]]:
+    _gate()
+    return _device_list()
+
+
+def _probe_out(defn: probes.ProbeDef) -> ProbeOut:
+    m = defn.manifest
+    return ProbeOut(id=m.id, version=m.version, platform=m.platform, title=m.title, category=m.category,
+                    phase=m.phase, intrusiveness=m.intrusiveness, rules=m.tests.rules,
+                    assessment_controls=m.tests.assessment_controls, emits=m.emits, params=m.params,
+                    sha256=defn.sha256)
+
+
+@router.get("/probes", response_model=list[ProbeOut])
+async def list_probes(platform: str | None = None, intrusiveness: str | None = None) -> list[ProbeOut]:
+    _gate()
+    out = [_probe_out(d) for d in probes.load_catalog().values()]
+    if platform:
+        out = [p for p in out if p.platform == platform]
+    if intrusiveness:
+        out = [p for p in out if p.intrusiveness == intrusiveness]
+    return out
+
+
+@router.get("/probes/{probe_id}", response_model=ProbeOut)
+async def get_probe(probe_id: str) -> ProbeOut:
+    _gate()
+    defn = probes.load_catalog().get(probe_id)
+    if defn is None:
+        raise HTTPException(status_code=404, detail="probe not found")
+    return _probe_out(defn)
+
+
+@router.get("/apk/{token}")
+async def fetch_apk(token: str) -> FileResponse:
+    """The runner downloads a scan's APK with a token from a start command. Valid for a short time."""
+    _gate()
+    path = sessions.resolve_apk_token(token)
+    if path is None or not path.exists():
+        raise HTTPException(status_code=404, detail="APK token is unknown or expired")
+    return FileResponse(path, media_type="application/vnd.android.package-archive", filename="app.apk")
+
+
+@ws_router.websocket("/runners/connect")
+async def runner_socket(ws: WebSocket) -> None:
+    if not settings.dynamic_enabled:
+        await ws.close(code=4404)
+        return
+    auth = ws.headers.get("authorization", "")
+    token = auth[7:] if auth.lower().startswith("bearer ") else ""
+    runner_id = runners.runner_for_token(token)
+    if runner_id is None:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    conn = runners.attach(runner_id, ws)
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if not isinstance(msg, dict):
+                continue
+            await sessions.handle_runner_message(conn, msg)
+    except WebSocketDisconnect:
+        pass
+    except (ValueError, json.JSONDecodeError):
+        await ws.close(code=4400)
+    finally:
+        runners.detach(conn)
+        # Not awaited here: if this handler is being cancelled (as the test client does on close),
+        # the cleanup must still run to completion. The task keeps a reference until it finishes.
+        _spawn(sessions.on_runner_lost(runner_id))
+
+
+# ── scan-scoped session routes ─────────────────────────────────────────────────
+
+@scan_router.post("/scans/{scan_id}/dynamic/sessions", status_code=201)
+async def create_session(scan_id: str, body: SessionCreate) -> dict[str, Any]:
+    _gate()
+    try:
+        return await sessions.create_and_start(scan_id, body, actor="api-key")
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions")
+async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
+    _gate()
+    return await sessions.list_sessions(scan_id)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}")
+async def get_session(scan_id: str, session_id: str) -> dict[str, Any]:
+    _gate()
+    row = await sessions.get_session(scan_id, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return row
+
+
+async def _control(scan_id: str, session_id: str, op: str) -> dict[str, Any]:
+    _gate()
+    row = await sessions.get_session(scan_id, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    try:
+        return await sessions.control(session_id, op)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/stop")
+async def stop_session(scan_id: str, session_id: str) -> dict[str, Any]:
+    return await _control(scan_id, session_id, "stop")
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/pause")
+async def pause_session(scan_id: str, session_id: str) -> dict[str, Any]:
+    return await _control(scan_id, session_id, "pause")
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/resume")
+async def resume_session(scan_id: str, session_id: str) -> dict[str, Any]:
+    return await _control(scan_id, session_id, "resume")
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/events")
+async def list_events(scan_id: str, session_id: str, after_seq: int = Query(-1, ge=-1),
+                      limit: int = Query(200, ge=1, le=500), kind: str | None = Query(None, max_length=80)
+                      ) -> list[dict[str, Any]]:
+    _gate()
+    row = await sessions.get_session(scan_id, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return await sessions.list_events(settings.scan_dir / scan_id, session_id, after_seq, limit, kind)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/stream")
+async def stream_session(scan_id: str, session_id: str,
+                         last_event_id: str | None = Header(None, alias="Last-Event-ID")) -> StreamingResponse:
+    """Server-sent events: one `event` per stored envelope (id = seq), `status` on each state change,
+    and `end` once the session is terminal and every stored event has been sent. A reconnecting
+    client sends Last-Event-ID and gets what it missed."""
+    _gate()
+    row = await sessions.get_session(scan_id, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    try:
+        after = int(last_event_id) if last_event_id is not None else -1
+    except ValueError:
+        after = -1
+    scan_dir = settings.scan_dir / scan_id
+
+    async def gen():
+        wake = sessions.subscribe(session_id)
+        last = after
+        last_state = None
+        try:
+            while True:
+                wake.clear()  # before reading: a notification that lands after the read must wake us
+                rows = await sessions.list_events(scan_dir, session_id, last, 200)
+                for ev in rows:
+                    last = ev["seq"]
+                    yield f"id: {ev['seq']}\nevent: event\ndata: {json.dumps(ev, ensure_ascii=False)}\n\n"
+                cur = await sessions.get_session(scan_id, session_id)
+                if cur is None:
+                    return
+                if cur["state"] != last_state:
+                    last_state = cur["state"]
+                    yield f"event: status\ndata: {json.dumps({'state': last_state, 'error': cur['error']})}\n\n"
+                if cur["state"] in sessions.TERMINAL and not rows:
+                    tail = await sessions.list_events(scan_dir, session_id, last, 1)
+                    if not tail:
+                        yield "event: end\ndata: {}\n\n"
+                        return
+                if rows:
+                    continue
+                try:
+                    await asyncio.wait_for(wake.wait(), timeout=15)
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            sessions.unsubscribe(session_id, wake)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

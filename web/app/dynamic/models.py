@@ -194,3 +194,85 @@ def write_json_schemas(out_dir: Path) -> None:
 
 if __name__ == "__main__":
     write_json_schemas(Path(sys.argv[1]))
+
+
+# ── REST request and response models (API, not the runner contract) ──────────
+
+class ConsentIn(BaseModel):
+    """Recorded with every session. The web service refuses to start a session without it."""
+    model_config = ConfigDict(extra="forbid")
+
+    accepted: bool
+    statement_version: str = Field(min_length=1, max_length=32)
+    scope_note: str = Field(default="", max_length=500)
+
+
+class ProbeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=120)
+    params: dict[str, bool | int | str] = Field(default_factory=dict)
+
+
+class SessionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str = Field(min_length=1, max_length=200)
+    package: str | None = Field(default=None, max_length=200)
+    probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
+    consent: ConsentIn
+
+
+class RunnerTokenIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+
+
+class RunnerTokenOut(BaseModel):
+    runner_id: str
+    label: str
+    token: str  # shown once; only its SHA-256 is stored
+
+
+class DeviceOut(BaseModel):
+    device_id: str
+    runner_id: str
+    runner_label: str
+    platform: Literal["android", "ios"]
+    label: str
+    serial: str
+    busy_session_id: str | None = None
+
+
+class ProbeOut(BaseModel):
+    id: str
+    version: str
+    platform: Platform
+    title: str
+    category: str
+    phase: str
+    intrusiveness: Literal["passive", "active", "bypass"]
+    rules: list[str]
+    assessment_controls: list[str]
+    emits: list[str]
+    params: dict[str, ProbeParam]
+    sha256: str
+
+
+class SessionOut(BaseModel):
+    session_id: str
+    scan_id: str
+    runner_id: str | None
+    device_id: str | None
+    device_label: str | None
+    platform: str
+    state: str
+    mode: str
+    package: str | None
+    probes: list[dict[str, Any]]
+    created_at: int | None
+    started_at: int | None
+    finished_at: int | None
+    error: str | None
+    event_count: int = 0

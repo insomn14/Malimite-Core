@@ -1,0 +1,15 @@
+id: android.crypto.cipher-trace
+version: 1.0.0
+platform: android
+title: Trace javax.crypto.Cipher usage
+category: CRYPTO
+phase: SECRETS
+intrusiveness: passive
+tests:
+  rules: [MASTG-TEST-0221, MASTG-TEST-0232, MASTG-TEST-0212]
+  assessment_controls: [ASSESS-KEYSTORE]
+script: crypto-cipher-trace.js
+params:
+  max_events_per_sec: {type: int, default: 50}
+emits: [crypto.cipher.init]
+requires: {frida: ">=16"}

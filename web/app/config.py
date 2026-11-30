@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     # Dynamic Analysis (docs/dynamic-analysis). Off by default: with it off no dynamic route does
     # anything, no dynamic.sqlite is created, and the UI shows no Dynamic tab.
     dynamic_enabled: bool = False
+    # Repo directory with probes/<platform>/*.yaml + scripts (D1 loads them from the checkout).
+    dynamic_probes_dir: str = str(_ROOT / "probes")
+    # Runner tokens (hashed) and their labels. Created by POST /api/v1/dynamic/runners/token.
+    dynamic_runners_path: str = str(Path.home() / ".malimite" / "dynamic-runners.json")
+    # How long the runner may fetch a scan's APK after a session start is sent.
+    dynamic_apk_token_ttl_s: int = 600
 
     # AI Assistant (chat agent)
     chat_max_turns: int = 20
