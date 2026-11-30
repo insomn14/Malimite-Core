@@ -166,3 +166,53 @@ API key when the server has one, like every other `/api/v1` route.
   accepts both during the transition.
 - The runner declares the highest version it speaks in `hello`. The web service answers with
   `min_schema_version` in `hello_ack`.
+
+## 7. Traffic capture (D2)
+
+Opt-in per session: `options: {capture_traffic, system_ca}` on `POST /scans/{id}/dynamic/sessions`. The start
+command then carries `"traffic": {"enabled": true, "system_ca": false}`. `system_ca` is only sent when capture
+is on.
+
+The runner starts `mitmdump` on `127.0.0.1` (never a LAN address), points the device at it with
+`adb reverse` plus the global `http_proxy` setting, and trusts the proxy CA (system CA overlay on a rootable
+emulator, or a file for a manual user-CA install). It never changes a request or response.
+
+Events (all redacted in the runner before they leave it):
+
+| kind | source | data |
+|---|---|---|
+| `net.http` | `mitm` | `flow_id, method, scheme, host, port, path, query, status, req_headers, resp_headers, cleartext, token_in_url[], sensitive_req_headers[], req_body{size,sha256_8}, resp_body{size,sha256_8}` |
+| `net.tls.pin` | `mitm` or `frida` | `host, port, side, error, likely_pinning` (client refused the proxy certificate) |
+| `runner.traffic` | `runner` | `state: capturing, system_ca, notes[]` |
+| `runner.cleanup` | `runner` | `clean, failed[]`. `severity_hint: HIGH` when the device may still route traffic through the proxy |
+
+Redaction: header values for Authorization, Cookie, Set-Cookie, X-Api-Key and similar become
+`{len, sha256_8, preview_masked}`; query values for names such as `token`, `api_key`, `password` become
+`<redacted>`; bodies are never sent, only their size and an 8-hex digest.
+
+Cleanup always runs when a session ends (done, error, stop). On connect the runner also removes a proxy or CA
+that an earlier runner process left on a device with no session of ours.
+
+REST (scan-scoped, under `/dynamic/sessions/{sid}`): `GET /flows?after_seq=&limit=&host=&q=&cleartext=`,
+`GET /flows/{flow_id}`, `GET /net-candidates`.
+
+## 8. Verdicts (D3)
+
+`POST /dynamic/sessions/{sid}/finalize` works on a finished session (`done` or `error`; otherwise 409) and is
+safe to repeat. It evaluates each selected probe's declarative `verdict` rules (`correlate.py`), stores
+`dyn_verdicts`, sets `DynVerdict`/`DynSessionId`/`DynEvidenceRef` on the rule's rows, inserts `DYN-NET-*`
+findings (deduped by RuleId and AffectedName), writes `dynamic_summary.json` into the scan directory and
+re-renders the report. `GET /verdicts` lists the stored verdicts.
+
+| verdict | meaning |
+|---|---|
+| `CONFIRMED` | an event matched a probe condition; evidence is the event numbers |
+| `NOT_REPRODUCED` | only from a guided or automated session with coverage; never proof of safety |
+| `INCONCLUSIVE` | probe ran but nothing decided the rule, the app detected Frida, a probe errored, or the session errored |
+| (none) | `NOT_TESTED`: no probe was selected for the rule |
+
+Triage is never touched: a verdict does not change `Status`, severity or AI Fix text.
+
+Condition keys in a probe's `verdict[].when`: `kind` (exact or prefix ending in `*`), `data.<path>` with a
+scalar or one of `equals`, `matches` (regex), `in`, `exists`, and the session-level `none_of_kind` and
+`session_min_duration_s`. An unknown key or operator never matches.

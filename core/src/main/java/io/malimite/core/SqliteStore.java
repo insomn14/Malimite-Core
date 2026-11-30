@@ -169,6 +169,10 @@ public class SqliteStore implements AutoCloseable {
             addColumnIfMissing(s, "Vulnerabilities", "AiFixModel",           "TEXT");
             addColumnIfMissing(s, "Vulnerabilities", "AiFixAt",              "INTEGER");
             addColumnIfMissing(s, "Vulnerabilities", "AiFixSeverityWasAi",   "TEXT");
+            // Dynamic verification (docs/dynamic-analysis): nullable, written by the web service only.
+            addColumnIfMissing(s, "Vulnerabilities", "DynVerdict",       "TEXT");
+            addColumnIfMissing(s, "Vulnerabilities", "DynSessionId",     "TEXT");
+            addColumnIfMissing(s, "Vulnerabilities", "DynEvidenceRef",   "TEXT");
             // Decompiler origin: JADX (Android Java) vs GHIDRA (iOS Mach-O / Android .so)
             addColumnIfMissing(s, "Functions", "Origin", "TEXT DEFAULT 'GHIDRA'");
             s.execute("""

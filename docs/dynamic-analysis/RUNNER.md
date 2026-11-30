@@ -69,3 +69,25 @@ refused.
 | `error: detached: process-terminated` right after start | Often the app's own root or Frida check. Check the app's own log (`adb logcat`) for the reason. |
 | "probe ... does not match its pinned hash" | The probe files changed after the session was created. Create a new session. |
 | Device list is empty | `adb devices` must show `device` (not `unauthorized`). Use `MALIMITE_ADB_CONNECT` for network devices. |
+
+## Traffic capture (D2)
+
+Needs `mitmdump` (mitmproxy) on the runner host, on `PATH` or named by `MALIMITE_MITMDUMP`, and `openssl` for
+the system-CA mode. Neither is bundled or installed for you.
+
+- Turn on "Capture HTTP(S) traffic" in the session launcher. This routes **all** of the device's HTTP(S)
+  traffic through the proxy, not only the app's, until the session ends.
+- System CA mode needs `adb root` (emulator or userdebug build). It bind-mounts a copy of the CA store over the
+  system store (and, on Android 14+, over the conscrypt APEX store, including the zygote mount namespaces). The
+  system partition is not modified, and the overlay is removed at the end of the session or on reboot.
+  The Android 14+ path is written from the documented technique and is not verified on hardware.
+- Without system CA mode the CA is copied to `Downloads/malimite-mitm-ca.crt` and you install it by hand. Apps
+  that only trust system CAs will still reject it.
+- A client that refuses the proxy certificate is reported as `net.tls.pin`. Nothing is bypassed.
+
+| Symptom | Cause and fix |
+|---|---|
+| "mitmdump was not found" | Install mitmproxy or set `MALIMITE_MITMDUMP`. |
+| "system CA install failed" | adbd is not root, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
+| A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
+| No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |

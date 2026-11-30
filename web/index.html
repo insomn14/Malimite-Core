@@ -1465,6 +1465,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-detail{display:none;margin-top:.4rem}
 .dyn-ev.open .dyn-detail{display:block}
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
+.badge-dyn{border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:600}
+.badge-dyn-confirmed{color:#b91c1c;border-color:#b91c1c}
+.dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
 .dyn-opt{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
@@ -4260,6 +4263,7 @@ function dynConsoleShell(id) {
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause</button>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume</button>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-stop" onclick="dynControl('${id}','stop')">Stop</button>
+        <button type="button" class="btn btn-primary btn-sm" id="dyn-finalize" onclick="dynFinalize('${id}')" title="Compute verdicts for this finished session, update the findings and refresh the report">Finalize</button>
       </div>
       <div id="dyn-error"></div>
       <div class="dyn-views" role="group" aria-label="Console view">
@@ -4325,6 +4329,22 @@ async function dynControl(id, op) {
   }
 }
 
+async function dynFinalize(id) {
+  const box = document.getElementById('dyn-error');
+  const btn = document.getElementById('dyn-finalize');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/finalize`, {method: 'POST'});
+    const c = r.verdict_counts || {}, n = r.network_findings || {};
+    box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>`;
+    dynNetLoad(id);
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  } finally {
+    if (btn) btn.disabled = !(dynView.state === 'done' || dynView.state === 'error');
+  }
+}
+
 async function dynNewToken() {
   const box = document.getElementById('dyn-token');
   try {
@@ -4351,7 +4371,8 @@ function dynSetState(state, error) {
   const err = document.getElementById('dyn-error');
   if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
   const active = DYN_ACTIVE.includes(state);
-  for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active]]) {
+  for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
+                           ['dyn-finalize', state === 'done' || state === 'error']]) {
     const b = document.getElementById(sel);
     if (b) b.disabled = !on;
   }
@@ -8046,6 +8067,18 @@ function renderVulnCard(group, i, id) {
   const statusBadge = status !== 'open' ? `<span class="badge badge-${statusKey(status)}">${statusLabel(status)}</span>` : '';
   const aiFixBadge = isAiFixed ? `<span class="badge badge-aifix" title="Rewritten by AI Fix">✨ AI-enhanced</span>` : '';
   const aiAddedBadge = isAiAdded ? `<span class="badge badge-ai-added" title="Added through the AI Assistant chat, confirmed by a reviewer">💬 Added via AI Assistant</span>` : '';
+  // Dynamic verification (D3). Information only: it never changes the finding's status or severity,
+  // and anything but CONFIRMED is explicitly not an all-clear.
+  const dynV = v.dyn_verdict || null;
+  const dynBadgeHtml = dynV ? `<span class="badge badge-dyn ${dynV === 'CONFIRMED' ? 'badge-dyn-confirmed' : ''}" title="Dynamic verdict from a runtime session">${dynV === 'CONFIRMED' ? '🎯' : '◌'} ${esc(dynV.replace('_', ' ').toLowerCase())}</span>` : '';
+  let dynRef = null;
+  try { dynRef = v.dyn_evidence_ref ? JSON.parse(v.dyn_evidence_ref) : null; } catch (_) { dynRef = null; }
+  const dynStrip = dynV ? `
+    <div class="vuln-status-strip">
+      <span><span class="label">Dynamic:</span> ${esc(dynV)}${dynRef && dynRef.confidence ? ` (${esc(dynRef.confidence)} confidence)` : ''}</span>
+      ${dynRef && dynRef.reason ? `<span>· ${esc(dynRef.reason)}</span>` : ''}
+      ${dynV !== 'CONFIRMED' ? '<span>· Not proof that the behavior cannot occur.</span>' : ''}
+    </div>` : '';
   const locBadge = locCount > 1
     ? `<span class="vuln-loc-count" title="${occCount} occurrence${occCount===1?'':'s'}">${locCount} locations</span>`
     : (occCount > 1 ? `<span class="vuln-loc-count">${occCount} hits</span>` : '');
@@ -8078,6 +8111,7 @@ function renderVulnCard(group, i, id) {
           ${statusBadge}
           ${aiFixBadge}
           ${aiAddedBadge}
+          ${dynBadgeHtml}
           ${locBadge}
         </div>
         <div class="vuln-head-r">
@@ -8089,6 +8123,7 @@ function renderVulnCard(group, i, id) {
         ${overrideStrip}
         ${aiFixStrip}
         ${aiAddedStrip}
+        ${dynStrip}
         <div class="vuln-section">
           <div class="vuln-section-title">Description</div>
           <p>${esc(fieldOr(descText, 'No description provided for this finding.'))}</p>
