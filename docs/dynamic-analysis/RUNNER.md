@@ -77,7 +77,7 @@ the system-CA mode. Neither is bundled or installed for you.
 
 - Turn on "Capture HTTP(S) traffic" in the session launcher. This routes **all** of the device's HTTP(S)
   traffic through the proxy, not only the app's, until the session ends.
-- System CA mode needs `adb root` (emulator or userdebug build). It bind-mounts a copy of the CA store over the
+- System CA mode needs root: `adb root` (emulator or userdebug build) or a working `su` (the runner then runs the system-CA steps through `su -c`). It bind-mounts a copy of the CA store over the
   system store (and, on Android 14+, over the conscrypt APEX store, including the zygote mount namespaces). The
   system partition is not modified, and the overlay is removed at the end of the session or on reboot.
   The Android 14+ path is written from the documented technique and is not verified on hardware.
@@ -88,6 +88,6 @@ the system-CA mode. Neither is bundled or installed for you.
 | Symptom | Cause and fix |
 |---|---|
 | "mitmdump was not found" | Install mitmproxy or set `MALIMITE_MITMDUMP`. |
-| "system CA install failed" | adbd is not root, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
+| "system CA install failed" | neither `adb root` nor `su` gives uid 0, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
 | A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
 | No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |

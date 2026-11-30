@@ -7,9 +7,10 @@ from malimite_runner.backends.android import AndroidBackend
 
 
 class RecordingBackend(AndroidBackend):
-    def __init__(self, fail_on=None, proxy="", leftover=""):
+    def __init__(self, fail_on=None, proxy="", leftover="", adb_root=False, su=False):
         super().__init__()
         self.calls, self.fail_on, self.proxy, self.leftover = [], fail_on or (), proxy, leftover
+        self.adb_root, self.su = adb_root, su
 
     def _run(self, *args, timeout=60.0):
         return 0, ""
@@ -19,6 +20,10 @@ class RecordingBackend(AndroidBackend):
         flat = " ".join(args)
         if any(f in flat for f in self.fail_on):
             return 1, "boom"
+        if args == ("shell", "id"):
+            return 0, "uid=0(root)" if self.adb_root else "uid=2000(shell)"
+        if args == ("shell", "su", "-c", "id"):
+            return (0, "uid=0(root)") if self.su else (1, "su: not found")
         if args[:4] == ("shell", "settings", "get", "global"):
             return 0, self.proxy
         if args[0] == "shell" and "[ -d" in flat and android.TRAFFIC_DIR in flat and "echo yes" in flat:
@@ -76,6 +81,38 @@ class AndroidTrafficTests(unittest.TestCase):
         self.assertIn("nsenter", script)
         self.assertIn("rm -rf " + android.TRAFFIC_DIR, android.system_ca_teardown_script())
 
+
+
+class RootModeTests(unittest.TestCase):
+    CA = Path("/tmp/ca.pem")
+
+    def setUp(self):
+        self._orig = android.ca_file_name
+        android.ca_file_name = lambda _p: "abcd1234.0"
+
+    def tearDown(self):
+        android.ca_file_name = self._orig
+
+    def test_adb_root_runs_the_ca_script_directly(self):
+        b = RecordingBackend(adb_root=True)
+        b.setup_traffic("d", 18080, self.CA, system_ca=True)
+        self.assertTrue(any(c.startswith("shell set -e;") for c in b.flat()))
+        self.assertFalse(any("shell su -c" in c and "mount" in c for c in b.flat()))
+
+    def test_su_wraps_install_and_teardown(self):
+        b = RecordingBackend(su=True)
+        b.setup_traffic("d", 18080, self.CA, system_ca=True)
+        b.teardown_traffic("d")
+        flat = b.flat()
+        self.assertTrue(any(c.startswith("shell su -c '") and "mount --bind" in c for c in flat))
+        self.assertTrue(any(c.startswith("shell su -c '") and "umount" in c for c in flat))
+
+    def test_no_root_gives_an_actionable_error_and_cleans_up(self):
+        b = RecordingBackend()
+        with self.assertRaises(RuntimeError) as cm:
+            b.setup_traffic("d", 18080, self.CA, system_ca=True)
+        self.assertIn("install the CA by hand", str(cm.exception))
+        self.assertIn("shell settings put global http_proxy :0", b.flat())
 
 
 class ExternalFridaTests(unittest.TestCase):

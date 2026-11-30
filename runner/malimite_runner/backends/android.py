@@ -7,6 +7,7 @@ receives the probe's own source, and the source is hashed and compared before it
 """
 import json
 import logging
+import shlex
 import subprocess
 import threading
 import time
@@ -33,6 +34,7 @@ class AndroidBackend(Backend):
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
         self._traffic_ports: dict[str, int] = {}
+        self._root: dict[str, str | None] = {}
 
     # ── adb helpers ─────────────────────────────────────────────────────────────
 
@@ -127,17 +129,35 @@ class AndroidBackend(Backend):
             raise
         return notes
 
+    def _root_mode(self, serial: str) -> str | None:
+        """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does."""
+        if serial not in self._root:
+            self._dev(serial, "root")  # fails on production builds
+            mode = None
+            if "uid=0" in self._dev(serial, "shell", "id")[1]:
+                mode = "adb"
+            elif "uid=0" in self._dev(serial, "shell", "su", "-c", "id")[1]:
+                mode = "su"
+            self._root[serial] = mode
+        return self._root[serial]
+
+    def _root_shell(self, serial: str, script: str, timeout: float = 60.0) -> tuple[int, str]:
+        if self._root_mode(serial) == "su":
+            return self._dev(serial, "shell", "su", "-c", shlex.quote(script), timeout=timeout)
+        return self._dev(serial, "shell", script, timeout=timeout)
+
     def _install_system_ca(self, serial: str, ca_pem: Path) -> None:
         name = ca_file_name(ca_pem)
-        self._dev(serial, "root")
+        if self._root_mode(serial) is None:
+            raise RuntimeError("system CA mode needs root on the device (adb root, or a working su). "
+                               "Turn off 'Install the proxy CA as a system CA' and install the CA by hand instead.")
         self._dev(serial, "shell", f"mkdir -p {TRAFFIC_DIR}")
         rc, out = self._dev(serial, "push", str(ca_pem), f"{TRAFFIC_DIR}/{name}")
         if rc != 0:
             raise RuntimeError(f"could not push the CA: {out.strip()[-200:]}")
-        rc, out = self._dev(serial, "shell", system_ca_script(name), timeout=60)
+        rc, out = self._root_shell(serial, system_ca_script(name))
         if rc != 0:
-            raise RuntimeError("system CA install failed (needs adb root on an emulator or userdebug build): "
-                               + out.strip()[-200:])
+            raise RuntimeError("system CA install failed: " + out.strip()[-200:])
 
     def teardown_traffic(self, serial: str) -> list[str]:
         failed: list[str] = []
@@ -145,11 +165,14 @@ class AndroidBackend(Backend):
         port = self._traffic_ports.pop(serial, None)
         steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
                       else ("reverse", "--remove-all")))
-        steps.append(("remove the system CA overlay", ("shell", system_ca_teardown_script())))
+        steps.append(("remove the system CA overlay", None))
         steps.append(("remove the user CA file", ("shell", f"rm -f {USER_CA_FILE}")))
         for label, args in steps:
             try:
-                rc, out = self._dev(serial, *args, timeout=30)
+                if args is None:
+                    rc, out = self._root_shell(serial, system_ca_teardown_script(), timeout=30)
+                else:
+                    rc, out = self._dev(serial, *args, timeout=30)
             except Exception as exc:  # the device may be gone; keep going
                 failed.append(f"{label}: {exc}")
                 continue
