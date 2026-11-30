@@ -1465,7 +1465,18 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-detail{display:none;margin-top:.4rem}
 .dyn-ev.open .dyn-detail{display:block}
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
-@media (max-width:640px){.dyn-console-head{gap:.35rem}.dyn-preview{white-space:normal}}
+.dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
+.dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.dyn-opt{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
+.dyn-opt-sub{margin-left:1.6rem}
+.dyn-flows{border:1px solid var(--border);border-radius:var(--radius);max-height:420px;overflow:auto;background:var(--surface)}
+.dyn-flow{display:grid;grid-template-columns:5.5rem 4rem 1fr 3.5rem;gap:.5rem;align-items:center;padding:.4rem .6rem;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer}
+.dyn-flow:last-child{border-bottom:0}
+.dyn-flow:hover,.dyn-flow.sel{background:var(--bg)}
+.dyn-flow .host{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dyn-clear{font-weight:600}
+.dyn-cand{border:1px solid var(--border);border-radius:var(--radius);padding:.6rem .75rem;margin:.4rem 0;font-size:.88rem}
+@media (max-width:640px){.dyn-console-head{gap:.35rem}.dyn-preview{white-space:normal}.dyn-flow{grid-template-columns:4.5rem 1fr 3rem}.dyn-flow .t{display:none}}
 </style>
 <!-- Vendored, self-hosted (not a CDN) so Decompiled › Functions' syntax highlighting works offline — see THIRD_PARTY_NOTICES.md -->
 <link rel="stylesheet" href="/vendor/hljs/styles/atom-one-dark.min.css"/>
@@ -4131,7 +4142,8 @@ async function renderTab(id, tab, detail, nav = {}) {
    request goes through api() or headers(), so the X-Api-Key check applies here too. */
 const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
-                  error: null, filter: '', ctl: null, probes: null };
+                  error: null, filter: '', ctl: null, probes: null,
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null };
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
 const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'device_lost'];
@@ -4152,6 +4164,7 @@ function dynTime(ms) {
 }
 function abortDynamicStream() {
   if (dynView.ctl) { dynView.ctl.abort(); dynView.ctl = null; }
+  if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
 }
 
 async function tabDynamic(el, id, detail) {
@@ -4213,9 +4226,15 @@ function dynHtml(id, devices, probes, sessions, detail) {
             <option value="">${devices.length ? 'Choose a device' : 'No device connected'}</option>${deviceOpts}
           </select></div>
         <div class="field"><label>Probes</label><div class="dyn-probes">${probeRows}</div></div>
+        <div class="field"><label>Network</label>
+          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynFormCheck('${id}')">
+            <span><strong>Capture HTTP(S) traffic</strong><span class="muted"> through a local proxy. This routes <em>all</em> traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.</span></span></label>
+          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled>
+            <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
+        </div>
         <label class="dyn-consent">
           <input type="checkbox" id="dyn-consent" onchange="dynFormCheck('${id}')">
-          <span>I am authorized to test this app on this device. I understand the session installs the APK and records runtime behavior, and that events are stored for this scan.</span>
+          <span>I am authorized to test this app on this device. I understand the session installs the APK and records runtime behavior, and that events are stored for this scan. If traffic capture is on, I understand all of the device's HTTP(S) traffic goes through the proxy until the session ends.</span>
         </label>
         <div style="margin-top:.75rem"><button type="button" class="btn btn-primary" id="dyn-start" disabled onclick="dynStart('${id}')">Start session</button></div>
         <div id="dyn-msg"></div>
@@ -4243,8 +4262,20 @@ function dynConsoleShell(id) {
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-stop" onclick="dynControl('${id}','stop')">Stop</button>
       </div>
       <div id="dyn-error"></div>
-      <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
-      <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
+      <div class="dyn-views" role="group" aria-label="Console view">
+        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-events" aria-pressed="${dynView.view === 'events'}" onclick="dynSetView('${id}','events')">Events</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-traffic" aria-pressed="${dynView.view === 'traffic'}" onclick="dynSetView('${id}','traffic')">Traffic</button>
+      </div>
+      <div id="dyn-pane-events" ${dynView.view === 'events' ? '' : 'hidden'}>
+        <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
+        <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
+      </div>
+      <div id="dyn-pane-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
+        <div class="dyn-filter"><input type="search" id="dyn-flow-q" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
+        <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
+        <div id="dyn-flow-detail"></div>
+        <div id="dyn-net"></div>
+      </div>
     </div>`;
 }
 
@@ -4254,6 +4285,8 @@ function dynFormCheck(id) {
   const device = document.getElementById('dyn-device')?.value;
   const consent = document.getElementById('dyn-consent')?.checked;
   const probes = [...document.querySelectorAll('input[name="dyn-probe"]:checked')].length;
+  const sys = document.getElementById('dyn-sysca');
+  if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
   btn.disabled = !(device && consent && probes);
 }
 
@@ -4262,12 +4295,14 @@ async function dynStart(id) {
   const body = {
     device_id: document.getElementById('dyn-device').value,
     probes: [...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => ({id: i.value})),
+    options: {capture_traffic: !!document.getElementById('dyn-traffic')?.checked,
+              system_ca: !!document.getElementById('dyn-sysca')?.checked},
     consent: {accepted: true, statement_version: '2026-11', scope_note: ''},
   };
   try {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     abortDynamicStream();
-    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null});
+    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null});
     goTab(id, 'dynamic');
   } catch (e) {
     if (msg) msg.innerHTML = `<div class="alert alert-error" style="margin-top:.75rem">${esc(e.message)}</div>`;
@@ -4276,7 +4311,7 @@ async function dynStart(id) {
 
 function dynOpen(id, sid) {
   abortDynamicStream();
-  Object.assign(dynView, {sid, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
+  Object.assign(dynView, {sid, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null});
   goTab(id, 'dynamic');
 }
 
@@ -4322,7 +4357,95 @@ function dynSetState(state, error) {
   }
 }
 
+function dynSetView(id, view) {
+  dynView.view = view;
+  document.getElementById('dyn-pane-events').hidden = view !== 'events';
+  document.getElementById('dyn-pane-traffic').hidden = view !== 'traffic';
+  document.getElementById('dyn-view-events').setAttribute('aria-pressed', String(view === 'events'));
+  document.getElementById('dyn-view-traffic').setAttribute('aria-pressed', String(view === 'traffic'));
+  if (view === 'traffic') dynFlowsStart(id);
+  else if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
+}
+
+async function dynFlowsLoad(id) {
+  if (!dynView.sid) return;
+  const base = `/scans/${id}/dynamic/sessions/${dynView.sid}`;
+  for (;;) {
+    const page = await api(`${base}/flows?after_seq=${dynView.flowSeq}&limit=500`);
+    for (const f of page) { dynView.flows.push(f); if (f.seq > dynView.flowSeq) dynView.flowSeq = f.seq; }
+    if (page.length < 500) break;
+  }
+  dynRenderFlows(id);
+}
+
+async function dynFlowsStart(id) {
+  try { await dynFlowsLoad(id); } catch (e) { const b = document.getElementById('dyn-flows'); if (b) b.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; return; }
+  dynNetLoad(id);
+  if (dynView.flowTimer) clearInterval(dynView.flowTimer);
+  // Flows are polled, not streamed: the SSE stream already carries every event, and a 2 s poll keeps this
+  // view independent of it. The poll stops when the session ends or the view or tab is left.
+  dynView.flowTimer = setInterval(async () => {
+    if (!document.getElementById('dyn-flows') || dynView.view !== 'traffic') { clearInterval(dynView.flowTimer); dynView.flowTimer = null; return; }
+    try { await dynFlowsLoad(id); } catch (_) {}
+    if (!DYN_ACTIVE.includes(dynView.state)) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; dynNetLoad(id); }
+  }, 2000);
+}
+
+function dynFlowFilter(v) { dynView.flowQ = v || ''; dynRenderFlows(dynView.scanId); }
+
+function dynRenderFlows(id) {
+  const box = document.getElementById('dyn-flows');
+  if (!box) return;
+  const q = dynView.flowQ.trim().toLowerCase();
+  const rows = dynView.flows.filter(f => !q || `${f.method} ${f.host} ${f.path}`.toLowerCase().includes(q));
+  if (!rows.length) {
+    box.innerHTML = `<div class="muted" style="padding:.75rem">${dynView.flows.length ? 'No requests match this filter.' : 'No traffic yet. Turn on "Capture HTTP(S) traffic" when starting a session, then use the app.'}</div>`;
+    return;
+  }
+  box.innerHTML = rows.map(f => `
+    <div class="dyn-flow${f.flow_id === dynView.flowSel ? ' sel' : ''}" data-fid="${escAttr(f.flow_id)}" onclick="dynFlowOpen('${id}',this.dataset.fid)">
+      <span class="mono ${f.cleartext ? 'dyn-clear' : ''}">${esc(f.method)} ${esc(f.scheme)}</span>
+      <span class="mono">${esc(f.status == null ? '-' : f.status)}</span>
+      <span class="host mono" title="${escAttr(f.host + f.path)}">${esc(f.host)}${esc(f.path)}${f.token_in_url.length ? ' <secret in URL>' : ''}</span>
+      <span class="t muted mono">${esc(dynTime(f.ts_ms))}</span>
+    </div>`).join('');
+}
+
+async function dynFlowOpen(id, flowId) {
+  dynView.flowSel = flowId;
+  dynRenderFlows(id);
+  const box = document.getElementById('dyn-flow-detail');
+  try {
+    const f = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(flowId)}`);
+    const hdr = h => Object.entries(h || {}).map(([k, v]) =>
+      `${k}: ${typeof v === 'object' ? `[masked, ${v.len} chars, sha256:${v.sha256_8}]` : v}`).join('\n');
+    box.innerHTML = `
+      <div class="card" style="margin-top:.5rem">
+        <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
+        <div class="muted">Status ${esc(f.status == null ? '-' : f.status)}${f.cleartext ? ' · cleartext' : ''} · request ${esc(f.size_req ?? 0)} B · response ${esc(f.size_resp ?? 0)} B. Masked values are not recoverable here by design.</div>
+        <div class="vuln-section-title">Request headers</div><pre class="dyn-pre">${esc(hdr(f.req_headers))}</pre>
+        <div class="vuln-section-title">Response headers</div><pre class="dyn-pre">${esc(hdr(f.resp_headers))}</pre>
+      </div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+async function dynNetLoad(id) {
+  const box = document.getElementById('dyn-net');
+  if (!box || !dynView.sid) return;
+  try {
+    const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/net-candidates`);
+    if (!r.candidates.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="vuln-section-title" style="margin-top:.75rem">Network checks (${r.candidates.length})</div>
+      <p class="muted" style="margin:.25rem 0">Candidates from this session's traffic. They are not added to Vulnerabilities yet.</p>` +
+      r.candidates.map(c => `<div class="dyn-cand">${sevBadge(c.severity)} <strong>${esc(c.title)}</strong>
+        <div class="muted">${esc(c.summary)}${c.cwe ? ' · ' + esc(c.cwe) : ''}</div></div>`).join('');
+  } catch (_) { box.innerHTML = ''; }
+}
+
 async function dynOpenConsole(id, sid) {
+  dynView.scanId = id;
   const base = `/scans/${id}/dynamic/sessions/${sid}`;
   if (!dynView.events.length) {
     for (;;) {
@@ -4334,6 +4457,7 @@ async function dynOpenConsole(id, sid) {
   const row = await api(base);
   dynSetState(row.state, row.error);
   dynRenderEvents();
+  if (dynView.view === 'traffic') dynFlowsStart(id);
   if (DYN_ACTIVE.includes(row.state)) dynStream(id, sid);
 }
 
