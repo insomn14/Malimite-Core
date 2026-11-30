@@ -23,11 +23,16 @@ REMOTE_FRIDA_PORT = 27042
 
 
 class AndroidBackend(Backend):
-    def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None):
+    def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None,
+                 external_port: int | None = None):
         self._adb = adb
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
+        # External mode: frida-server is started by the operator and reached through a port the
+        # operator forwarded with `adb forward tcp:<port> tcp:<port>`. The runner then does not
+        # push, start, or forward anything, and does not remove the forward on stop.
+        self._external_port = external_port
 
     # ── adb helpers ─────────────────────────────────────────────────────────────
 
@@ -53,9 +58,10 @@ class AndroidBackend(Backend):
         return devices
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
-        self._dev(serial, "root")  # fails on production builds; frida-server then fails below with a clear error
-        self._ensure_frida_server(serial)
-        self._forward(serial)
+        if self._external_port is None:
+            self._dev(serial, "root")  # fails on production builds; frida-server then fails below with a clear error
+            self._ensure_frida_server(serial)
+            self._forward(serial)
         _, out = self._dev(serial, "install", "-r", "-t", apk_path, timeout=300)
         if "Success" not in out:
             raise RuntimeError(f"adb install failed: {out.strip()[-300:]}")
@@ -91,6 +97,8 @@ class AndroidBackend(Backend):
         return port
 
     def _unforward(self, serial: str) -> None:
+        if self._external_port is not None:
+            return  # the operator owns that forward
         port = self._ports.get(serial)
         if port is not None:
             self._dev(serial, "forward", "--remove", f"tcp:{port}")
@@ -102,7 +110,7 @@ class AndroidBackend(Backend):
         for spec in probes:
             if not spec.verified():
                 raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
-        port = self._ports[serial]
+        port = self._external_port if self._external_port is not None else self._ports[serial]
         device = frida.get_device_manager().add_remote_device(f"127.0.0.1:{port}")
         pid = device.spawn([package])
         session = device.attach(pid)
