@@ -19,7 +19,7 @@ emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.
 |---|---|---|
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
-| `MALIMITE_FRIDA_SERVER` | yes, for Android | Path to the frida-server binary. |
+| `MALIMITE_FRIDA_SERVER` | no | Path to the frida-server binary to push and start. Leave unset to use a frida-server you already run on the device (port 27042). |
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |

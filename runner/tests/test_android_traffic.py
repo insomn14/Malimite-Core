@@ -77,5 +77,18 @@ class AndroidTrafficTests(unittest.TestCase):
         self.assertIn("rm -rf " + android.TRAFFIC_DIR, android.system_ca_teardown_script())
 
 
+
+class ExternalFridaTests(unittest.TestCase):
+    def test_no_binary_configured_skips_push_and_start(self):
+        b = RecordingBackend()
+        b._ensure_frida_server("S")
+        self.assertEqual(b.calls, [])
+
+    def test_missing_binary_path_still_raises(self):
+        b = RecordingBackend()
+        b._frida_server = Path("/nonexistent/frida-server")
+        with self.assertRaises(RuntimeError):
+            b._ensure_frida_server("S")
+
 if __name__ == "__main__":
     unittest.main()

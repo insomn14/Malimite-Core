@@ -69,7 +69,9 @@ class AndroidBackend(Backend):
             raise RuntimeError(f"{package} is not installed on the device after install")
 
     def _ensure_frida_server(self, serial: str) -> None:
-        if self._frida_server is None or not self._frida_server.exists():
+        if self._frida_server is None:
+            return  # external mode: a frida-server the user started already listens on the device; attach fails clearly if not
+        if not self._frida_server.exists():
             raise RuntimeError("MALIMITE_FRIDA_SERVER does not point to a frida-server binary")
         import hashlib
         local_sha = hashlib.sha256(self._frida_server.read_bytes()).hexdigest()
