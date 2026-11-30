@@ -86,6 +86,24 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_confirmed_verdict_without_a_static_row_becomes_a_dyn_finding_once(self):
+        with sqlite3.connect(self.db_path) as c:
+            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0221'")
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES")])
+        try:
+            first = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertEqual(first["verdict_findings"], {"inserted": 1, "refreshed": 0})
+            again = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertEqual(again["verdict_findings"], {"inserted": 0, "refreshed": 1})
+            row = self._row("DYN-MASTG-TEST-0221")
+            self.assertEqual((row["Source"], row["DynVerdict"], row["DynSessionId"], row["Severity"], row["Status"]),
+                             ("dynamic", "CONFIRMED", sid, "MEDIUM", "open"))
+            self.assertEqual(json.loads(row["DynEvidenceRef"])["events"], [1])
+            with sqlite3.connect(self.db_path) as c:
+                self.assertEqual(c.execute("SELECT COUNT(*) FROM Vulnerabilities WHERE RuleId LIKE 'DYN-MASTG%'").fetchone()[0], 1)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_probe_that_maps_to_a_rule_but_saw_nothing_is_inconclusive_never_safe(self):
         cm, ws, sid = self._session(lambda s: [])
         try:

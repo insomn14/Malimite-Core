@@ -78,8 +78,12 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts)
     net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
                                                      candidates, all_flows)
+    catalog = probes.load_catalog()
+    titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
+    own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
+                                                     row.get("package") or "", verdicts, titles)
     dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
     report_ok = await scanner.regenerate_report(scan_id)
     return {"session_id": session_id, "verdict_counts": counts, "verdicts": verdicts,
-            "findings_updated": updated, "network_findings": net, "network_candidates": len(candidates),
+            "findings_updated": updated, "network_findings": net, "verdict_findings": own, "network_candidates": len(candidates),
             "report_regenerated": report_ok}

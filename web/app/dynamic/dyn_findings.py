@@ -43,6 +43,56 @@ async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str,
     return updated
 
 
+_CONF_SEV = {"HIGH": "HIGH", "MEDIUM": "MEDIUM", "LOW": "LOW"}
+
+
+async def upsert_verdict_findings(db_path: str, executable: str, session_id: str, package: str,
+                                  verdicts: list[dict[str, Any]], titles: dict[str, tuple[str, str]]) -> dict[str, int]:
+    """A CONFIRMED verdict whose static rule has no row in this scan becomes a finding of its own:
+    RuleId DYN-<rule>, one row per (RuleId, AffectedName), refreshed rather than duplicated. Severity follows
+    the verdict's confidence. `titles` maps probe id to (probe title, category)."""
+    inserted = refreshed = 0
+    now_ms = int(time.time() * 1000)
+    async with aiosqlite.connect(db_path) as db:
+        await _ensure_triage_columns(db)
+        for v in verdicts:
+            if v["verdict"] != "CONFIRMED":
+                continue
+            async with db.execute("SELECT 1 FROM Vulnerabilities WHERE RuleId=?", (v["rule_id"],)) as cur:
+                if await cur.fetchone():
+                    continue  # the static finding carries the verdict (apply_verdicts)
+            rule_id = "DYN-" + v["rule_id"]
+            probe_title, category = titles.get(v.get("probe_id") or "", ("Dynamic observation", "DYNAMIC"))
+            sev = _CONF_SEV.get(v["confidence"], "LOW")
+            ref = json.dumps({"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
+                              "confidence": v["confidence"], "reason": v["reason"]})
+            evidence = f"{v['reason']} (events {', '.join(str(e) for e in v['evidence'][:5])})"
+            async with db.execute("SELECT id FROM Vulnerabilities WHERE RuleId=? AND AffectedName=? AND ExecutableName=?",
+                                  (rule_id, package, executable)) as cur:
+                row = await cur.fetchone()
+            if row:
+                await db.execute("UPDATE Vulnerabilities SET DynVerdict='CONFIRMED', DynSessionId=?, DynEvidenceRef=?, "
+                                 "Evidence=?, UpdatedAt=? WHERE id=?", (session_id, ref, evidence, now_ms, row[0]))
+                refreshed += 1
+                continue
+            await db.execute(
+                """INSERT INTO Vulnerabilities
+                     (RuleId, Title, Category, Severity, CvssScore, Cwe, Description, AffectedType, AffectedName,
+                      Evidence, EvidenceLocation, PocSteps, Remediation, ReferenceUrl, ExecutableName, CreatedAt,
+                      Status, Source, DynVerdict, DynSessionId, DynEvidenceRef)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open','dynamic','CONFIRMED',?,?)""",
+                (rule_id, f"{probe_title} ({v['rule_id']})", category, sev, _SEV_CVSS.get(sev, 0.0), None,
+                 f"Confirmed at runtime for {v['rule_id']}: {v['reason']}. Found by a dynamic session.",
+                 "app", package, evidence, f"dynamic session {session_id[:8]}",
+                 "1. Start a dynamic session with the same probe on this app and exercise the feature.\n"
+                 f"2. Observe event(s) {', '.join(str(e) for e in v['evidence'][:5])} in the session's event list.",
+                 f"Review the code path behind {v['rule_id']} against the MASTG test.", None, executable,
+                 now_ms, session_id, ref))
+            inserted += 1
+        await db.commit()
+    return {"inserted": inserted, "refreshed": refreshed}
+
+
 def _poc(candidate: dict[str, Any], flows_by_id: dict[str, dict[str, Any]]) -> str:
     steps = ["1. Start a dynamic session with traffic capture on, and use the app."]
     n = 2
