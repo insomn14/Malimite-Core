@@ -1,0 +1,4 @@
+{"schema_version":1,"session_id":"fixture","seq":1,"ts_ms":1000,"source":"runner","kind":"runner.progress","data":{"step":"install","state":"done"}}
+{"schema_version":1,"session_id":"fixture","seq":2,"ts_ms":1450,"source":"frida","kind":"crypto.cipher.init","probe_id":"android.crypto.cipher-trace@1.0.0","thread":"main","stack":["com.example.bank.Vault.encrypt(Vault.java:88)"],"data":{"algorithm":"AES/ECB/PKCS5Padding","key_len":16,"key_sha256_8":"a1b2c3d4","mode":"ENCRYPT"},"severity_hint":"HIGH"}
+{"schema_version":1,"session_id":"fixture","seq":3,"ts_ms":1920,"source":"mitm","kind":"net.http","data":{"method":"GET","scheme":"http","host":"api.example.com","path":"/v1/session","status":200,"cleartext":true},"severity_hint":"MEDIUM","redacted":true}
+{"schema_version":1,"session_id":"fixture","seq":4,"ts_ms":2100,"source":"runner","kind":"runner.dropped","data":{"count":12,"reason":"rate_limit"}}

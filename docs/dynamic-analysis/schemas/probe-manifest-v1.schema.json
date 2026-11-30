@@ -1,0 +1,196 @@
+{
+  "$defs": {
+    "ProbeParam": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "bool",
+            "int",
+            "str"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "default": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Default"
+        }
+      },
+      "required": [
+        "type",
+        "default"
+      ],
+      "title": "ProbeParam",
+      "type": "object"
+    },
+    "ProbeTests": {
+      "additionalProperties": false,
+      "properties": {
+        "rules": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Rules",
+          "type": "array"
+        },
+        "assessment_controls": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assessment Controls",
+          "type": "array"
+        }
+      },
+      "title": "ProbeTests",
+      "type": "object"
+    },
+    "VerdictRule": {
+      "additionalProperties": false,
+      "description": "Declarative verdict condition. Interpreted by correlate.py in D3; no free code here.",
+      "properties": {
+        "when": {
+          "additionalProperties": true,
+          "minProperties": 1,
+          "title": "When",
+          "type": "object"
+        },
+        "rule": {
+          "title": "Rule",
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "CONFIRMED",
+            "NOT_REPRODUCED",
+            "INCONCLUSIVE"
+          ],
+          "title": "Result",
+          "type": "string"
+        },
+        "confidence": {
+          "enum": [
+            "HIGH",
+            "MEDIUM",
+            "LOW"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "when",
+        "rule",
+        "result",
+        "confidence"
+      ],
+      "title": "VerdictRule",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Manifest of one probe (PLAN.md 4.1). The YAML loader arrives with D1; the shape is fixed now.",
+  "properties": {
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    },
+    "platform": {
+      "enum": [
+        "android",
+        "ios"
+      ],
+      "title": "Platform",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "category": {
+      "minLength": 1,
+      "title": "Category",
+      "type": "string"
+    },
+    "phase": {
+      "minLength": 1,
+      "title": "Phase",
+      "type": "string"
+    },
+    "intrusiveness": {
+      "enum": [
+        "passive",
+        "active",
+        "bypass"
+      ],
+      "title": "Intrusiveness",
+      "type": "string"
+    },
+    "tests": {
+      "$ref": "#/$defs/ProbeTests"
+    },
+    "script": {
+      "title": "Script",
+      "type": "string"
+    },
+    "params": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProbeParam"
+      },
+      "title": "Params",
+      "type": "object"
+    },
+    "emits": {
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Emits",
+      "type": "array"
+    },
+    "verdict": {
+      "items": {
+        "$ref": "#/$defs/VerdictRule"
+      },
+      "title": "Verdict",
+      "type": "array"
+    },
+    "requires": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Requires",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "platform",
+    "title",
+    "category",
+    "phase",
+    "intrusiveness",
+    "tests",
+    "script",
+    "emits"
+  ],
+  "title": "ProbeManifest",
+  "type": "object"
+}

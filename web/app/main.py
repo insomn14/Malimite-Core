@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Literal, Optional
 
 import aiofiles
-from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -25,6 +25,7 @@ from .agent import anthropic_oauth, llm_config, loop as agent_loop, ondemand, ru
 from .agent.llm import PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, LlmError, resolve_llm
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
+from .dynamic import routes as dynamic_routes
 from .models import ScanDetail, ScanMeta
 
 _ACCEPTED_EXTENSIONS = (".ipa", ".apk", ".xapk")   # .xapk = split-APK bundle, merged into one APK by the CLI
@@ -90,6 +91,10 @@ def _check_auth(request: Request) -> None:
     key = request.headers.get("X-Api-Key", "")
     if not hmac.compare_digest(key.encode("utf-8"), settings.api_key.encode("utf-8")):
         raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+# Dynamic Analysis routes share the API-key check of every other /api/v1 route.
+app.include_router(dynamic_routes.router, dependencies=[Depends(_check_auth)])
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────

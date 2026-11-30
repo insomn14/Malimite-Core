@@ -1,0 +1,115 @@
+# Architecture decision records: Dynamic Analysis
+
+Status: draft, internal. Decisions A1 to A9 come from PLAN.md section 2.1. D0 records them here
+so the code can cite them. Each ADR is final once the user has reviewed it.
+
+## ADR-001: Runner is a separate Python process that connects outbound
+
+Status: Accepted (draft).
+
+Context: `deploy/web.Dockerfile` has no adb or USB access, and port 7070 is bound to loopback.
+
+Decision: `runner/` (package `malimite_runner`) runs on the host next to the device. It connects
+outbound over WebSocket to `/api/v1/dynamic/runners/connect` with a per-runner token.
+
+Consequences: no ports are opened on the device host, and the web container needs no
+privileges. Runner and web communicate only through the protocol in PROTOCOL.md. The runner's
+event validator is stdlib-only and must agree with the web model (see the cross-check tests).
+
+Rejected: web calls adb directly (needs `--privileged` or USB passthrough in the container);
+runner as an HTTP server (needs an open port and two-way auth).
+
+## ADR-002: Frida is the instrumentation engine; mitmproxy handles traffic
+
+Status: Accepted (draft).
+
+Context: the repo already uses Frida (Offensive tab, `recommend_hook_targets`,
+`offensive_phases.py`). mitmproxy has a Python addon API that makes streaming events simple.
+
+Decision: Frida for runtime hooks. mitmproxy as an addon for HTTP(S) traffic.
+
+Rejected: Xposed/LSPosed (Android only, needs Magisk); Burp (not scriptable headless);
+Objection as a dependency (a wrapper that adds nothing).
+
+## ADR-003: Separate `dynamic.sqlite` per scan, owned by the web service
+
+Status: Accepted (draft).
+
+Context: the Java `SqliteStore` owns the scan schema. Dynamic events arrive in volumes that
+differ from findings and are written concurrently.
+
+Decision: `scan_dir/<id>/dynamic.sqlite` in WAL mode, created lazily by
+`web/app/dynamic/store.py`. Java does not read it.
+
+Rejected: adding tables to the scan database. That couples Java and Python releases and invites
+lock contention.
+
+## ADR-004: Dynamic findings are ordinary `Vulnerabilities` rows with a `DYN-` RuleId
+
+Status: Accepted (draft).
+
+Context: triage, AI Fix, Auto Enhance, `--fail-on` and SARIF all work on `Vulnerabilities`.
+Java derives a finding's source from the `RuleId` prefix, not from the `Source` column.
+
+Decision: dynamic findings use `RuleId = DYN-<probe>-<n>` with `Source='dynamic'`. New nullable
+columns `DynVerdict`, `DynSessionId` and `DynEvidenceRef` are added by a safe-add migration in
+`db.py`, next to the triage columns (D0, done). `HtmlReporter` gets a `DYNAMIC` branch in D3.
+
+Rejected: a separate findings table, which would duplicate the triage and report pipeline.
+
+## ADR-005: Reports read `dynamic_summary.json`, not the dynamic database
+
+Status: Accepted (draft).
+
+Decision: Python exports `dynamic_summary.json` into the scan directory. `ReportRenderer` reads
+that file, the same way it reads `scan.json`.
+
+Rejected: Java opening `dynamic.sqlite` through JDBC, which adds a second database to Java.
+
+## ADR-006: Probes are a manifest plus a script, with no free-form code
+
+Status: Accepted (draft).
+
+Decision: a probe is `probes/<platform>/<name>.yaml` plus `<name>.js`. The manifest is
+validated against `schemas/probe-manifest-v1.schema.json`. Verdict rules are declarative and
+interpreted by `correlate.py`. There is no `eval`.
+
+Consequences: each probe maps to rules and controls, so the UI can filter probes and the
+correlation can be audited. Probe scripts are pinned by hash in `dyn_sessions.probes_json`.
+
+## ADR-007: No endpoint runs arbitrary shell or JavaScript on a device
+
+Status: Accepted (draft).
+
+Decision: the web service can only start registered, hash-pinned probes with validated
+parameters. A prompt injection into the AI Assistant therefore cannot turn into code execution
+on a device. A free-form REPL may come later as a separate "Advanced" mode with its own consent.
+
+## ADR-008: SSE from web to browser, WebSocket from runner to web
+
+Status: Accepted (draft).
+
+Decision: the SPA already streams chat over SSE (`text/event-stream`), so the dynamic live
+console uses SSE too, with `Last-Event-ID` for resume. The runner connection uses WebSocket,
+because it must stay open and be bidirectional.
+
+Rejected: WebSocket to the browser, which has no precedent in the codebase and needs a different
+auth path.
+
+## ADR-009: Android emulator first, then Android device, then iOS
+
+Status: Accepted (draft). The user has not yet confirmed this order explicitly.
+
+Context: emulators are reproducible and can run headless in CI. iOS needs a jailbroken device,
+which CI cannot provide.
+
+Decision: D1 to D4 target Android. D5 covers iOS. D6 (CI and automation) is in the backlog.
+
+## Notes from D0
+
+- The feature flag is `DYNAMIC_ENABLED` (default `false`). With it off, no dynamic route returns
+  data, and no `dynamic.sqlite` is created.
+- The migration function is `_ensure_triage_columns` with a `_DYNAMIC_COLUMNS` list, not a
+  separate `_ensure_dynamic_columns`. It runs at the same call sites, so the behavior is the same.
+- The Java `SqliteStore.addColumnIfMissing` for the dynamic columns is not added yet. Columns are
+  nullable, so Java-created scans work without them. This lands with D3.

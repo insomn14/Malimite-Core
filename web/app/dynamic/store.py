@@ -1,0 +1,118 @@
+"""dynamic.sqlite: the per-scan store owned by the web service (PLAN.md 3.1).
+
+Created lazily, the first time a session is started for a scan, so a scan that never uses
+dynamic analysis never gets the file. Tables are created with IF NOT EXISTS; PRAGMA user_version
+records the schema version for future migrations. The agent tables (agent_runs, agent_actions)
+are not here yet: they arrive with D4a.
+"""
+from pathlib import Path
+
+import aiosqlite
+
+DYNAMIC_DB_NAME = "dynamic.sqlite"
+DYNAMIC_SCHEMA_VERSION = 1
+
+_DDL = """
+CREATE TABLE IF NOT EXISTS dyn_sessions (
+  session_id TEXT PRIMARY KEY,
+  scan_id TEXT NOT NULL,
+  runner_id TEXT,
+  device_id TEXT,
+  device_label TEXT,
+  platform TEXT CHECK (platform IN ('ANDROID', 'IOS')),
+  state TEXT NOT NULL CHECK (state IN
+    ('created','preparing','running','paused','stopping','done','error','aborted','device_lost')),
+  mode TEXT CHECK (mode IN ('manual', 'guided', 'automated')),
+  package TEXT,
+  app_version TEXT,
+  build_sha256 TEXT,
+  static_engine TEXT,
+  probes_json TEXT,
+  options_json TEXT,
+  consent_json TEXT,
+  created_at INTEGER,
+  started_at INTEGER,
+  finished_at INTEGER,
+  error TEXT,
+  ci_pipeline_url TEXT,
+  ci_commit_sha TEXT,
+  ci_triggered_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dyn_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES dyn_sessions(session_id),
+  seq INTEGER NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  probe_id TEXT,
+  severity_hint TEXT,
+  thread TEXT,
+  stack_json TEXT,
+  data_json TEXT,
+  redacted INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (session_id, seq)
+);
+CREATE INDEX IF NOT EXISTS dyn_events_kind ON dyn_events (session_id, kind);
+CREATE INDEX IF NOT EXISTS dyn_events_ts ON dyn_events (session_id, ts_ms);
+
+CREATE TABLE IF NOT EXISTS dyn_flows (
+  flow_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES dyn_sessions(session_id),
+  seq INTEGER NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  method TEXT,
+  scheme TEXT,
+  host TEXT,
+  port INTEGER,
+  path TEXT,
+  status INTEGER,
+  req_headers_json TEXT,
+  req_body_ref TEXT,
+  resp_headers_json TEXT,
+  resp_body_ref TEXT,
+  tls_pinned INTEGER,
+  cleartext INTEGER,
+  size_req INTEGER,
+  size_resp INTEGER,
+  redacted INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS dyn_artifacts (
+  artifact_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES dyn_sessions(session_id),
+  kind TEXT NOT NULL,
+  path TEXT NOT NULL,
+  sha256 TEXT,
+  size INTEGER,
+  ts_ms INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS dyn_verdicts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES dyn_sessions(session_id),
+  vuln_id INTEGER,
+  rule_id TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN
+    ('CONFIRMED', 'NOT_REPRODUCED', 'INCONCLUSIVE', 'NOT_TESTED')),
+  reason TEXT,
+  evidence_refs_json TEXT,
+  confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW'))
+);
+"""
+
+
+def dynamic_db_path(scan_dir: Path) -> Path:
+    return scan_dir / DYNAMIC_DB_NAME
+
+
+async def ensure_dynamic_store(scan_dir: Path) -> Path:
+    """Create dynamic.sqlite in scan_dir if needed and return its path. Idempotent."""
+    path = dynamic_db_path(scan_dir)
+    async with aiosqlite.connect(path) as db:
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.executescript(_DDL)
+        await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
+        await db.commit()
+    return path

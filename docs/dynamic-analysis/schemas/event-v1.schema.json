@@ -1,0 +1,113 @@
+{
+  "additionalProperties": false,
+  "description": "One event from a runner: the only shape that crosses the runner-web boundary.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "session_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "seq": {
+      "minimum": 0,
+      "title": "Seq",
+      "type": "integer"
+    },
+    "ts_ms": {
+      "minimum": 0,
+      "title": "Ts Ms",
+      "type": "integer"
+    },
+    "source": {
+      "enum": [
+        "frida",
+        "mitm",
+        "logcat",
+        "fsdiff",
+        "ui",
+        "runner"
+      ],
+      "title": "Source",
+      "type": "string"
+    },
+    "kind": {
+      "title": "Kind",
+      "type": "string"
+    },
+    "probe_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Probe Id"
+    },
+    "thread": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Thread"
+    },
+    "stack": {
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 64,
+      "title": "Stack",
+      "type": "array"
+    },
+    "data": {
+      "additionalProperties": true,
+      "title": "Data",
+      "type": "object"
+    },
+    "severity_hint": {
+      "anyOf": [
+        {
+          "enum": [
+            "INFO",
+            "LOW",
+            "MEDIUM",
+            "HIGH"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Severity Hint"
+    },
+    "redacted": {
+      "default": true,
+      "title": "Redacted",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "schema_version",
+    "session_id",
+    "seq",
+    "ts_ms",
+    "source",
+    "kind"
+  ],
+  "title": "EventEnvelope",
+  "type": "object"
+}
