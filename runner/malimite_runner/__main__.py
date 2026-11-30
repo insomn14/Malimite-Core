@@ -20,7 +20,8 @@ def _backend(args, cfg) -> Backend:
         return FakeBackend(Path(args.fake), delay_s=args.fake_delay)
     from .backends.android import AndroidBackend
     return AndroidBackend(adb=cfg.adb, frida_server=cfg.frida_server, adb_connect=cfg.adb_connect,
-                          external_port=cfg.frida_port)
+                          external_port=cfg.frida_port,
+                          java_bridge=Path(cfg.java_bridge) if cfg.java_bridge else None)
 
 
 def main(argv: list[str] | None = None) -> None:

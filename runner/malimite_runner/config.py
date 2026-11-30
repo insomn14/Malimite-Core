@@ -13,6 +13,7 @@ class Config:
     adb: str = "adb"
     frida_server: str | None = None  # managed mode: path to a frida-server binary matching the Frida client
     frida_port: int | None = None    # external mode: local port the operator forwarded to frida-server
+    java_bridge: str | None = None   # Frida 17: bundle built by runner/tools/build-java-bridge.sh
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]
     workdir: Path = Path.home() / ".malimite-runner"
     heartbeat_s: float = 15.0
@@ -53,6 +54,7 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         adb=env.get("MALIMITE_ADB", "adb"),
         frida_server=env.get("MALIMITE_FRIDA_SERVER") or None,
         frida_port=_port(env.get("MALIMITE_FRIDA_PORT", "")),
+        java_bridge=env.get("MALIMITE_JAVA_BRIDGE") or None,
         adb_connect=connect,
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
     )

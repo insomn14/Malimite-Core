@@ -30,6 +30,20 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
 | `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
 | `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server 17.5.2 binary for the device architecture. |
+| `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
+
+### Java bridge (Frida 17)
+
+Frida 16 provides `Java` to every script. Frida 17 does not, so the probes fail with
+`ReferenceError: 'Java' is not defined` unless a bridge bundle is part of the script. Build it once
+with Node and npm installed:
+
+    runner/tools/build-java-bridge.sh ~/malimite/java-bridge.js
+
+The versions are pinned in the script (`frida-java-bridge` 7.1.0, `frida-compile` 19.1.0). The
+bundle is not committed to the repository, because `frida-java-bridge` is LGPL-2.0 with the
+WxWindows exception, and that choice belongs to the maintainers. The runner refuses to start a
+Frida 17 session without the bundle, and says so in the session error.
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
