@@ -4199,8 +4199,8 @@ function dynHtml(id, devices, probes, sessions, detail) {
     </label>`).join('');
   const sessionRows = sessions.length
     ? sessions.map(s => `
-      <tr class="dyn-row${s.session_id === dynView.sid ? ' sel' : ''}" onclick="dynOpen('${id}','${s.session_id}')">
-        <td>${dynBadge(s.state)}</td>
+      <tr class="dyn-row${s.session_id === dynView.sid ? ' sel' : ''}" data-sid="${escAttr(s.session_id)}" onclick="dynOpen('${id}','${s.session_id}')">
+        <td class="dyn-row-state">${dynBadge(s.state)}</td>
         <td class="mono">${esc(s.session_id.slice(0, 8))}</td>
         <td>${esc(s.device_label || '')}</td>
         <td>${esc(String((s.probes || []).length))} probe(s)</td>
@@ -4366,6 +4366,9 @@ function dynSetState(state, error) {
   dynView.error = error || null;
   const st = document.getElementById('dyn-state');
   if (st) st.innerHTML = state ? dynBadge(state) : '';
+  // The Sessions table is rendered once when the tab opens; keep the open session's row in step with it.
+  const row = dynView.sid && state ? [...document.querySelectorAll('.dyn-row')].find(r => r.dataset.sid === dynView.sid) : null;
+  if (row) row.querySelector('.dyn-row-state').innerHTML = dynBadge(state);
   const sid = document.getElementById('dyn-sid');
   if (sid && dynView.sid) sid.textContent = dynView.sid.slice(0, 8);
   const err = document.getElementById('dyn-error');
