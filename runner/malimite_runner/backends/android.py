@@ -221,31 +221,40 @@ def ca_file_name(ca_pem: Path) -> str:
     return first[0] + ".0"
 
 
+# Every mount namespace that may run the app: zygote, and its children (system_server, app processes and the
+# pre-forked USAP pool, which keep the namespace they had before the CA was mounted).
+_ZYGOTE_NS_PIDS = "for z in $(pidof zygote64 zygote 2>/dev/null); do for pid in $z $(pgrep -P $z 2>/dev/null); do "
+
+
 def system_ca_script(ca_name: str) -> str:
     """Root shell script: copy the current CA store, add ours, and bind-mount the copy over the system
-    store (and over the conscrypt APEX store, including inside the zygote mount namespaces, on Android 14+).
-    Nothing on the system partition is modified; a reboot or teardown_traffic removes it."""
+    store, and over the conscrypt APEX store in the init namespace and in every zygote-derived namespace
+    (Android 14+ reads the APEX one). Nothing on the system partition is modified; a reboot or
+    teardown_traffic removes it."""
     q = TRAFFIC_DIR
+    apex = "/apex/com.android.conscrypt/cacerts"
     return (
         "set -e; "
-        f"SRC=/system/etc/security/cacerts; [ -d /apex/com.android.conscrypt/cacerts ] && SRC=/apex/com.android.conscrypt/cacerts; "
+        f"SRC=/system/etc/security/cacerts; [ -d {apex} ] && SRC={apex}; "
         f"mkdir -p {q}/store; cp $SRC/* {q}/store/; cp {q}/{ca_name} {q}/store/{ca_name}; "
         f"chmod 644 {q}/store/*; chown root:root {q}/store/*; chcon u:object_r:system_file:s0 {q}/store/* 2>/dev/null || true; "
         f"mount --bind {q}/store /system/etc/security/cacerts; "
-        "if [ -d /apex/com.android.conscrypt/cacerts ]; then "
-        f"mount --bind {q}/store /apex/com.android.conscrypt/cacerts; "
-        "for pid in $(pidof zygote64 zygote 2>/dev/null); do "
-        f"nsenter --mount=/proc/$pid/ns/mnt -- /bin/mount --bind {q}/store /apex/com.android.conscrypt/cacerts 2>/dev/null || true; "
-        "done; fi"
+        f"if [ -d {apex} ]; then "
+        f"[ -e {apex}/{ca_name} ] || mount --bind {q}/store {apex}; "
+        + _ZYGOTE_NS_PIDS +
+        f"nsenter --mount=/proc/$pid/ns/mnt -- /bin/sh -c '[ -e {apex}/{ca_name} ] || /bin/mount --bind {q}/store {apex}' 2>/dev/null || true; "
+        "done; done; fi"
     )
 
 
 def system_ca_teardown_script() -> str:
+    apex = "/apex/com.android.conscrypt/cacerts"
     return (
         f"if [ -d {TRAFFIC_DIR} ]; then "
-        "for pid in $(pidof zygote64 zygote 2>/dev/null); do "
-        "nsenter --mount=/proc/$pid/ns/mnt -- /bin/umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true; done; "
-        "umount -l /apex/com.android.conscrypt/cacerts 2>/dev/null || true; "
+        + _ZYGOTE_NS_PIDS +
+        f"nsenter --mount=/proc/$pid/ns/mnt -- /bin/sh -c '/bin/umount -l {apex}; /bin/umount -l {apex}' 2>/dev/null || true; "
+        "done; done; "
+        f"umount -l {apex} 2>/dev/null || true; umount -l {apex} 2>/dev/null || true; "
         "umount -l /system/etc/security/cacerts 2>/dev/null || true; "
         f"rm -rf {TRAFFIC_DIR}; fi"
     )

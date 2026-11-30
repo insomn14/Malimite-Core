@@ -81,6 +81,19 @@ class AndroidTrafficTests(unittest.TestCase):
         self.assertIn("nsenter", script)
         self.assertIn("rm -rf " + android.TRAFFIC_DIR, android.system_ca_teardown_script())
 
+    def test_ca_is_mounted_in_zygote_children_and_is_idempotent(self):
+        script = android.system_ca_script("abcd1234.0")
+        self.assertIn("pgrep -P $z", script)                        # system_server, apps and the USAP pool
+        self.assertIn("[ -e /apex/com.android.conscrypt/cacerts/abcd1234.0 ] ||", script)  # no stacked mounts
+        self.assertEqual(android.system_ca_teardown_script().count("pgrep -P $z"), 1)
+
+    def test_scripts_are_valid_shell(self):
+        import shutil, subprocess
+        if not shutil.which("sh"):
+            self.skipTest("no sh")
+        for script in (android.system_ca_script("abcd1234.0"), android.system_ca_teardown_script()):
+            self.assertEqual(subprocess.run(["sh", "-n", "-c", script]).returncode, 0)
+
 
 
 class RootModeTests(unittest.TestCase):
