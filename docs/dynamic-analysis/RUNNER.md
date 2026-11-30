@@ -2,14 +2,14 @@
 
 The runner runs on the machine that has the device, next to adb. It connects out to the web
 service, so no port on the device machine is opened (ADR-001). Status: D1, tested on an Android
-emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.1.
+emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.1 (Frida 17 also works, see the Java bridge note below).
 
 ## Requirements
 
-- Python 3.10 or newer, with `websockets` and `frida==16.5.1` (see `runner/requirements.txt`).
+- Python 3.10 or newer, with `websockets` and `frida>=17` (see `runner/requirements.txt`).
   The frida version must match the frida-server binary exactly.
 - adb on the PATH, or `MALIMITE_ADB` pointing at it.
-- A frida-server binary for the device architecture, version 16.5.1, from the Frida releases page.
+- A frida-server binary for the device architecture, matching the Python `frida` module, from the Frida releases page.
 - A device that runs adbd as root (`adb root` succeeds): emulators, or userdebug builds.
   Production devices are not supported in D1.
 
@@ -91,3 +91,15 @@ the system-CA mode. Neither is bundled or installed for you.
 | "system CA install failed" | neither `adb root` nor `su` gives uid 0, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
 | A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
 | No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |
+
+## Java bridge (Frida 17 and newer)
+
+Frida 17 no longer ships the Java bridge, and every Android probe uses `Java`. Build it once (needs node and npm):
+
+```
+runner/tools/build_java_bridge.sh
+```
+
+This writes `runner/malimite_runner/_bridge/java-bridge.js` (not committed). The runner puts it in front of the
+probes whenever the Python `frida` module is 17 or newer; restart the runner after building. Without it a session
+fails with a message that names this command. With Frida 16 nothing is needed.

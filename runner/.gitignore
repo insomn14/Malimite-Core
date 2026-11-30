@@ -1,0 +1,4 @@
+# Built by tools/build_java_bridge.sh, never committed.
+tools/node_modules/
+tools/package-lock.json
+malimite_runner/_bridge/java-bridge.js

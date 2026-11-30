@@ -202,7 +202,7 @@ class AndroidBackend(Backend):
         session = device.attach(pid)
         # One script for the whole session. Loading several scripts into one Android process crashed the
         # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
-        script = session.create_script(combined_script(probes))
+        script = session.create_script(combined_script(probes, java_bridge_source(frida.__version__)))
         script.on("message", _message_handler(emit))
         script.load()
         run = _AndroidRun(self, serial, device, session, [script], on_end)
@@ -251,11 +251,26 @@ def system_ca_teardown_script() -> str:
     )
 
 
-def combined_script(probes: list[ProbeSpec]) -> str:
+BRIDGE_FILE = Path(__file__).resolve().parent.parent / "_bridge" / "java-bridge.js"
+BRIDGE_BUILD_HINT = "run runner/tools/build_java_bridge.sh (needs node and npm), then restart the runner"
+
+
+def java_bridge_source(frida_version: str, bridge_file: Path = BRIDGE_FILE) -> str:
+    """Frida 17 dropped the bundled Java bridge, so the probes' `Java` global must come from a built bundle.
+    Older Frida has it built in and needs nothing."""
+    if int(frida_version.split(".")[0]) < 17:
+        return ""
+    if not bridge_file.is_file():
+        raise RuntimeError(f"Frida {frida_version} has no built-in Java bridge and {bridge_file.name} is missing: "
+                           + BRIDGE_BUILD_HINT)
+    return bridge_file.read_text(encoding="utf-8")
+
+
+def combined_script(probes: list[ProbeSpec], java_bridge: str = "") -> str:
     libs = {p.lib for p in probes}
     if len(libs) != 1:
         raise RuntimeError("all probes in a session must share the same helper library")
-    parts = [libs.pop()]
+    parts = [java_bridge, libs.pop()] if java_bridge else [libs.pop()]
     for spec in probes:
         opts = {"maxPerSec": int(spec.params.get("max_events_per_sec", 50))}
         parts.append("(function () {\nvar Malimite = makeMalimite(" + json.dumps(spec.pinned_id) + ", "

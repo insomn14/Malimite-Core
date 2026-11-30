@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "description": "Build-time only: bundles frida-java-bridge for the runner (see build_java_bridge.sh).",
+  "devDependencies": {
+    "buffer": "^6.0.3",
+    "esbuild": "^0.25.0",
+    "frida-java-bridge": "^7.1.0"
+  }
+}
