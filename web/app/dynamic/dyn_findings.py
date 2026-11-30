@@ -1,0 +1,125 @@
+"""Write the outcome of a session into the scan: verdicts onto existing findings, new DYN- findings, and
+dynamic_summary.json for the report (PLAN.md 4.3, ADR-004, ADR-005).
+
+Triage is never touched here. A verdict is information on a row; Status, severity overrides and AI Fix text
+stay exactly as the reviewer left them. NOT_REPRODUCED in particular never changes Status.
+"""
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+
+from ..db import _ensure_triage_columns
+
+NET_RULES = {
+    "cleartext_http": ("DYN-NET-CLEARTEXT", "CWE-319", "Cleartext HTTP traffic",
+                       "Use HTTPS for every request and set android:usesCleartextTraffic=\"false\" or a network "
+                       "security config that blocks cleartext."),
+    "credentials_cleartext": ("DYN-NET-CREDS", "CWE-319", "Credentials sent in cleartext",
+                              "Never send credentials or session tokens over http://. Enforce TLS and rotate any "
+                              "credential that was exposed."),
+    "secret_in_url": ("DYN-NET-URLSECRET", "CWE-598", "Secret passed in the URL query",
+                      "Send secrets in a header or request body over TLS, not in the URL, which is logged by "
+                      "servers, proxies and browsers."),
+}
+_SEV_CVSS = {"CRITICAL": 9.0, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}
+
+
+async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str, Any]]) -> int:
+    """Set DynVerdict, DynSessionId and DynEvidenceRef on the rule's rows. The latest session wins. Returns rows updated."""
+    updated = 0
+    async with aiosqlite.connect(db_path) as db:
+        await _ensure_triage_columns(db)
+        for v in verdicts:
+            ref = json.dumps({"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
+                              "confidence": v["confidence"], "reason": v["reason"]})
+            cur = await db.execute(
+                "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE RuleId=?",
+                (v["verdict"], session_id, ref, v["rule_id"]))
+            updated += cur.rowcount
+        await db.commit()
+    return updated
+
+
+def _poc(candidate: dict[str, Any], flows_by_id: dict[str, dict[str, Any]]) -> str:
+    steps = ["1. Start a dynamic session with traffic capture on, and use the app."]
+    n = 2
+    for fid in candidate["evidence_flow_ids"][:3]:
+        f = flows_by_id.get(fid)
+        if f:
+            steps.append(f"{n}. Observe {f['method']} {f['scheme']}://{f['host']}{f['path']}"
+                         + (f"?{f['query']}" if f.get("query") else "") + f" (status {f.get('status')}).")
+            n += 1
+    if candidate.get("params"):
+        steps.append(f"{n}. Note the sensitive field(s): {', '.join(candidate['params'])} (values are masked).")
+    return "\n".join(steps)
+
+
+async def upsert_network_findings(db_path: str, executable: str, session_id: str, candidates: list[dict[str, Any]],
+                                  flows: list[dict[str, Any]]) -> dict[str, int]:
+    """Insert one row per (RuleId, AffectedName); an existing row is refreshed, not duplicated, so repeating a
+    session does not multiply findings. INFO candidates (pinning observed) are context, not findings."""
+    by_id = {f["flow_id"]: f for f in flows}
+    inserted = refreshed = 0
+    now_ms = int(time.time() * 1000)
+    async with aiosqlite.connect(db_path) as db:
+        await _ensure_triage_columns(db)
+        for c in candidates:
+            spec = NET_RULES.get(c["kind"])
+            if spec is None or c["severity"] == "INFO":
+                continue
+            rule_id, cwe, title, remediation = spec
+            affected = c["hosts"][0] if c["kind"] != "secret_in_url" else c["key"].split(":", 1)[1]
+            ref = json.dumps({"session_id": session_id, "probe_id": None, "flows": c["evidence_flow_ids"],
+                              "confidence": "HIGH", "reason": c["summary"]})
+            async with db.execute("SELECT id FROM Vulnerabilities WHERE RuleId=? AND AffectedName=? AND ExecutableName=?",
+                                  (rule_id, affected, executable)) as cur:
+                row = await cur.fetchone()
+            if row:
+                await db.execute("UPDATE Vulnerabilities SET DynVerdict='CONFIRMED', DynSessionId=?, DynEvidenceRef=?, "
+                                 "Evidence=?, UpdatedAt=? WHERE id=?", (session_id, ref, c["summary"], now_ms, row[0]))
+                refreshed += 1
+                continue
+            await db.execute(
+                """INSERT INTO Vulnerabilities
+                     (RuleId, Title, Category, Severity, CvssScore, Cwe, Description, AffectedType, AffectedName,
+                      Evidence, EvidenceLocation, PocSteps, Remediation, ReferenceUrl, ExecutableName, CreatedAt,
+                      Status, Source, DynVerdict, DynSessionId, DynEvidenceRef)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open','dynamic','CONFIRMED',?,?)""",
+                (rule_id, title, "NETWORK", c["severity"], _SEV_CVSS.get(c["severity"], 0.0), cwe,
+                 f"{c['title']}. Found by observing the app's traffic during a dynamic session.", "host", affected,
+                 c["summary"], f"dynamic session {session_id[:8]}", _poc(c, by_id), remediation, None, executable,
+                 now_ms, session_id, ref))
+            inserted += 1
+        await db.commit()
+    return {"inserted": inserted, "refreshed": refreshed}
+
+
+def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[str, Any]],
+                  candidates: list[dict[str, Any]], counts: dict[str, int]) -> Path:
+    """dynamic_summary.json is what ReportRenderer reads. Only counts and masked evidence go in; no flow bodies."""
+    data = {
+        "schema_version": 1,
+        "session": {"session_id": session["session_id"], "device": session.get("device_label"),
+                    "mode": session.get("mode"), "state": session.get("state"),
+                    "started_at": session.get("started_at"), "finished_at": session.get("finished_at"),
+                    "probes": [p.get("id") for p in session.get("probes") or []],
+                    "consent": {"statement_version": (session.get("consent") or {}).get("statement_version"),
+                                "actor": (session.get("consent") or {}).get("actor"),
+                                "ts": (session.get("consent") or {}).get("ts")}},
+        "verdict_counts": counts,
+        "verdicts": [{"rule_id": v["rule_id"], "verdict": v["verdict"], "confidence": v["confidence"],
+                      "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"]}
+                     for v in verdicts],
+        "network": [{"kind": c["kind"], "severity": c["severity"], "title": c["title"], "hosts": c["hosts"],
+                     "params": c["params"], "summary": c["summary"], "cwe": c["cwe"]} for c in candidates],
+        "disclaimer": "Dynamic analysis can show that behavior occurs. A verdict other than CONFIRMED is not proof "
+                      "that the behavior cannot occur.",
+    }
+    path = scan_dir / "dynamic_summary.json"
+    tmp = scan_dir / "dynamic_summary.json.tmp"
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return path

@@ -1,0 +1,174 @@
+"""Finalize end to end: verdicts land on static findings without touching triage, network findings are
+inserted once, dynamic_summary.json is written, and a running session cannot be finalized."""
+import json
+import sqlite3
+from unittest.mock import AsyncMock, patch
+
+from web.app import db
+from web.app.config import settings
+from web.tests import test_dynamic_sessions as base
+from web.tests.test_dynamic_flows import BUNDLE_SESSIONS, _flow_event
+
+EXE = "app"
+
+
+def _vuln_db(path):
+    with sqlite3.connect(path) as c:
+        c.execute("""CREATE TABLE Vulnerabilities (id INTEGER PRIMARY KEY AUTOINCREMENT, RuleId TEXT, Title TEXT,
+            Category TEXT, Severity TEXT, CvssScore REAL, Cwe TEXT, Description TEXT, AffectedType TEXT,
+            AffectedName TEXT, Evidence TEXT, EvidenceLocation TEXT, PocSteps TEXT, Remediation TEXT,
+            ReferenceUrl TEXT, ExecutableName TEXT, CreatedAt INTEGER)""")
+        for rule, title in (("MASTG-TEST-0221", "Weak cipher"), ("MASTG-TEST-9999", "Not covered by any probe")):
+            c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Severity, ExecutableName, CreatedAt) VALUES (?,?,?,?,1)",
+                      (rule, title, "HIGH", EXE))
+        c.commit()
+
+
+def _crypto_event(sid, seq, algorithm):
+    return {"schema_version": 1, "session_id": sid, "seq": seq, "ts_ms": 1000 + seq, "source": "frida",
+            "kind": "crypto.cipher.init", "probe_id": "android.crypto.cipher-trace@1.0.0", "thread": None,
+            "stack": [], "data": {"algorithm": algorithm}, "severity_hint": "HIGH", "redacted": True}
+
+
+class FinalizeTests(base.DynamicSessionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.db_path = str(self.scans / base.SCAN / "scan.db")
+        _vuln_db(self.db_path)
+        scan_json = {"bundleIdentifier": base.BUNDLE, "dbPath": self.db_path, "bundleExecutable": EXE}
+        (self.scans / base.SCAN / "scan.json").write_text(json.dumps(scan_json))
+        regen = patch("web.app.dynamic.finalize.scanner.regenerate_report", AsyncMock(return_value=True))
+        self.regen = regen.start()
+        self.addCleanup(regen.stop)
+        self.detail = type("D", (), {"db_path": self.db_path, "bundle_executable": EXE})()
+        det = patch("web.app.dynamic.finalize.scanner.get_scan_detail", lambda sid: self.detail)
+        det.start()
+        self.addCleanup(det.stop)
+
+    def _session(self, events, final="done"):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        sid = self.client.post(BUNDLE_SESSIONS, json=base._body(f"{runner_id}:emu-5554")).json()["session_id"]
+        ws.receive_json()
+        ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+        for ev in events(sid):
+            ws.send_json({"type": "event", "event": ev})
+            ws.receive_json()
+        if final:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": final})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})
+            self._wait_state(sid, final)
+        return cm, ws, sid
+
+    def _row(self, rule):
+        with sqlite3.connect(self.db_path) as c:
+            c.row_factory = sqlite3.Row
+            return dict(c.execute("SELECT * FROM Vulnerabilities WHERE RuleId=? LIMIT 1", (rule,)).fetchone())
+
+    def test_ecb_event_confirms_the_static_finding_and_leaves_triage_alone(self):
+        with sqlite3.connect(self.db_path) as c:
+            c.execute("ALTER TABLE Vulnerabilities ADD COLUMN Status TEXT DEFAULT 'open'")
+            c.execute("UPDATE Vulnerabilities SET Status='false_positive' WHERE RuleId='MASTG-TEST-0221'")
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
+        try:
+            r = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertEqual(body["verdict_counts"]["CONFIRMED"], 1)
+            row = self._row("MASTG-TEST-0221")
+            self.assertEqual((row["DynVerdict"], row["DynSessionId"]), ("CONFIRMED", sid))
+            self.assertEqual(json.loads(row["DynEvidenceRef"])["events"], [1])
+            self.assertEqual(row["Status"], "false_positive")  # a verdict never changes triage
+            self.assertEqual(row["Severity"], "HIGH")
+            self.assertIsNone(self._row("MASTG-TEST-9999")["DynVerdict"])  # no probe covered this rule: NOT_TESTED is the absence of a verdict
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_probe_that_maps_to_a_rule_but_saw_nothing_is_inconclusive_never_safe(self):
+        cm, ws, sid = self._session(lambda s: [])
+        try:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            rows = {v["rule_id"]: v for v in self.client.get(f"{BUNDLE_SESSIONS}/{sid}/verdicts").json()}
+            self.assertEqual(rows["MASTG-TEST-0221"]["verdict"], "INCONCLUSIVE")
+            self.assertNotIn("NOT_REPRODUCED", {v["verdict"] for v in rows.values()})
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_network_findings_are_inserted_once_and_refreshed(self):
+        def events(sid):
+            return [_flow_event(sid, 1, "f1"), _flow_event(sid, 2, "f2", path="/login",
+                    sensitive_req_headers=["authorization"]),
+                    _flow_event(sid, 3, "f3", host="cdn.example.com", cleartext=False, scheme="https",
+                                path="/dl", query="token=<redacted>", token_in_url=["token"])]
+        cm, ws, sid = self._session(events)
+        try:
+            first = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertEqual(first["network_findings"], {"inserted": 3, "refreshed": 0})
+            again = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertEqual(again["network_findings"], {"inserted": 0, "refreshed": 3})
+            with sqlite3.connect(self.db_path) as c:
+                rules = sorted(r[0] for r in c.execute("SELECT RuleId FROM Vulnerabilities WHERE Source='dynamic'"))
+            self.assertEqual(rules, ["DYN-NET-CLEARTEXT", "DYN-NET-CREDS", "DYN-NET-URLSECRET"])
+            row = self._row("DYN-NET-CREDS")
+            self.assertEqual((row["Severity"], row["Cwe"], row["DynVerdict"], row["Status"]),
+                             ("HIGH", "CWE-319", "CONFIRMED", "open"))
+            self.assertIn("Observe GET http://api.example.com/login", row["PocSteps"])
+            self.assertNotIn("Bearer", json.dumps(row))
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_summary_file_is_written_with_disclaimer_and_no_bodies(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "DES/ECB/NoPadding"), _flow_event(s, 2, "f1")])
+        try:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(summary["schema_version"], 1)
+            self.assertEqual(summary["session"]["session_id"], sid)
+            self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 1)
+            self.assertIn("not proof", summary["disclaimer"])
+            self.assertTrue(summary["network"])
+            self.assertNotIn("req_headers", json.dumps(summary))
+            self.regen.assert_awaited()
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_running_session_cannot_be_finalized(self):
+        cm, ws, sid = self._session(lambda s: [], final=None)
+        try:
+            r = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            self.assertEqual(r.status_code, 409)
+            self.assertFalse((self.scans / base.SCAN / "dynamic_summary.json").exists())
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_changed_probe_source_is_reported_not_silently_reevaluated(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "DES")])
+        try:
+            from web.app.dynamic import probes
+            real = probes.load_catalog
+            def changed(*a, **k):
+                cat = real(*a, **k)
+                d = cat["android.crypto.cipher-trace"]
+                cat["android.crypto.cipher-trace"] = type(d)(d.manifest, d.lib, d.body + "\n// edited")
+                return cat
+            with patch.object(probes, "load_catalog", changed):
+                out = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertEqual(out["verdict_counts"]["CONFIRMED"], 0)
+            self.assertIn("source changed", out["verdicts"][0]["reason"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_vulnerability_listing_exposes_dynamic_fields(self):
+        import asyncio
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "RC4")])
+        try:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            rows = asyncio.run(db.get_vulnerabilities(self.db_path, EXE))
+            by = {r["rule_id"]: r for r in rows}
+            self.assertEqual(by["MASTG-TEST-0221"]["dyn_verdict"], "CONFIRMED")
+            self.assertEqual(by["MASTG-TEST-0221"]["dyn_session_id"], sid)
+            self.assertIsNone(by["MASTG-TEST-9999"]["dyn_verdict"])
+        finally:
+            cm.__exit__(None, None, None)
