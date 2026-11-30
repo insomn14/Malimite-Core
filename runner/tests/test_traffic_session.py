@@ -121,3 +121,20 @@ class TrafficSessionTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HungStopTests(TrafficSessionTests):
+    async def test_hung_frida_stop_does_not_leave_the_proxy_or_ca_behind(self):
+        import threading
+        from malimite_runner import session_manager
+        release = threading.Event()
+        self.addCleanup(release.set)
+        await self.mgr.handle_command(_cmd({"enabled": True, "system_ca": True}))
+        await asyncio.sleep(0.05)
+        self.mgr._sessions["s1"].handle.stop = lambda: release.wait()  # a wedged unload/detach
+        old, session_manager.STOP_TIMEOUT_S = session_manager.STOP_TIMEOUT_S, 0.2
+        self.addCleanup(setattr, session_manager, "STOP_TIMEOUT_S", old)
+        await asyncio.wait_for(self.mgr.handle_command({"op": "stop", "session_id": "s1"}), 3)
+        self.assertEqual(FakeProxy.instances[0].stopped, 1)
+        self.assertEqual(self.backend.traffic_calls[-1], ("teardown", "fake-0"))
+        self.assertEqual(self.states()[-1], "done")

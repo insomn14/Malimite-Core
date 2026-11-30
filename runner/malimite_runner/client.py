@@ -51,7 +51,7 @@ class RunnerClient:
             reply = json.loads(await ws.recv())
             if reply.get("type") != "hello_ack" or not reply.get("accepted"):
                 raise websockets.exceptions.InvalidMessage(f"hello refused: {reply}")
-            manager.stop_all_unknown(reply.get("stop_sessions") or [])
+            await asyncio.to_thread(manager.stop_all_unknown, reply.get("stop_sessions") or [])
             cleaned = await asyncio.to_thread(manager.reconcile)
             if cleaned:
                 log.warning("removed a leftover proxy or CA from: %s", ", ".join(cleaned))

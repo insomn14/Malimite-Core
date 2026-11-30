@@ -8,6 +8,7 @@ by (session_id, seq), so resending is always safe.
 import asyncio
 import hashlib
 import logging
+import threading
 import time
 import urllib.request
 from collections import OrderedDict
@@ -22,6 +23,7 @@ from .mitm import MitmProxy
 
 log = logging.getLogger("malimite_runner")
 MAX_PENDING = 10_000
+STOP_TIMEOUT_S = 8.0
 
 
 @dataclass
@@ -80,7 +82,7 @@ class SessionManager:
         if op == "start":
             await self._start(sid, cmd)
         elif op == "stop":
-            self.stop(sid)
+            await asyncio.to_thread(self.stop, sid)  # never block the loop that answers websocket pings
         elif op == "pause":
             self._set_paused(sid, True)
         elif op == "resume":
@@ -197,11 +199,20 @@ class SessionManager:
         sess.stopping = True
         self._state(sess, "stopping")
         if sess.handle is not None:
-            try:
-                sess.handle.stop()
-            except Exception as exc:
-                log.warning("stop of %s raised: %s", sid, exc)
+            # A hung Frida call (unload/detach on a wedged app) must not keep the proxy and the device CA alive.
+            t = threading.Thread(target=self._stop_handle, args=(sess.handle, sid), daemon=True)
+            t.start()
+            t.join(STOP_TIMEOUT_S)
+            if t.is_alive():
+                log.warning("stopping the run of %s took longer than %ss; continuing with cleanup", sid, STOP_TIMEOUT_S)
         self._end(sess, "done")
+
+    @staticmethod
+    def _stop_handle(handle, sid: str) -> None:
+        try:
+            handle.stop()
+        except Exception as exc:
+            log.warning("stop of %s raised: %s", sid, exc)
 
     def _set_paused(self, sid: str, paused: bool) -> None:
         sess = self._sessions.get(sid)
