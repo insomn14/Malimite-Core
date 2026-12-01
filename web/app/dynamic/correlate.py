@@ -116,6 +116,7 @@ def evaluate(session: dict[str, Any], probes: list[dict[str, Any]], events: list
                     hits = [e for e in events if event_matches(vr["when"], e)]
                     if hits:
                         cand = {"verdict": "CONFIRMED", "confidence": vr["confidence"], "probe_id": probe["id"],
+                                "severity": vr.get("severity"),
                                 "evidence": [e["seq"] for e in hits[:MAX_EVIDENCE]],
                                 "reason": f"{len(hits)} event(s) matched the probe's condition"}
                         if decided is None or _CONF[cand["confidence"]] > _CONF[decided["confidence"]]:
