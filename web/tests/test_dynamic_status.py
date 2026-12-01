@@ -9,6 +9,13 @@ from web.app.config import settings
 
 
 class DynamicStatusRouteTests(unittest.TestCase):
+    def setUp(self):
+        # web/.env sets API_KEY, so without this the status route answers 401 on the dev box.
+        # test_requires_api_key_like_every_other_route sets its own key.
+        patcher = patch.object(settings, "api_key", "")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_disabled_by_default(self):
         with patch.object(settings, "dynamic_enabled", False), TestClient(main.app) as client:
             r = client.get("/api/v1/dynamic/status")
