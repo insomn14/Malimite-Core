@@ -115,34 +115,44 @@ def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
 
 
 async def _set_state(scan_dir: Path, session_id: str, new: str, error: str | None = None) -> dict[str, Any]:
-    """Apply one transition, checking it against the table. Raises InvalidTransition."""
-    row = await _fetch_row(scan_dir, session_id)
-    if row is None:
-        raise NotFound("session not found")
-    current = row["state"]
-    if current == new:
-        return row
-    if not transition_allowed(current, new):
-        raise InvalidTransition(f"cannot move a {current} session to {new}")
-    now = int(time.time())
-    sets = ["state = ?"]
-    args: list[Any] = [new]
-    if new == "running" and row["started_at"] is None:
-        sets.append("started_at = ?")
-        args.append(now)
-    if new in TERMINAL:
-        sets.append("finished_at = ?")
-        args.append(now)
-        _active_device.pop(session_id, None)
-    if error is not None:
-        sets.append("error = ?")
-        args.append(error[:500])
-    args.append(session_id)
-    async with _connect(scan_dir) as db:
-        await db.execute(f"UPDATE dyn_sessions SET {', '.join(sets)} WHERE session_id = ?", args)
-        await db.commit()
-    _notify(session_id)
-    return await _fetch_row(scan_dir, session_id) or row
+    """Apply one transition, checking it against the table. Raises InvalidTransition.
+
+    The write is conditional on the state that was checked. Runner messages and HTTP handlers both
+    write these rows, so a write based on a stale read must not overwrite a newer state; it is checked
+    again against the state that is there now."""
+    for _ in range(3):
+        row = await _fetch_row(scan_dir, session_id)
+        if row is None:
+            raise NotFound("session not found")
+        current = row["state"]
+        if current == new:
+            return row
+        if not transition_allowed(current, new):
+            raise InvalidTransition(f"cannot move a {current} session to {new}")
+        now = int(time.time())
+        sets = ["state = ?"]
+        args: list[Any] = [new]
+        if new == "running" and row["started_at"] is None:
+            sets.append("started_at = ?")
+            args.append(now)
+        if new in TERMINAL:
+            sets.append("finished_at = ?")
+            args.append(now)
+        if error is not None:
+            sets.append("error = ?")
+            args.append(error[:500])
+        args += [session_id, current]
+        async with _connect(scan_dir) as db:
+            cur = await db.execute(
+                f"UPDATE dyn_sessions SET {', '.join(sets)} WHERE session_id = ? AND state = ?", args)
+            changed = cur.rowcount
+            await db.commit()
+        if changed:
+            if new in TERMINAL:
+                _active_device.pop(session_id, None)
+            _notify(session_id)
+            return await _fetch_row(scan_dir, session_id) or row
+    raise InvalidTransition(f"the session kept changing while it moved to {new}; try again")
 
 
 def _notify(session_id: str) -> None:
@@ -255,12 +265,14 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
             for row in probe_rows for defn in [catalog[row["id"]]]],
     }
+    # 'preparing' is written before the command leaves, so the runner's own replies (preparing, running,
+    # done) can only arrive after it. A late write from here could otherwise undo them.
+    await _set_state(scan_dir, session_id, "preparing")
     try:
         await conn.send(payload)
     except Exception as exc:  # the socket died between the check and the send
         await _set_state(scan_dir, session_id, "error", error=f"could not reach runner: {exc}")
         raise Conflict("The runner disconnected before the session could start.") from exc
-    await _set_state(scan_dir, session_id, "preparing")
     return _row_out(await _fetch_row(scan_dir, session_id) or {}, 0)
 
 
