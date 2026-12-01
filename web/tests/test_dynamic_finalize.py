@@ -104,6 +104,24 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_report_from_an_older_jar_gets_a_warning_and_a_current_one_does_not(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES")])
+        report = self.scans / base.SCAN / "report.html"
+        try:
+            def render(html):
+                def renderer(_scan_id):
+                    report.write_text(html, encoding="utf-8")
+                    return True
+                return AsyncMock(side_effect=renderer)
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<html>no dynamic section</html>")):
+                old = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<script>var dynamicSec = ``;</script>")):
+                new = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            self.assertIn("older", old["report_warning"])
+            self.assertIsNone(new["report_warning"])
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_probe_that_maps_to_a_rule_but_saw_nothing_is_inconclusive_never_safe(self):
         cm, ws, sid = self._session(lambda s: [])
         try:
