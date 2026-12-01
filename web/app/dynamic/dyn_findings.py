@@ -50,7 +50,7 @@ async def upsert_verdict_findings(db_path: str, executable: str, session_id: str
                                   verdicts: list[dict[str, Any]], titles: dict[str, tuple[str, str]]) -> dict[str, int]:
     """A CONFIRMED verdict whose static rule has no row in this scan becomes a finding of its own:
     RuleId DYN-<rule>, one row per (RuleId, AffectedName), refreshed rather than duplicated. Severity follows
-    the verdict's confidence. `titles` maps probe id to (probe title, category)."""
+    the manifest's severity for the rule, else the verdict's confidence. `titles` maps probe id to (probe title, category)."""
     inserted = refreshed = 0
     now_ms = int(time.time() * 1000)
     async with aiosqlite.connect(db_path) as db:
@@ -63,7 +63,7 @@ async def upsert_verdict_findings(db_path: str, executable: str, session_id: str
                     continue  # the static finding carries the verdict (apply_verdicts)
             rule_id = "DYN-" + v["rule_id"]
             probe_title, category = titles.get(v.get("probe_id") or "", ("Dynamic observation", "DYNAMIC"))
-            sev = _CONF_SEV.get(v["confidence"], "LOW")
+            sev = v.get("severity") or _CONF_SEV.get(v["confidence"], "LOW")
             ref = json.dumps({"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
                               "confidence": v["confidence"], "reason": v["reason"]})
             evidence = f"{v['reason']} (events {', '.join(str(e) for e in v['evidence'][:5])})"

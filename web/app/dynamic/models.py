@@ -111,6 +111,8 @@ class VerdictRule(BaseModel):
     rule: str
     result: Literal["CONFIRMED", "NOT_REPRODUCED", "INCONCLUSIVE"]
     confidence: Literal["HIGH", "MEDIUM", "LOW"]
+    # Severity of the DYN- finding a CONFIRMED verdict creates. Absent: the confidence decides.
+    severity: Literal["HIGH", "MEDIUM", "LOW"] | None = None
 
 
 class ProbeManifest(BaseModel):

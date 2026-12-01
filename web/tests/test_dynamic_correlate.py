@@ -54,6 +54,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual((out[0]["rule_id"], out[0]["verdict"], out[0]["confidence"]), (RULE, "CONFIRMED", "HIGH"))
         self.assertEqual(out[0]["evidence"], [2, 5])
 
+    def test_manifest_severity_travels_with_the_confirmation(self):
+        p = probe([{"when": ECB, "rule": RULE, "result": "CONFIRMED", "confidence": "HIGH", "severity": "LOW"}])
+        out = self.run_eval([ev(1, algorithm="DES/ECB/NoPadding")], probes=[p])
+        self.assertEqual((out[0]["confidence"], out[0]["severity"]), ("HIGH", "LOW"))
+
     def test_highest_confidence_confirmation_wins(self):
         p = probe([{"when": {"kind": "a.b", "data.x": 1}, "rule": RULE, "result": "CONFIRMED", "confidence": "LOW"},
                    {"when": {"kind": "a.b"}, "rule": RULE, "result": "CONFIRMED", "confidence": "HIGH"}])

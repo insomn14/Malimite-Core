@@ -86,6 +86,23 @@
           ],
           "title": "Confidence",
           "type": "string"
+        },
+        "severity": {
+          "anyOf": [
+            {
+              "enum": [
+                "HIGH",
+                "MEDIUM",
+                "LOW"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Severity"
         }
       },
       "required": [
