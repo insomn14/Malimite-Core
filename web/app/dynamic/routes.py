@@ -144,9 +144,12 @@ async def runner_socket(ws: WebSocket) -> None:
         await ws.close(code=4400)
     finally:
         runners.detach(conn)
+        # A socket replaced by a newer one for the same runner must not abort the sessions the newer
+        # socket owns. Only a runner with no live socket left has lost its sessions.
         # Not awaited here: if this handler is being cancelled (as the test client does on close),
         # the cleanup must still run to completion. The task keeps a reference until it finishes.
-        _spawn(sessions.on_runner_lost(runner_id))
+        if runners.get(runner_id) is None:
+            _spawn(sessions.on_runner_lost(runner_id))
 
 
 # ── scan-scoped session routes ─────────────────────────────────────────────────

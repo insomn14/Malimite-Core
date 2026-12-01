@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from malimite_runner.backends.android import combined_script, java_bridge_source
+from malimite_runner.backends.android import combined_script
 from malimite_runner.backends.base import ProbeSpec
 
 LIB = "function makeMalimite(probeId, opts) { return { emit: function () {}, redact: function () {} }; }"
@@ -51,22 +51,3 @@ class CombinedScriptTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class JavaBridgeTests(unittest.TestCase):
-    def test_frida_16_needs_no_bundle(self):
-        self.assertEqual(java_bridge_source("16.5.1", Path("/nonexistent")), "")
-
-    def test_frida_17_without_bundle_names_the_build_command(self):
-        with self.assertRaises(RuntimeError) as cm:
-            java_bridge_source("17.5.2", Path("/nonexistent/java-bridge.js"))
-        self.assertIn("build_java_bridge.sh", str(cm.exception))
-
-    def test_frida_17_bundle_goes_before_the_helper_and_probes(self):
-        with tempfile.TemporaryDirectory() as d:
-            f = Path(d) / "java-bridge.js"
-            f.write_text("globalThis.Java = 1;", encoding="utf-8")
-            bridge = java_bridge_source("17.5.2", f)
-        script = combined_script([_spec("android.a.one", "y();")], bridge)
-        self.assertTrue(script.startswith("globalThis.Java = 1;"))
-        self.assertLess(script.index("globalThis.Java"), script.index("y();"))

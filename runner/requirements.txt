@@ -1,3 +1,3 @@
 websockets>=13
 # Android instrumentation. Must match the frida-server binary on the device (see docs/dynamic-analysis/PROTOCOL.md).
-frida>=17
+frida==17.5.2

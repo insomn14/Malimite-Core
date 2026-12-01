@@ -29,13 +29,21 @@ CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/
 
 
 class AndroidBackend(Backend):
-    def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None):
+    def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None,
+                 external_port: int | None = None, java_bridge: str | None = None):
         self._adb = adb
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
         self._traffic_ports: dict[str, int] = {}
         self._root: dict[str, str | None] = {}
+        # External mode: frida-server is started by the operator and reached through a port the
+        # operator forwarded with `adb forward tcp:<port> tcp:<port>`. The runner then does not
+        # push, start, or forward anything, and does not remove the forward on stop.
+        self._external_port = external_port
+        # Frida 17 no longer provides the Java bridge as a global; it has to be part of the script.
+        # Path to a bundle built by runner/tools/build-java-bridge.sh (see RUNNER.md).
+        self._java_bridge = Path(java_bridge) if java_bridge else None
 
     # ── adb helpers ─────────────────────────────────────────────────────────────
 
@@ -61,9 +69,10 @@ class AndroidBackend(Backend):
         return devices
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
-        self._dev(serial, "root")  # fails on production builds; frida-server then fails below with a clear error
-        self._ensure_frida_server(serial)
-        self._forward(serial)
+        if self._external_port is None:
+            self._dev(serial, "root")  # fails on production builds; frida-server then fails below with a clear error
+            self._ensure_frida_server(serial)
+            self._forward(serial)
         _, out = self._dev(serial, "install", "-r", "-t", apk_path, timeout=300)
         if "Success" not in out:
             raise RuntimeError(f"adb install failed: {out.strip()[-300:]}")
@@ -101,6 +110,8 @@ class AndroidBackend(Backend):
         return port
 
     def _unforward(self, serial: str) -> None:
+        if self._external_port is not None:
+            return  # the operator owns that forward
         port = self._ports.get(serial)
         if port is not None:
             self._dev(serial, "forward", "--remove", f"tcp:{port}")
@@ -206,16 +217,17 @@ class AndroidBackend(Backend):
                  emit: Callable[[dict[str, Any]], None],
                  on_end: Callable[[str | None], None]) -> RunHandle:
         import frida  # imported here so the rest of the runner (and its tests) do not need Frida
+        bridge = bridge_source(frida.__version__, self._java_bridge)
         for spec in probes:
             if not spec.verified():
                 raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
-        port = self._ports[serial]
+        port = self._external_port if self._external_port is not None else self._ports[serial]
         device = frida.get_device_manager().add_remote_device(f"127.0.0.1:{port}")
         pid = device.spawn([package])
         session = device.attach(pid)
         # One script for the whole session. Loading several scripts into one Android process crashed the
         # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
-        script = session.create_script(combined_script(probes, java_bridge_source(frida.__version__)))
+        script = session.create_script(combined_script(probes, bridge))
         script.on("message", _message_handler(emit))
         script.load()
         run = _AndroidRun(self, serial, device, session, [script], on_end)
@@ -273,26 +285,22 @@ def system_ca_teardown_script() -> str:
     )
 
 
-BRIDGE_FILE = Path(__file__).resolve().parent.parent / "_bridge" / "java-bridge.js"
-BRIDGE_BUILD_HINT = "run runner/tools/build_java_bridge.sh (needs node and npm), then restart the runner"
-
-
-def java_bridge_source(frida_version: str, bridge_file: Path = BRIDGE_FILE) -> str:
-    """Frida 17 dropped the bundled Java bridge, so the probes' `Java` global must come from a built bundle.
-    Older Frida has it built in and needs nothing."""
+def bridge_source(frida_version: str, path: Path | None) -> str:
+    """The Java bridge bundle to prepend. Frida 16 provides `Java` itself, so none is needed there.
+    Frida 17 does not, so a bundle is required."""
     if int(frida_version.split(".")[0]) < 17:
         return ""
-    if not bridge_file.is_file():
-        raise RuntimeError(f"Frida {frida_version} has no built-in Java bridge and {bridge_file.name} is missing: "
-                           + BRIDGE_BUILD_HINT)
-    return bridge_file.read_text(encoding="utf-8")
+    if path is None or not path.exists():
+        raise RuntimeError("Frida 17 has no built-in Java bridge: set MALIMITE_JAVA_BRIDGE to the bundle built by "
+                           "runner/tools/build-java-bridge.sh (see docs/dynamic-analysis/RUNNER.md)")
+    return path.read_text(encoding="utf-8")
 
 
-def combined_script(probes: list[ProbeSpec], java_bridge: str = "") -> str:
+def combined_script(probes: list[ProbeSpec], bridge: str = "") -> str:
     libs = {p.lib for p in probes}
     if len(libs) != 1:
         raise RuntimeError("all probes in a session must share the same helper library")
-    parts = [java_bridge, libs.pop()] if java_bridge else [libs.pop()]
+    parts = ([bridge] if bridge else []) + [libs.pop()]
     for spec in probes:
         opts = {"maxPerSec": int(spec.params.get("max_events_per_sec", 50))}
         parts.append("(function () {\nvar Malimite = makeMalimite(" + json.dumps(spec.pinned_id) + ", "

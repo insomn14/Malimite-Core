@@ -301,6 +301,15 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]
         conn.active_sessions = [sid for sid in reported if sid in known]
+        # A session this runner owned but no longer reports (for example after a restart of the runner
+        # process) is gone on the device side. Abort it, and keep the events already stored.
+        for sid in [s for s in known if s not in reported]:
+            scan_dir = await _locate(sid)
+            if scan_dir is not None:
+                try:
+                    await _set_state(scan_dir, sid, "aborted", error="runner reconnected without this session")
+                except InvalidTransition:
+                    pass
         await conn.send({"type": "hello_ack", "accepted": True, "server_version": "0.1.0",
                          "min_schema_version": 1, "stop_sessions": stop})
     elif kind == "heartbeat":

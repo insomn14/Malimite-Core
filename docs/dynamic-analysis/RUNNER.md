@@ -6,12 +6,21 @@ emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.
 
 ## Requirements
 
-- Python 3.10 or newer, with `websockets` and `frida>=17` (see `runner/requirements.txt`).
-  The frida version must match the frida-server binary exactly.
+- Python 3.10 or newer, with `websockets` and `frida==17.5.2` (see `runner/requirements.txt`).
+  The Frida client version must match the frida-server version exactly.
 - adb on the PATH, or `MALIMITE_ADB` pointing at it.
-- A frida-server binary for the device architecture, matching the Python `frida` module, from the Frida releases page.
-- A device that runs adbd as root (`adb root` succeeds): emulators, or userdebug builds.
-  Production devices are not supported in D1.
+- frida-server 17.5.2 for the device architecture, running on the device as root.
+
+Two ways to provide frida-server:
+
+- **External (recommended for real devices):** you start frida-server yourself on a port of your
+  choice and forward it: `adb forward tcp:4321 tcp:4321`. Set `MALIMITE_FRIDA_PORT=4321`. The
+  runner does not push, start, forward, or remove anything. It also does not need `adb root`.
+- **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary.
+  The runner runs `adb root`, pushes the binary, starts it on device port 27042, and manages the
+  forward. This needs adbd running as root.
+
+In external mode, use one device per runner: the forward is for one port.
 
 ## Environment
 
@@ -19,7 +28,22 @@ emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.
 |---|---|---|
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
-| `MALIMITE_FRIDA_SERVER` | no | Path to the frida-server binary to push and start. Leave unset to use a frida-server you already run on the device (port 27042). |
+| `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
+| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server 17.5.2 binary for the device architecture. |
+| `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
+
+### Java bridge (Frida 17)
+
+Frida 16 provides `Java` to every script. Frida 17 does not, so the probes fail with
+`ReferenceError: 'Java' is not defined` unless a bridge bundle is part of the script. Build it once
+with Node and npm installed:
+
+    runner/tools/build-java-bridge.sh ~/malimite/java-bridge.js
+
+The versions are pinned in the script (`frida-java-bridge` 7.1.0, `frida-compile` 19.1.0). The
+bundle is not committed to the repository, because `frida-java-bridge` is LGPL-2.0 with the
+WxWindows exception, and that choice belongs to the maintainers. The runner refuses to start a
+Frida 17 session without the bundle, and says so in the session error.
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
@@ -91,18 +115,6 @@ the system-CA mode. Neither is bundled or installed for you.
 | "system CA install failed" | neither `adb root` nor `su` gives uid 0, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
 | A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
 | No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |
-
-## Java bridge (Frida 17 and newer)
-
-Frida 17 no longer ships the Java bridge, and every Android probe uses `Java`. Build it once (needs node and npm):
-
-```
-runner/tools/build_java_bridge.sh
-```
-
-This writes `runner/malimite_runner/_bridge/java-bridge.js` (not committed). The runner puts it in front of the
-probes whenever the Python `frida` module is 17 or newer; restart the runner after building. Without it a session
-fails with a message that names this command. With Frida 16 nothing is needed.
 
 ## Which traffic belongs to the app
 
