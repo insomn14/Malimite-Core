@@ -171,9 +171,9 @@ class RootModeTests(unittest.TestCase):
 
 class ExternalFridaTests(unittest.TestCase):
     def test_no_binary_configured_skips_push_and_start(self):
-        b = RecordingBackend()
+        b = RecordingBackend()   # and no Malimite Agent on the device
         b._ensure_frida_server("S")
-        self.assertEqual(b.calls, [])
+        self.assertEqual(b.calls, [("shell", "pm", "path", android.AGENT_PACKAGE)])
 
     def test_missing_binary_path_still_raises(self):
         b = RecordingBackend()

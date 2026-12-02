@@ -4833,9 +4833,9 @@ function dyngPreflight(d) {
   else if (d.root === 'none') out.push(['warn', 'Not rooted', 'Managed frida-server and system CA mode need root. Start frida-server yourself and set MALIMITE_FRIDA_PORT, or use a rootable emulator.']);
   else out.push(['unk', 'Root: unknown', 'The root check did not finish.']);
   const client = dyngKnown(d.frida_client) && d.frida_client !== 'none' ? d.frida_client : null;
-  const push = d.frida_server_binary ? `the runner pushes ${d.frida_server_binary} when a session starts.` : '';
+  const push = d.frida_server_binary ? `the runner starts ${d.frida_server_binary}.` : '';
   if (d.frida_client === 'none') out.push(['warn', 'Runner has no frida module', 'Install it on the runner machine: pip install \'./runner[android]\'.']);
-  if (d.frida_server_binary_error) out.push(['warn', 'No frida-server to push', d.frida_server_binary_error]);
+  if (d.frida_server_binary_error) out.push(['warn', 'No frida-server to start', d.frida_server_binary_error]);
   if (d.frida_match === true) out.push(['ok', `frida-server ${d.frida_server} running`, `Matches the runner (${client}).`]);
   else if (d.frida_match === false) out.push(push ? ['ok', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions differ; ' + push]
     : ['warn', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions must match exactly. Replace frida-server or change the runner\'s frida module.']);
