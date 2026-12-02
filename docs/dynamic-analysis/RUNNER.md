@@ -200,7 +200,9 @@ state, every 30 seconds while a capture runs, listed under **Paired agents**. Un
 too.
 
 **Tunnel mode.** By default the agent only sets the system proxy for the app, so apps that ignore it (Flutter, some
-native stacks) are not captured. Set `MALIMITE_TRAFFIC_MODE=tunnel` on the runner to capture them too: mitmdump then
+native stacks) are not captured. Tick **Capture all of the app's traffic** in the session launcher (offered when the
+device's agent reports tunnel support), or set `MALIMITE_TRAFFIC_MODE=tunnel` on the runner as the default for
+sessions that do not choose, to capture them too: mitmdump then
 also listens as a SOCKS5 proxy (a second port, also `adb reverse`d), and the agent (0.2.0+) routes all of the app's
 IPv4 and IPv6 traffic into a packet tunnel that hands each TCP connection to that SOCKS5 port. DNS is answered
 inside the tunnel with placeholder addresses, so the proxy receives the host name and resolves it on the runner

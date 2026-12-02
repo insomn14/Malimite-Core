@@ -68,7 +68,14 @@ class AgentPairingTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/dynamic/agents/heartbeat", json=beat).status_code, 401)
         ok = self.client.post("/api/v1/dynamic/agents/heartbeat", json=beat, headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(ok.status_code, 200, ok.text)
+        beat = dict(beat, modes=["proxy", "tunnel"], vpn=dict(beat["vpn"], mode="tunnel"),
+                    frida={"version": "16.5.6", "abi": "x86_64", "source": "strongR-frida", "port": 31337,
+                           "downloaded": True, "running": False, "path": "/ignored"})
+        self.client.post("/api/v1/dynamic/agents/heartbeat", json=beat, headers={"Authorization": f"Bearer {token}"})
         [a] = self.client.get("/api/v1/dynamic/agents", headers=KEY).json()
+        self.assertEqual((a["status"]["vpn"]["mode"], a["status"]["frida"]["port"], a["status"]["modes"]),
+                         ("tunnel", 31337, ["proxy", "tunnel"]))
+        self.assertNotIn("path", a["status"]["frida"])  # a device path is not shown or kept
         self.assertEqual((a["device"]["model"], a["status"]["vpn"]["package"], a["status"]["ca"]["trust"]),
                          ("Google Pixel 7", "io.malimite.lab.crypto", "user"))
         self.assertEqual(self.client.delete(f"/api/v1/dynamic/agents/{a['agent_id']}", headers=KEY).status_code, 204)

@@ -19,9 +19,10 @@ def status_line(frida):
 class _Device(AndroidBackend):
     """adbd runs as root. No frida-server runs until one is started."""
 
-    def __init__(self, frida, remote_sha="", running="", **kw):
+    def __init__(self, frida, remote_sha="", running="", real_version="16.5.1", listen=27042, **kw):
         super().__init__(**kw)
-        self.frida, self.remote_sha, self.running = frida, remote_sha, running
+        self.frida, self.remote_sha, self.running, self.real_version = frida, remote_sha, running, real_version
+        self.listen = listen  # the port the running frida-server listens on
         self.calls: list[str] = []
 
     def _dev(self, serial, *args, timeout=60.0):
@@ -35,10 +36,17 @@ class _Device(AndroidBackend):
             return 0, f"package:{APK_DIR}/base.apk\n"
         if cmd.startswith("logcat -d"):
             return 0, status_line(self.frida)
+        if cmd == f"shell {android.AGENT_FRIDA_DOWNLOADED} --version":
+            return 0, self.real_version + "\n"
+        if cmd.startswith(f"shell sha256sum {android.AGENT_FRIDA_DOWNLOADED}"):
+            return 0, f"{SHA}  {android.AGENT_FRIDA_DOWNLOADED}\n"
         if cmd.startswith(f"shell sha256sum {AGENT_LIB}"):
             return 0, f"{SHA}  {AGENT_LIB}\n"
         if cmd.startswith(f"shell sha256sum {REMOTE_FRIDA}"):
             return 0, f"{self.remote_sha}  {REMOTE_FRIDA}\n" if self.remote_sha else ""
+        if cmd == "shell cat /proc/net/tcp /proc/net/tcp6":
+            return 0, ("  sl  local_address rem_address   st\n"
+                       f"   0: 0100007F:{self.listen:04X} 00000000:0000 0A 00000000:00000000\n" if self.running else "")
         if cmd.startswith("shell pidof"):
             return 0, self.running
         if "-l 127.0.0.1" in cmd:
@@ -72,7 +80,7 @@ class AgentFridaTests(unittest.TestCase):
         with self.assertLogs("malimite_runner", "INFO") as logs:
             dev._ensure_frida_server("emu-1")
         self.assertFalse(any(c.startswith("shell cp") or "-l 127.0.0.1" in c for c in dev.calls))
-        self.assertIn("bundles frida-server 17.5.2 but the runner's frida module is 16.5.1", "\n".join(logs.output))
+        self.assertIn("has frida-server 17.5.2 but the runner's frida module is 16.5.1", "\n".join(logs.output))
 
     def test_preflight_names_the_source_or_the_reason(self):
         info = _Device(BUNDLED).device_info("emu-1")
@@ -81,12 +89,53 @@ class AgentFridaTests(unittest.TestCase):
         self.assertIsNone(info["frida_server_binary"])
         self.assertIn("17.5.2", info["frida_server_binary_error"])
 
+    def test_downloaded_frida_server_wins_and_its_real_version_is_checked_as_root(self):
+        downloaded = dict(BUNDLED, downloaded=True, source="Florida<script>")
+        dev = _Device(downloaded)
+        path, note = dev._agent_frida("emu-1")
+        self.assertEqual(path, android.AGENT_FRIDA_DOWNLOADED)  # a fixed path, not the forged one in the status line
+        self.assertEqual(note, "frida-server 16.5.1 from Malimite Agent (Floridascript)")
+        dev._root_mode("emu-1")
+        dev._ensure_frida_server("emu-1")
+        self.assertIn(f"shell cp {android.AGENT_FRIDA_DOWNLOADED} {REMOTE_FRIDA}", dev.calls)
+        # A forged status line claims 16.5.1, the binary itself says otherwise: nothing is started.
+        liar = _Device(downloaded, real_version="17.5.2")
+        liar._root_mode("emu-1")
+        with self.assertRaisesRegex(RuntimeError, "reports version 17.5.2"):
+            liar._ensure_frida_server("emu-1")
+        self.assertFalse(any(c.startswith("shell cp") or "-l 127.0.0.1" in c for c in liar.calls))
+
+    def test_the_port_set_in_the_agent_is_used_to_start_and_forward(self):
+        dev = _Device(dict(BUNDLED, port=31337))
+        self.assertTrue(dev._agent_frida("emu-1")[1].endswith(" on port 31337"))
+        dev._root_mode("emu-1")
+        dev._ensure_frida_server("emu-1")
+        self.assertTrue(any("-l 127.0.0.1:31337 " in c for c in dev.calls))
+        dev._forward("emu-1")
+        self.assertIn("forward tcp:27200 tcp:31337", dev.calls)
+
+    def test_a_running_copy_on_another_port_is_restarted(self):
+        dev = _Device(dict(BUNDLED, port=31337), remote_sha=SHA, running="812", listen=27042)
+        dev._root_mode("emu-1")
+        dev._ensure_frida_server("emu-1")
+        self.assertIn("shell kill -9 812", dev.calls)
+        self.assertTrue(any("-l 127.0.0.1:31337 " in c for c in dev.calls))
+
+    def test_a_port_out_of_range_or_not_a_number_falls_back_to_the_default(self):
+        for bad in (80, 70000, "31337", True, None):
+            dev = _Device(dict(BUNDLED, port=bad))
+            dev._agent_frida("emu-1")
+            self.assertEqual(dev._frida_port["emu-1"], 27042, bad)
+
     def test_agent_without_bundle_and_external_mode(self):
         dev = _Device(None)
-        self.assertEqual(dev._agent_frida("emu-1"), (None, "this Malimite Agent build has no bundled frida-server"))
+        self.assertIn("has no frida-server yet", dev._agent_frida("emu-1")[1])
         ext = _Device(BUNDLED, external_port=4321)
-        ext.device_info("emu-1")
-        self.assertFalse(any("pm path" in c for c in ext.calls))  # the operator runs frida-server; the agent is not asked
+        info = ext.device_info("emu-1")
+        # The operator runs frida-server: the agent's is not offered, though its capture modes still are.
+        self.assertIsNone(info["frida_server_binary"])
+        self.assertFalse(any(c.startswith("shell sha256sum") for c in ext.calls))
+        self.assertEqual(info["agent_modes"], ["proxy"])  # BUNDLED reports no modes: an agent before 0.2.0
 
 
 if __name__ == "__main__":

@@ -114,6 +114,8 @@ of the wrong type.
 | `frida_match` | bool or null | `frida_server == frida_client`; `null` when either is not a known version |
 | `frida_server_binary` | string or null | Managed mode: file name of the frida-server the runner would push to this device |
 | `frida_server_binary_error` | string or null | Managed mode: why no frida-server could be picked (for example the file for this version and ABI is missing) |
+| `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |
+| `agent_modes` | string array or null | Capture modes the agent supports: `proxy`, `tunnel` (an agent before 0.2.0 reports only `proxy`) |
 
 ### Session states
 
@@ -192,8 +194,9 @@ API key when the server has one, like every other `/api/v1` route.
 
 ## 7. Traffic capture (D2)
 
-Opt-in per session: `options: {capture_traffic, system_ca}` on `POST /scans/{id}/dynamic/sessions`. The start
-command then carries `"traffic": {"enabled": true, "system_ca": false}`. `system_ca` is only sent when capture
+Opt-in per session: `options: {capture_traffic, system_ca, traffic_mode}` on `POST /scans/{id}/dynamic/sessions`.
+The start command then carries `"traffic": {"enabled": true, "system_ca": false}`, plus `"mode": "proxy" | "tunnel"`
+when the session chose one (only with capture on). Without `mode` the runner uses `MALIMITE_TRAFFIC_MODE`. `system_ca` is only sent when capture
 is on.
 
 The runner starts `mitmdump` on `127.0.0.1` (never a LAN address), points the device at it with

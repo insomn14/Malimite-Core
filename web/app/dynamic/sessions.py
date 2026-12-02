@@ -261,7 +261,9 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
         "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
         "apk_sha256": _sha256_file(apk),
         "traffic": {"enabled": body.options.capture_traffic,
-                    "system_ca": body.options.capture_traffic and body.options.system_ca},
+                    "system_ca": body.options.capture_traffic and body.options.system_ca,
+                    **({"mode": body.options.traffic_mode}
+                       if body.options.capture_traffic and body.options.traffic_mode else {})},
         "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}

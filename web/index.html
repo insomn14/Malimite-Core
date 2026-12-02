@@ -4347,12 +4347,13 @@ function dynPresetProbes(key, probes) {
 }
 
 function dynHtml(id, devices, probes, sessions, detail, pre = null) {
+  dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
   const firstReady = devices.find(d => !d.busy_session_id)?.device_id;
   const deviceCards = devices.map(d => `
     <label class="dynl-card${d.busy_session_id ? ' is-off' : ''}">
       <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === firstReady ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
       <span><strong>${esc(d.label)}</strong> <span class="badge badge-queued">${esc(d.platform)}</span>
-        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
+        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')}${d.agent_version ? ' · Malimite Agent ' + esc(d.agent_version) : ''} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
     </label>`).join('');
   const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
   const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
@@ -4404,7 +4405,9 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
         </fieldset>
         <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Capture</legend>
           <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynPlanUpdate('${id}')">
-            <span><strong>Capture HTTP(S) traffic</strong><span class="muted"> through a local proxy. This routes <em>all</em> traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.</span></span></label>
+            <span><strong>Capture HTTP(S) traffic</strong><span class="muted" id="dyn-traffic-scope"></span></span></label>
+          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-tunnel" disabled onchange="dynPlanUpdate('${id}')">
+            <span>Capture all of the app's traffic <span class="muted" id="dyn-tunnel-why"></span></span></label>
           <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')">
             <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
         </fieldset>
@@ -4600,6 +4603,8 @@ function dynChosen() {
   return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
           probes: (dynView.probes || []).filter(p => ids.has(p.id)),
           traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked,
+          tunnel: !!document.getElementById('dyn-tunnel')?.checked,
+          agent: dev ? (dynLaunch.devices?.get(dev.value) || {}) : {},
           mode: document.querySelector('input[name="dyn-mode"]:checked')?.value === 'guided' ? 'guided' : 'manual'};
 }
 
@@ -4620,6 +4625,21 @@ function dynPlanUpdate(id) {
   if (!plan) return;
   const sys = document.getElementById('dyn-sysca');
   if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
+  // Malimite Agent on the chosen device routes only this app, and can tunnel apps that ignore the system proxy.
+  const devNow = dynLaunch.devices?.get(document.querySelector('input[name="dyn-dev"]:checked')?.value) || {};
+  const canTunnel = (devNow.agent_modes || []).includes('tunnel');
+  const tun = document.getElementById('dyn-tunnel');
+  if (tun) {
+    tun.disabled = !canTunnel || !document.getElementById('dyn-traffic')?.checked;
+    if (tun.disabled) tun.checked = false;
+    document.getElementById('dyn-tunnel-why').textContent = canTunnel
+      ? '(Malimite Agent packet tunnel: also apps that ignore the proxy setting, such as Flutter apps)'
+      : devNow.agent_version ? '(needs Malimite Agent 0.2.0 or later on this device)' : '(needs Malimite Agent on this device)';
+  }
+  const scope = document.getElementById('dyn-traffic-scope');
+  if (scope) scope.textContent = devNow.agent_version
+    ? ' through a local proxy. Malimite Agent routes only this app; the rest of the device keeps its network. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
+    : ' through a local proxy. Without Malimite Agent this routes all traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.';
   const c = dynChosen(), open = dynLaunch.openRules;
   const covered = new Set(c.probes.flatMap(p => p.rules).filter(r => open.has(r)));
   const rank = {passive: 0, active: 1, bypass: 2};
@@ -4634,7 +4654,8 @@ function dynPlanUpdate(id) {
       <dt>Preset</dt><dd>${esc((DYN_PRESETS.find(x => x[0] === preset) || [])[1] || '')}</dd>
       <dt>Probes</dt><dd>${c.probes.length}</dd>
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
-      <dt>Traffic</dt><dd>${c.traffic ? (c.sysca ? 'Intercepted, system CA' : 'Intercepted, user CA') : 'Not captured'}</dd>
+      <dt>Traffic</dt><dd>${c.traffic ? [c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
+        c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
     </dl>
     <div class="dynl-k">Static findings this plan can verify</div>
@@ -4656,7 +4677,8 @@ async function dynReview(id) {
   const items = [
     `Install and launch <strong class="mono">${esc(pkg)}</strong> on <strong>${esc(c.devName)}</strong>.`,
     `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
-    c.traffic ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
+    c.traffic && c.agent.agent_version ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
+    c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
     `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
     c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
   ].filter(Boolean);
@@ -4678,7 +4700,8 @@ async function dynStart(id, scopeNote = '') {
     device_id: c.dev?.value,
     mode: c.mode,
     probes: c.probes.map(p => ({id: p.id})),
-    options: {capture_traffic: c.traffic, system_ca: c.sysca},
+    options: {capture_traffic: c.traffic, system_ca: c.sysca,
+      ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
   };
   try {
@@ -4843,6 +4866,10 @@ function dyngPreflight(d) {
     : ['warn', 'No frida-server running', 'Start frida-server on the device and forward its port (MALIMITE_FRIDA_PORT), or set MALIMITE_FRIDA_SERVER.']);
   else if (dyngKnown(d.frida_server)) out.push(['unk', `frida-server ${d.frida_server} running`, 'The runner\'s frida version is unknown, so a match cannot be checked.']);
   else out.push(['unk', 'frida-server: unknown', push ? 'When a session starts, ' + push : 'Reading the running version needs root.']);
+  if (d.agent_version) out.push(['ok', `Malimite Agent ${d.agent_version}`, (d.agent_modes || []).includes('tunnel')
+    ? 'Traffic capture routes only the app under test, and can tunnel apps that ignore the proxy setting.'
+    : 'Traffic capture routes only the app under test. Update the agent to 0.2.0 or later for tunnel mode.']);
+  else out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
   if (dyngKnown(d.abi)) out.push(['ok', 'ABI ' + d.abi, 'frida-server and native code must be built for this ABI.']);
   else out.push(['unk', 'ABI: unknown', '']);
   return out;
@@ -4864,11 +4891,12 @@ function dyngAgentsHtml(agents) {
   const ago = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
     return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
   const rows = agents.map(a => {
-    const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {};
+    const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {}, fr = st.frida;
     return `<tr>
       <td><strong>${esc(d.model || 'Android device')}</strong><div class="muted mono">${esc(a.agent_id)}</div></td>
       <td>${d.android ? `Android ${esc(d.android)}` : dyngVal(null)}<div class="muted">agent ${esc(st.agent_version || d.agent_version || '?')}</div></td>
-      <td>${vpn.active ? `On for <span class="mono">${esc(vpn.package || '')}</span>` : vpn.error ? `<span class="dyng-warn">${esc(vpn.error)}</span>` : 'Off'}</td>
+      <td>${vpn.active ? `On for <span class="mono">${esc(vpn.package || '')}</span><div class="muted">${vpn.mode === 'tunnel' ? 'all traffic (tunnel)' : 'HTTP via proxy setting'}</div>` : vpn.error ? `<span class="dyng-warn">${esc(vpn.error)}</span>` : 'Off'}${(st.modes || []).includes('tunnel') ? '' : '<div class="muted">no tunnel mode</div>'}</td>
+      <td>${fr ? `<span class="mono">${esc(fr.version)}</span>${fr.running ? ' · running' : ''}<div class="muted">${esc(fr.source || '')}${fr.port && fr.port !== 27042 ? ' · port ' + esc(String(fr.port)) : ''}</div>` : '<span class="muted">None yet</span>'}</td>
       <td>${ca.trust ? `Trusted (${esc(ca.trust)})` : ca.present ? '<span class="dyng-warn">Received, not trusted</span>' : '<span class="muted">Not received yet</span>'}</td>
       <td>${esc(ago(a.last_seen))}</td>
       <td><button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(a.agent_id)}')">Unpair</button></td>
@@ -4876,7 +4904,7 @@ function dyngAgentsHtml(agents) {
   }).join('');
   return `<h3 style="margin:1.25rem 0 0">Paired agents</h3>
     <div class="dyn-table-wrap" style="margin-top:.5rem"><table class="dyn-table" id="dyng-agents">
-      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>Proxy CA</th><th>Last seen</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>frida-server</th><th>Proxy CA</th><th>Last seen</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 
@@ -4895,8 +4923,8 @@ async function dynPairAgent() {
         <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
         ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
           <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
-        <li>Scan the code with the device's camera. It opens a page with an <strong>Open in Malimite Agent</strong>
-          button. Or open the link on the device. Over USB:
+        <li>In Malimite Agent, tap <strong>Scan or paste QR code</strong> and point it at this code. The phone's own
+          camera works too: it opens a page with an <strong>Open in Malimite Agent</strong> button. Over USB:
           <pre class="dyn-pre">adb shell am start -a android.intent.action.VIEW -d '${esc(p.link)}'</pre></li>
         <li>Confirm the pairing in the app.</li>
       </ol>

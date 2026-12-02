@@ -42,7 +42,8 @@ def _raise(exc: sessions.SessionError) -> None:
     raise HTTPException(status_code=exc.status, detail=str(exc))
 
 
-_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary")
+_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary",
+             "agent_version")
 _INFO_BOOL = ("adb_ok", "frida_match")
 
 
@@ -58,6 +59,8 @@ def _device_info(d: dict[str, Any]) -> dict[str, Any]:
     out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
     if isinstance(d.get("frida_server_binary_error"), str):
         out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
+    if isinstance(d.get("agent_modes"), list):
+        out["agent_modes"] = [m for m in ("proxy", "tunnel") if m in d["agent_modes"]]
     return out
 
 

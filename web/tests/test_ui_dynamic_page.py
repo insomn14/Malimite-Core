@@ -26,7 +26,8 @@ def _render(port: int, profile: Path, path: str) -> str:
 
 HEALTHY = {"serial": "fake-0", "label": "Fake device", "platform": "android", "adb_ok": True,
            "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb", "frida_server": "16.5.1",
-           "frida_client": "16.5.1", "frida_match": True, "frida_server_binary": None, "frida_server_binary_error": None}
+           "frida_client": "16.5.1", "frida_match": True, "frida_server_binary": None, "frida_server_binary_error": None,
+           "agent_version": "0.2.0", "agent_modes": ["proxy", "tunnel"]}
 TROUBLED = {"serial": "R5CT", "label": "Galaxy S21", "platform": "android", "adb_ok": True, "android_version": "13",
             "sdk": "33", "abi": "arm64-v8a", "root": "none", "frida_server": "unknown", "frida_client": "17.5.2",
             "frida_match": None}
@@ -114,7 +115,9 @@ class DynamicPageTests(unittest.TestCase):
     def test_preflight_panel_marks_checks_for_the_selected_device(self):
         panel = re.search(r'<aside [^>]*id="dyng-preflight".*?</aside>', self.live, re.S).group(0)
         self.assertIn("Preflight · Fake device", panel)
-        self.assertEqual(re.findall(r'<li class="(ok|warn|unk)"', panel), ["ok", "ok", "ok", "ok"])  # adb, root, frida, ABI
+        # adb, root, frida, Malimite Agent, ABI
+        self.assertEqual(re.findall(r'<li class="(ok|warn|unk)"', panel), ["ok", "ok", "ok", "ok", "ok"])
+        self.assertIn("Malimite Agent 0.2.0", panel)
         self.assertIn("frida-server 16.5.1 running", panel)
         self.assertIn("ABI x86_64", panel)
 
@@ -147,6 +150,12 @@ class DynamicPageTests(unittest.TestCase):
         self.assertEqual(modes, [("manual", " checked"), ("guided", "")])
         plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.launcher, re.S).group(0)
         self.assertIn("<dt>Mode</dt><dd>Manual</dd>", plan)
+
+    def test_launcher_offers_tunnel_capture_only_through_the_agent(self):
+        tunnel = re.search(r'<input type="checkbox" id="dyn-tunnel"[^>]*>', self.launcher).group(0)
+        self.assertIn("disabled", tunnel)  # the launcher fixture's device has no agent, and capture is off
+        self.assertIn("needs Malimite Agent on this device", self.launcher)
+        self.assertIn("Without Malimite Agent this routes all traffic from the device", self.launcher)
 
 
 if __name__ == "__main__":
