@@ -45,6 +45,18 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             view.append("\nexport failed: " + e);
         }
+        // A WebView with file access on that loads a local page (MASTG-TEST-0252) and a cleartext URL
+        // (MASTG-TEST-0233). It is not shown; the loads are what the probe sees.
+        android.webkit.WebView web = new android.webkit.WebView(this);
+        web.getSettings().setAllowFileAccess(true);
+        File page = new File(getFilesDir(), "page.html");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(page)) {
+            out.write("<p>lab</p>".getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            view.append("\npage failed: " + e);
+        }
+        web.loadUrl("file://" + page.getAbsolutePath());
+        web.loadUrl("http://example.com/lab");
         setContentView(view);
     }
 }
