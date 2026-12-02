@@ -62,6 +62,27 @@ no Frida and no device, and is what the contract tests use.
 The web service must run with `DYNAMIC_ENABLED=true`. Without it, the runner's connection is
 refused.
 
+## Emulator profile (Frida 16.5.1)
+
+The repository pins `frida==17.5.2` for devices. On the Android 13 (SDK 33) x86_64 emulator used for
+testing, Frida 17.5.2 attaches but cannot spawn: `device.spawn()` times out with
+`unexpectedly timed out while waiting for app to launch`, for the test app and for system apps alike.
+Frida 16.5.1 spawns normally on the same emulator, so use that profile there:
+
+- A virtualenv with the matching client: `python3 -m venv venv-emu16 && venv-emu16/bin/pip install "frida==16.5.1" "websockets>=13"`.
+  The client and the frida-server must be the same version.
+- frida-server 16.5.1 for `x86_64`, from the Frida releases page, extracted with `xz -d`. Point
+  `MALIMITE_FRIDA_SERVER` at it. The runner pushes it and starts it in managed mode (root is needed).
+- No Java bridge: Frida 16 provides `Java` itself, so leave `MALIMITE_JAVA_BRIDGE` unset.
+
+Checked on this profile: the device runs 16.5.1 after the runner's push, a session goes
+`preparing → running → done`, `detect.root` events reach the web service, and five sessions in a row
+finish with no rejected state change. Traffic capture was checked on the 17.5.2 profile only.
+
+Known limit: the runner replaces the binary and kills the first matching process only. A frida-server
+started earlier by a different version can keep running next to the new one, so stop it by hand
+(`adb shell pidof malimite-frida-server`, then `kill`) when the version changes.
+
 ## What the runner does for a session
 
 1. Downloads the scan's APK from the web service and checks its SHA-256.
