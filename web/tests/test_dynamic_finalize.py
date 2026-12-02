@@ -133,6 +133,36 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_guided_checklist_reaches_the_correlator(self):
+        # A duration-only NOT_REPRODUCED rule: the shipped manifests also say none_of_kind, which coverage can't meet.
+        nr = {"when": {"session_min_duration_s": 60}, "result": "NOT_REPRODUCED", "confidence": "LOW"}
+        usable = [{"id": "android.crypto.cipher-trace", "rules": ["MASTG-TEST-0221", "MASTG-TEST-0232"],
+                   "verdict": [dict(nr, rule="MASTG-TEST-0221"), dict(nr, rule="MASTG-TEST-0232")]}]
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            body = base._body(f"{runner_id}:emu-5554", mode="guided")
+            sid = self.client.post(BUNDLE_SESSIONS, json=body).json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            ws.send_json({"type": "event", "event": _crypto_event(sid, 1, "AES/GCM/NoPadding")})
+            ws.receive_json()
+            tick = self.client.put(f"{BUNDLE_SESSIONS}/{sid}/checklist/MASTG-TEST-0232", json={"done": True})
+            self.assertEqual(tick.status_code, 200, tick.text)
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "done"})
+            self._wait_state(sid, "done")
+            with sqlite3.connect(self.scans / base.SCAN / "dynamic.sqlite") as c:
+                c.execute("UPDATE dyn_sessions SET started_at = finished_at - 300 WHERE session_id = ?", (sid,))
+            with patch("web.app.dynamic.finalize._probe_inputs", lambda rows: (usable, [])):
+                out = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            got = {v["rule_id"]: v["verdict"] for v in out["verdicts"]}
+            # Ticked + a probe event: NOT_REPRODUCED. The same event without a tick: INCONCLUSIVE.
+            self.assertEqual(got, {"MASTG-TEST-0221": "INCONCLUSIVE", "MASTG-TEST-0232": "NOT_REPRODUCED"})
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_network_findings_are_inserted_once_and_refreshed(self):
         def events(sid):
             return [_flow_event(sid, 1, "f1"), _flow_event(sid, 2, "f2", path="/login",

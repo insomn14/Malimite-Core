@@ -173,6 +173,73 @@ class SessionCreationTests(DynamicSessionTestCase):
             cm.__exit__(None, None, None)
 
 
+class GuidedModeTests(DynamicSessionTestCase):
+    RULE = "MASTG-TEST-0232"  # covered by android.crypto.cipher-trace
+
+    def _create(self, ws, runner_id, **over):
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554", **over))
+        if r.status_code == 201:
+            ws.receive_json()  # the start command
+        return r
+
+    def _tick(self, sid, rule, done=True):
+        return self.client.put(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/checklist/{rule}", json={"done": done})
+
+    def test_mode_is_validated_and_stored(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            for bad in ("automated", "GUIDED", "", 1, None):
+                with self.subTest(mode=bad):
+                    self.assertEqual(self._create(ws, runner_id, mode=bad).status_code, 422)
+            r = self._create(ws, runner_id)
+            self.assertEqual((r.json()["mode"], r.json()["checklist"]), ("manual", {}))
+            first = r.json()["session_id"]
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{first}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": first, "state": "done"})
+            self._wait_state(first, "done")
+            r = self._create(ws, runner_id, mode="guided")
+            self.assertEqual(r.status_code, 201, r.text)
+            listed = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions").json()
+            self.assertEqual(sorted(s["mode"] for s in listed), ["guided", "manual"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_checklist_ticks_are_stored_and_validated(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id, mode="guided").json()["session_id"]
+            r = self._tick(sid, self.RULE)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(list(r.json()["checklist"]), [self.RULE])
+            self.assertEqual(list(self._tick(sid, "MASTG-TEST-0221").json()["checklist"]), [self.RULE, "MASTG-TEST-0221"])
+            self.assertEqual(list(self._tick(sid, self.RULE, done=False).json()["checklist"]), ["MASTG-TEST-0221"])
+            self.assertEqual(self._tick(sid, "MASTG-TEST-0287").status_code, 404)  # not covered by this probe
+            self.assertEqual(self._tick("nope", self.RULE).status_code, 404)
+            bad = self.client.put(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/checklist/{self.RULE}",
+                                  json={"done": "yes"})
+            self.assertEqual(bad.status_code, 422)
+            # Ended: the checklist is frozen, so a tick cannot be added after the fact.
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "done"})
+            self._wait_state(sid, "done")
+            self.assertEqual(self._tick(sid, self.RULE).status_code, 409)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_a_manual_session_has_no_checklist(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id).json()["session_id"]
+            self.assertEqual(self._tick(sid, self.RULE).status_code, 409)
+        finally:
+            cm.__exit__(None, None, None)
+
+
 class SessionLifecycleTests(DynamicSessionTestCase):
     def _start(self, ws, runner_id):
         r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))

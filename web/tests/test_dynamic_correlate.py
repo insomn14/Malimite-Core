@@ -70,13 +70,6 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(out[0]["verdict"], "INCONCLUSIVE")
         self.assertIn("manual session", out[0]["reason"])
 
-    def test_guided_session_with_coverage_can_say_not_reproduced_but_not_safe(self):
-        out = self.run_eval([], mode="guided", duration=300)
-        self.assertEqual(out[0]["verdict"], "NOT_REPRODUCED")
-        self.assertIn("not proof", out[0]["reason"])
-
-    def test_guided_session_too_short_is_inconclusive(self):
-        self.assertEqual(self.run_eval([], mode="guided", duration=10)[0]["verdict"], "INCONCLUSIVE")
 
     def test_other_crypto_traffic_blocks_not_reproduced(self):
         out = self.run_eval([ev(1, algorithm="AES/GCM/NoPadding")], mode="guided", duration=300)
@@ -114,6 +107,62 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(correlate.summarize([{"verdict": "CONFIRMED"}, {"verdict": "INCONCLUSIVE"},
                                               {"verdict": "CONFIRMED"}]),
                          {"CONFIRMED": 2, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 1})
+
+class GuidedCoverageTests(unittest.TestCase):
+    """Coverage = the rule's checklist step was ticked AND a probe covering the rule emitted an event (ADR-013)."""
+    PID = "android.crypto.cipher-trace"
+    # A probe that saw the code path run (a safe AES/GCM init) and a duration-only NOT_REPRODUCED rule.
+    P = probe([{"when": ECB, "rule": RULE, "result": "CONFIRMED", "confidence": "HIGH"},
+               {"when": {"session_min_duration_s": 60}, "rule": RULE, "result": "NOT_REPRODUCED", "confidence": "LOW"}])
+
+    def run_eval(self, events, mode="guided", ticked=(RULE,), duration=300, probes=None):
+        session = {"mode": mode, "state": "done", "checklist": {r: 1 for r in ticked}}
+        return correlate.evaluate(session, probes or [self.P], events, duration)[0]
+
+    def safe(self, seq=1, pid=PID + "@1.0.0"):
+        return dict(ev(seq, algorithm="AES/GCM/NoPadding"), probe_id=pid)
+
+    def test_ticked_and_probe_event_can_be_not_reproduced_but_not_safe(self):
+        out = self.run_eval([self.safe()])
+        self.assertEqual((out["verdict"], out["confidence"], out["evidence"]), ("NOT_REPRODUCED", "LOW", []))
+        self.assertIn("not proof", out["reason"])
+
+    def test_ticked_without_probe_event_is_inconclusive(self):
+        out = self.run_eval([])
+        self.assertEqual(out["verdict"], "INCONCLUSIVE")
+        self.assertIn("no probe covering this rule emitted", out["reason"])
+
+    def test_event_from_a_probe_that_does_not_cover_the_rule_is_not_coverage(self):
+        self.assertEqual(self.run_eval([self.safe(pid="android.other.p@1.0.0")])["verdict"], "INCONCLUSIVE")
+        no_pid = ev(1, algorithm="AES/GCM/NoPadding")  # a runner or mitm event has no probe_id
+        self.assertEqual(self.run_eval([no_pid])["verdict"], "INCONCLUSIVE")
+
+    def test_probe_event_without_tick_is_inconclusive(self):
+        out = self.run_eval([self.safe()], ticked=())
+        self.assertEqual(out["verdict"], "INCONCLUSIVE")
+        self.assertIn("did not tick", out["reason"])
+
+    def test_manual_session_never_produces_not_reproduced_even_with_tick_and_event(self):
+        for mode in ("manual", "automated", None):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.run_eval([self.safe()], mode=mode)["verdict"], "INCONCLUSIVE")
+
+    def test_covered_but_too_short_is_inconclusive(self):
+        self.assertEqual(self.run_eval([self.safe()], duration=10)["verdict"], "INCONCLUSIVE")
+
+    def test_coverage_never_beats_a_confirmation(self):
+        bad = dict(ev(2, algorithm="DES/ECB/NoPadding"), probe_id=self.PID + "@1.0.0")
+        self.assertEqual(self.run_eval([self.safe(), bad])["verdict"], "CONFIRMED")
+
+    def test_frida_detection_and_errors_still_win_over_coverage(self):
+        self.assertEqual(self.run_eval([self.safe(), ev(2, "detect.frida")])["verdict"], "INCONCLUSIVE")
+        self.assertEqual(self.run_eval([self.safe(), ev(2, "runtime.error")])["verdict"], "INCONCLUSIVE")
+
+    def test_a_none_of_kind_condition_on_the_probes_own_kind_cannot_be_covered(self):
+        # The shipped manifests say NOT_REPRODUCED only when none of the probe's own kind was seen, while coverage
+        # needs one of them: such a rule stays INCONCLUSIVE in every session. Changing that is the manifests' job.
+        self.assertEqual(self.run_eval([self.safe()], probes=[probe()])["verdict"], "INCONCLUSIVE")
+        self.assertEqual(self.run_eval([], probes=[probe()])["verdict"], "INCONCLUSIVE")
 
 
 class RefutedTests(unittest.TestCase):

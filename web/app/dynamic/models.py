@@ -229,10 +229,20 @@ class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     device_id: str = Field(min_length=1, max_length=200)
+    # guided: the console shows a checklist, one step per rule the probes cover. NOT_REPRODUCED needs a ticked
+    # step AND an event from a probe covering the rule (ADR-013). 'automated' is not offered yet.
+    mode: Literal["manual", "guided"] = "manual"
     package: str | None = Field(default=None, max_length=200)
     probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
     options: SessionOptions = Field(default_factory=SessionOptions)
     consent: ConsentIn
+
+
+class ChecklistTick(BaseModel):
+    """The tester says they exercised the feature behind one rule. A tick alone never establishes coverage."""
+    model_config = ConfigDict(extra="forbid")
+
+    done: Annotated[bool, Strict()]
 
 
 class RunnerTokenIn(BaseModel):
@@ -288,3 +298,4 @@ class SessionOut(BaseModel):
     finished_at: int | None
     error: str | None
     event_count: int = 0
+    checklist: dict[str, int] = Field(default_factory=dict)  # rule_id -> unix time of the tick (guided only)

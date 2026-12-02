@@ -47,8 +47,28 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
                     conn.execute("INSERT INTO dyn_verdicts (session_id, rule_id, verdict) VALUES ('s1','r','SAFE')")
             conn.close()
             self.assertEqual(rows, [("MASTG-TEST-0232", "CONFIRMED"), ("MASTG-TEST-0324b", "REFUTED")])
-            self.assertEqual(version, 3)
+            self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
             self.assertNotIn("dyn_verdicts_v2", tables)
+
+    async def test_version_3_store_gains_the_guided_checklist_column_and_keeps_its_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store.dynamic_db_path(Path(tmp))
+            old_ddl = store._DDL.replace("  checklist_json TEXT,\n", "")
+            self.assertNotIn("checklist_json", old_ddl)
+            with sqlite3.connect(path) as conn:
+                conn.executescript(old_ddl)
+                conn.execute("INSERT INTO dyn_sessions (session_id, scan_id, state, mode, created_at) "
+                             "VALUES ('s1','x','done','manual',1)")
+                conn.execute("PRAGMA user_version=3")
+            conn.close()
+            await store.ensure_dynamic_store(Path(tmp))
+            await store.ensure_dynamic_store(Path(tmp))  # the column is added once
+            with sqlite3.connect(path) as conn:
+                rows = conn.execute("SELECT session_id, mode, checklist_json FROM dyn_sessions").fetchall()
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            conn.close()
+            self.assertEqual(rows, [("s1", "manual", None)])
+            self.assertEqual(version, 4)
 
     async def test_event_seq_is_unique_per_session(self):
         with tempfile.TemporaryDirectory() as tmp:

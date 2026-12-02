@@ -87,6 +87,12 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn("disabled", start)   # no runner is connected in this test
         self.assertIn("Create runner token", self.launcher)
 
+    def test_launcher_offers_manual_and_guided_mode_with_manual_first(self):
+        modes = re.findall(r'<input type="radio" name="dyn-mode" value="([a-z]+)"( checked)?', self.launcher)
+        self.assertEqual(modes, [("manual", " checked"), ("guided", "")])
+        plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.launcher, re.S).group(0)
+        self.assertIn("<dt>Mode</dt><dd>Manual</dd>", plan)
+
 
 if __name__ == "__main__":
     unittest.main()

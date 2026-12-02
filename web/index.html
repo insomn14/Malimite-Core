@@ -4313,6 +4313,12 @@ const DYN_PRESETS = [
   ['all', 'All probes', 'Every probe in the catalog.'],
   ['custom', 'Custom', 'Your own choice in the list below.'],
 ];
+// Guided: a checklist in the console, one step per rule. A rule counts as covered only when its step is ticked AND a
+// probe covering it emitted an event; only then can a quiet probe give NOT_REPRODUCED (ADR-013).
+const DYN_MODES = [
+  ['manual', 'Manual', 'Use the app freely. Silence stays inconclusive; nothing is reported as not reproduced.'],
+  ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. Ticked rules with probe events can be reported as not reproduced.'],
+];
 function dynPresetProbes(key, probes) {
   if (key === 'findings') return probes.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
   if (key === 'all') return probes.map(p => p.id);
@@ -4380,6 +4386,13 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
             <span><strong>Capture HTTP(S) traffic</strong><span class="muted"> through a local proxy. This routes <em>all</em> traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.</span></span></label>
           <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')">
             <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">4</span> Mode</legend>
+          <div class="dynl-cards">${DYN_MODES.map(([k, label, desc]) => `
+            <label class="dynl-card">
+              <input type="radio" name="dyn-mode" value="${k}" ${k === 'manual' ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
+              <span><strong>${esc(label)}</strong><span class="dynl-sub">${esc(desc)}</span></span>
+            </label>`).join('')}</div>
         </fieldset>
       </div>
       <aside class="card dynl-plan" id="dyn-plan" aria-live="polite"></aside>
@@ -4500,7 +4513,9 @@ function dynRenderSide() {
     || '<p class="muted">No probe.</p>';
   if (!rBox) return;
   const rules = [...new Set(probes.flatMap(p => p.rules))].sort();
-  const note = dynView.verdicts ? '' : '<p class="dynlc-sub" style="margin:0 0 .4rem">Verdicts are computed when you Finalize; until then this shows activity, not results.</p>';
+  const guided = s.mode === 'guided', live = DYN_ACTIVE.includes(dynView.state), ticks = s.checklist || {};
+  const note = (dynView.verdicts ? '' : '<p class="dynlc-sub" style="margin:0 0 .4rem">Verdicts are computed when you Finalize; until then this shows activity, not results.</p>')
+    + (guided ? `<p class="dynlc-sub" style="margin:0 0 .4rem">Guided checklist: tick a step after you exercised that feature. A rule counts as covered only when it is ticked <em>and</em> its probe recorded an event.${live ? '' : ' The session has ended, so the checklist is frozen.'}</p>` : '');
   rBox.innerHTML = note + (rules.map(r => {
     const title = dynLaunch.titles.get(r);
     const v = dynView.verdicts?.get(r);
@@ -4508,9 +4523,25 @@ function dynRenderSide() {
     const n = by.reduce((a, p) => a + (count.get(p.id) || 0), 0);
     const status = v ? dynVerdictChip(v.verdict)
       : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`;
+    const step = guided ? `<label class="dyn-opt" style="margin-top:.3rem;font-size:.8rem"><input type="checkbox" data-rule="${escAttr(r)}"
+        ${ticks[r] ? 'checked' : ''} ${live ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
     return `<div class="dynlc-item"><span class="mono" style="font-size:.74rem">${esc(r)}</span>
-      <span class="dynlc-sub">${title ? esc(title) : 'No static finding in this scan'}</span>${status}</div>`;
+      <span class="dynlc-sub">${title ? esc(title) : 'No static finding in this scan'}</span>${status}${step}</div>`;
   }).join('') || '<p class="muted">These probes verify no rule; their events are observations.</p>');
+}
+
+// Guided checklist: the tick is stored with the session; the server refuses it once the session has ended.
+async function dynTick(box) {
+  const id = dynView.scanId, rule = box.dataset.rule;
+  box.disabled = true;
+  try {
+    dynView.session = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/checklist/${encodeURIComponent(rule)}`,
+      {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({done: box.checked})});
+  } catch (e) {
+    box.checked = !box.checked;
+    document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+  dynRenderSide();
 }
 
 // Stop & detach asks first; Alt+Shift+X is the kill switch and does not.
@@ -4535,7 +4566,8 @@ function dynChosen() {
   const ids = new Set([...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => i.value));
   return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
           probes: (dynView.probes || []).filter(p => ids.has(p.id)),
-          traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked};
+          traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked,
+          mode: document.querySelector('input[name="dyn-mode"]:checked')?.value === 'guided' ? 'guided' : 'manual'};
 }
 
 function dynPreset(id, key) {
@@ -4570,7 +4602,7 @@ function dynPlanUpdate(id) {
       <dt>Probes</dt><dd>${c.probes.length}</dd>
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
       <dt>Traffic</dt><dd>${c.traffic ? (c.sysca ? 'Intercepted, system CA' : 'Intercepted, user CA') : 'Not captured'}</dd>
-      <dt>Mode</dt><dd>Manual</dd>
+      <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
     </dl>
     <div class="dynl-k">Static findings this plan can verify</div>
     <div class="dynl-bar" role="img" aria-label="${covered.size} of ${open.size} open rules"><span style="width:${pct}%"></span></div>
@@ -4593,6 +4625,7 @@ async function dynReview(id) {
     `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
     c.traffic ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
     `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
+    c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule whose step is ticked and whose probe recorded activity can be reported as <em>not reproduced</em>, which is still not proof that the app is safe.` : '',
   ].filter(Boolean);
   const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
   if (intrusive.length) checks.push(`<strong>I understand ${intrusive.length === 1 ? 'one probe changes' : intrusive.length + ' probes change'} app behavior</strong> (${intrusive.map(p => esc(p.title)).join(', ')}). It can trigger fraud or RASP alerts and change what the app does.`);
@@ -4610,6 +4643,7 @@ async function dynStart(id, scopeNote = '') {
   const c = dynChosen();
   const body = {
     device_id: c.dev?.value,
+    mode: c.mode,
     probes: c.probes.map(p => ({id: p.id})),
     options: {capture_traffic: c.traffic, system_ca: c.sysca},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
@@ -4861,6 +4895,7 @@ function dynSetState(state, error) {
   const err = document.getElementById('dyn-error');
   if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
   const active = DYN_ACTIVE.includes(state);
+  if (dynView.session?.mode === 'guided') dynRenderSide();
   dynRec(state);
   document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
