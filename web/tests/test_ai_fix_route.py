@@ -87,7 +87,10 @@ class AiFixRouteTests(unittest.TestCase):
     def test_ai_fix_accepts_provider_and_model_override(self):
         fake_fix = {"description": "x"}
         mock_fix = AsyncMock(return_value=fake_fix)
-        with patch.object(finding_fix, "fix_finding", mock_fix):
+        # A deepseek override needs a configured key; supply one so the test does not depend on the
+        # server's own .env (CI has none).
+        with patch.object(finding_fix, "fix_finding", mock_fix), \
+                patch.object(main.settings, "deepseek_api_key", "test-key"):
             r = self.client.post(
                 f"/api/v1/scans/s1/vulnerabilities/{self.vuln_id}/ai-fix",
                 json={"provider": "deepseek", "model": "deepseek-v4-pro", "fields": ["description"]},

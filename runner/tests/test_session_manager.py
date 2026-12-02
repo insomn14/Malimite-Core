@@ -30,7 +30,8 @@ def _start_cmd(sha=SHA, body=BODY):
 class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.out = []
-        self.backend = FakeBackend(FIXTURE, delay_s=0.0)
+        # A small delay keeps the replay from finishing before start() reports "running" (instant replay raced).
+        self.backend = FakeBackend(FIXTURE, delay_s=0.02)
         self.mgr = SessionManager(self.backend, _cfg(), self.out.append, asyncio.get_running_loop())
         # Skip the real APK download: the fake backend does not need a file.
         self.mgr._fetch_apk = lambda sess, cmd: Path("/dev/null")

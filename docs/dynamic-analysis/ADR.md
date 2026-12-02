@@ -138,5 +138,31 @@ different probe code. Each start sends the full probe text, a few kilobytes per 
   data, and no `dynamic.sqlite` is created.
 - The migration function is `_ensure_triage_columns` with a `_DYNAMIC_COLUMNS` list, not a
   separate `_ensure_dynamic_columns`. It runs at the same call sites, so the behavior is the same.
-- The Java `SqliteStore.addColumnIfMissing` for the dynamic columns is not added yet. Columns are
-  nullable, so Java-created scans work without them. This lands with D3.
+- The Java `SqliteStore.addColumnIfMissing` for the dynamic columns was added in D3.
+
+## ADR-012: The proxy is observe-only, bound to localhost, and always cleaned up
+
+Status: Accepted.
+
+Context: traffic capture changes the device's network path and trust store, so a crash must not leave a
+device routing through a dead proxy or trusting a stray CA.
+
+Decision: mitmdump listens on `127.0.0.1` only and is reached through `adb reverse`. It never modifies a
+flow. Pinning is reported (`net.tls.pin`), not bypassed; a bypass probe is a separate, higher-intrusiveness
+decision. Teardown runs on every session end, tries every step even when one fails, and reports failures as a
+HIGH `runner.cleanup` event. The runner also reconciles leftovers when it connects.
+
+Consequences: capture is device-wide, not per app (a proxy cannot tell which app a request came from), so the
+consent text says so. Sensitive values are masked in the runner, so the web service never holds them.
+
+## ADR-013: Verdicts are asymmetric
+
+Status: Accepted.
+
+Decision: dynamic evidence can confirm behavior but cannot disprove it. `NOT_REPRODUCED` needs a declared
+rule and an established coverage (guided or automated mode). A manual session, a Frida-detecting app, a probe
+error or an errored session give `INCONCLUSIVE`. A verdict never changes triage or severity. The UI and the
+report say that anything but `CONFIRMED` is not proof of safety.
+
+Not done in D3: guided mode (so `NOT_REPRODUCED` cannot occur yet), "Verify dynamically" from a finding, and
+`POST /scans/{id}/dynamic/verify`.

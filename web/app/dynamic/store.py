@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 1
+DYNAMIC_SCHEMA_VERSION = 2
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -74,10 +74,14 @@ CREATE TABLE IF NOT EXISTS dyn_flows (
   resp_body_ref TEXT,
   tls_pinned INTEGER,
   cleartext INTEGER,
+  query TEXT,
+  flags_json TEXT,
   size_req INTEGER,
   size_resp INTEGER,
   redacted INTEGER NOT NULL DEFAULT 1
 );
+
+CREATE INDEX IF NOT EXISTS dyn_flows_session ON dyn_flows (session_id, seq);
 
 CREATE TABLE IF NOT EXISTS dyn_artifacts (
   artifact_id TEXT PRIMARY KEY,
@@ -113,6 +117,12 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
     async with aiosqlite.connect(path) as db:
         await db.execute("PRAGMA journal_mode=WAL")
         await db.executescript(_DDL)
+        # Version 1 scans created dyn_flows without these columns; add them in place.
+        async with db.execute("PRAGMA table_info(dyn_flows)") as cur:
+            have = {row[1] for row in await cur.fetchall()}
+        for column in ("query", "flags_json"):
+            if column not in have:
+                await db.execute(f"ALTER TABLE dyn_flows ADD COLUMN {column} TEXT")
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()
     return path

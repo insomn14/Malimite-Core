@@ -409,8 +409,49 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
         rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
         self.assertEqual(rows, [])
         rows = self.client.get("/api/v1/dynamic/probes").json()
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 7)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
+
+
+class StateWriteRaceTests(DynamicSessionTestCase):
+    def test_a_write_based_on_a_stale_read_cannot_overwrite_a_finished_session(self):
+        # The start path read 'created' and was slow to write 'preparing' while the runner's replies
+        # (running, done) were applied. The late write must not put the session back to preparing.
+        import asyncio
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            session_id = r.json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            self._wait_state(session_id, "running")
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "done"})
+            self.assertEqual(self._wait_state(session_id, "done")["state"], "done")
+        finally:
+            cm.__exit__(None, None, None)
+
+        async def stale_then_fresh():
+            scan_dir = await sessions._locate(session_id)
+            real_fetch = sessions._fetch_row
+            calls = {"n": 0}
+
+            async def fetch(sd, sid):
+                row = await real_fetch(sd, sid)
+                if calls["n"] == 0 and row is not None:
+                    calls["n"] += 1
+                    return dict(row, state="created")  # the stale read
+                return row
+
+            with patch.object(sessions, "_fetch_row", fetch):
+                try:
+                    await sessions._set_state(scan_dir, session_id, "preparing")
+                    return "accepted"
+                except sessions.InvalidTransition:
+                    return "rejected"
+
+        self.assertEqual(asyncio.run(stale_then_fresh()), "rejected")
+        self.assertEqual(self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()["state"], "done")
 
 
 if __name__ == "__main__":

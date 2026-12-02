@@ -22,10 +22,10 @@ class ProbeLintTests(unittest.TestCase):
         cls.rule_ids = set(re.findall(r'r\("(MASTG-TEST-[0-9a-z]+)"', ANDROID_CATALOG.read_text(encoding="utf-8")))
         cls.control_ids = set(re.findall(r'\("(ASSESS-[A-Z0-9-]+)", "ANDROID"\)', ASSESSMENT.read_text(encoding="utf-8")))
 
-    def test_six_passive_android_probes_ship(self):
+    def test_seven_passive_android_probes_ship(self):
         self.assertEqual(
             sorted(self.catalog),
-            ["android.crypto.cipher-trace", "android.detect.root-frida", "android.ipc.intent-recv",
+            ["android.crypto.cipher-trace", "android.detect.root-frida", "android.ipc.intent-recv", "android.net.pinning-observe",
              "android.storage.file-write", "android.storage.prefs-write", "android.webview.load"])
         self.assertTrue(all(p.manifest.intrusiveness == "passive" for p in self.catalog.values()))
 

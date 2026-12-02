@@ -559,4 +559,64 @@ class HtmlReporterTest {
                 "open", null, null, null,
                 null, null, null, null, "none", null, null);
     }
+
+    // ── dynamic verification (D3) ────────────────────────────────────────────────────────────────
+
+    private static void writeSummary(Path dir, String verdictsJson) throws Exception {
+        Files.writeString(dir.resolve("dynamic_summary.json"),
+                "{\"schema_version\":1,\"session\":{\"session_id\":\"s1\",\"device\":\"Pixel\",\"mode\":\"manual\"},"
+                + "\"verdict_counts\":{\"CONFIRMED\":1,\"NOT_REPRODUCED\":0,\"INCONCLUSIVE\":0},"
+                + "\"verdicts\":" + verdictsJson + ",\"network\":[],\"disclaimer\":\"not proof\"}");
+    }
+
+    @Test void scanWithoutDynamicSummaryHasNoDynamicKeysAndIsUnchanged(@TempDir Path tmp) throws Exception {
+        var f = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        var report = reportWithFindings(f);
+        JSONObject data = renderedData(report, tmp);
+        assertFalse(data.has("dynamic"));
+        assertFalse(data.getJSONArray("findings").getJSONObject(0).has("dynamic"));
+        // The file-less overload is what every caller used before dynamic analysis existed.
+        assertEquals(HtmlReporter.buildReportJson(report).toString(), data.toString());
+    }
+
+    @Test void unreadableOrWrongVersionSummaryIsIgnored(@TempDir Path tmp) throws Exception {
+        Files.writeString(tmp.resolve("dynamic_summary.json"), "{not json");
+        assertFalse(renderedData(reportWithFindings(), tmp).has("dynamic"));
+        Files.writeString(tmp.resolve("dynamic_summary.json"), "{\"schema_version\":2}");
+        assertFalse(renderedData(reportWithFindings(), tmp).has("dynamic"));
+    }
+
+    @Test void finalizedSessionAddsDynamicBlockAndPerFindingVerdict(@TempDir Path tmp) throws Exception {
+        writeSummary(tmp, "[{\"rule_id\":\"MASTG-TEST-0221\",\"verdict\":\"CONFIRMED\",\"confidence\":\"HIGH\","
+                + "\"reason\":\"1 event(s) matched\",\"evidence_events\":[2]}]");
+        var covered = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        var other = finding(2L, "MASTG-TEST-0999", "Other", "CRYPTO", "LOW", 2.0, "CLASS", "a.C", "a.C");
+        JSONObject data = renderedData(reportWithFindings(covered, other), tmp);
+        assertEquals("s1", data.getJSONObject("dynamic").getJSONObject("session").getString("session_id"));
+        assertEquals("not proof", data.getJSONObject("dynamic").getString("disclaimer"));
+        JSONArray findings = data.getJSONArray("findings");
+        JSONObject c = null, o = null;
+        for (int i = 0; i < findings.length(); i++) {
+            JSONObject f = findings.getJSONObject(i);
+            if ("MASTG-TEST-0221".equals(f.getString("rule"))) c = f; else o = f;
+        }
+        assertEquals("CONFIRMED", c.getJSONObject("dynamic").getString("verdict"));
+        assertFalse(o.has("dynamic"), "a rule no session covered must not show a verdict");
+    }
+
+    @Test void dynamicFindingGetsDynamicSourceAndConfirmedVerdict(@TempDir Path tmp) throws Exception {
+        var net = finding(3L, "DYN-NET-CLEARTEXT", "Cleartext HTTP traffic to a.example.com", "NETWORK", "MEDIUM", 5.3,
+                "host", "a.example.com", "dynamic session s1");
+        JSONObject f = renderedData(reportWithFindings(net), tmp).getJSONArray("findings").getJSONObject(0);
+        assertEquals("DYNAMIC", f.getString("source"));
+        assertEquals("CONFIRMED", f.getJSONObject("dynamic").getString("verdict"));
+    }
+
+    @Test void androidTemplateRendersTheDynamicSectionOnlyFromData() throws Exception {
+        String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(t.contains("const DY = D.dynamic || null;"));
+        assertTrue(t.contains("+ masvs + dynamicSec + appendix"), "the section sits before the appendix");
+        assertTrue(t.contains("`<span class=\"vd ${esc(v)}\">"), "verdict text is escaped");
+    }
 }

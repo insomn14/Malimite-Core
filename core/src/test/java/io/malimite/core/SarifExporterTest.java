@@ -169,4 +169,23 @@ class SarifExporterTest {
         Path sarif = SarifExporter.export(reportWithVulnerabilities(List.of(high, medium, fp)), tmp);
         assertEquals(2, malimite004Results(sarif).size(), "fp must be excluded, high+medium must remain");
     }
+
+    @Test void dynamicVerdictIsAPropertyOnlyWhenASessionCoveredTheRule(@TempDir Path tmp) throws Exception {
+        Files.writeString(tmp.resolve("dynamic_summary.json"),
+                "{\"schema_version\":1,\"verdicts\":[{\"rule_id\":\"MSTG-A\",\"verdict\":\"INCONCLUSIVE\","
+                + "\"confidence\":\"LOW\",\"reason\":\"x\"}]}");
+        var report = reportWithVulnerabilities(List.of(finding(1, "MSTG-A", "covered", "HIGH", "open"),
+                finding(2, "MSTG-B", "not covered", "HIGH", "open"),
+                finding(3, "DYN-NET-CREDS", "creds", "HIGH", "open")));
+        List<JSONObject> results = malimite004Results(SarifExporter.export(report, tmp));
+        assertEquals(3, results.size());
+        assertEquals("INCONCLUSIVE", results.get(0).getJSONObject("properties").getString("dynamicVerdict"));
+        assertFalse(results.get(1).has("properties"));
+        assertEquals("CONFIRMED", results.get(2).getJSONObject("properties").getString("dynamicVerdict"));
+    }
+
+    @Test void sarifWithoutSummaryHasNoProperties(@TempDir Path tmp) throws Exception {
+        var report = reportWithVulnerabilities(List.of(finding(1, "MSTG-A", "x", "HIGH", "open")));
+        assertFalse(malimite004Results(SarifExporter.export(report, tmp)).get(0).has("properties"));
+    }
 }

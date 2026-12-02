@@ -2,7 +2,7 @@
 
 The runner runs on the machine that has the device, next to adb. It connects out to the web
 service, so no port on the device machine is opened (ADR-001). Status: D1, tested on an Android
-emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.1.
+emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.1 (Frida 17 also works, see the Java bridge note below).
 
 ## Requirements
 
@@ -62,6 +62,27 @@ no Frida and no device, and is what the contract tests use.
 The web service must run with `DYNAMIC_ENABLED=true`. Without it, the runner's connection is
 refused.
 
+## Emulator profile (Frida 16.5.1)
+
+The repository pins `frida==17.5.2` for devices. On the Android 13 (SDK 33) x86_64 emulator used for
+testing, Frida 17.5.2 attaches but cannot spawn: `device.spawn()` times out with
+`unexpectedly timed out while waiting for app to launch`, for the test app and for system apps alike.
+Frida 16.5.1 spawns normally on the same emulator, so use that profile there:
+
+- A virtualenv with the matching client: `python3 -m venv venv-emu16 && venv-emu16/bin/pip install "frida==16.5.1" "websockets>=13"`.
+  The client and the frida-server must be the same version.
+- frida-server 16.5.1 for `x86_64`, from the Frida releases page, extracted with `xz -d`. Point
+  `MALIMITE_FRIDA_SERVER` at it. The runner pushes it and starts it in managed mode (root is needed).
+- No Java bridge: Frida 16 provides `Java` itself, so leave `MALIMITE_JAVA_BRIDGE` unset.
+
+Checked on this profile: the device runs 16.5.1 after the runner's push, a session goes
+`preparing → running → done`, `detect.root` events reach the web service, and five sessions in a row
+finish with no rejected state change. Traffic capture was checked on the 17.5.2 profile only.
+
+Known limit: the runner replaces the binary and kills the first matching process only. A frida-server
+started earlier by a different version can keep running next to the new one, so stop it by hand
+(`adb shell pidof malimite-frida-server`, then `kill`) when the version changes.
+
 ## What the runner does for a session
 
 1. Downloads the scan's APK from the web service and checks its SHA-256.
@@ -93,3 +114,35 @@ refused.
 | `error: detached: process-terminated` right after start | Often the app's own root or Frida check. Check the app's own log (`adb logcat`) for the reason. |
 | "probe ... does not match its pinned hash" | The probe files changed after the session was created. Create a new session. |
 | Device list is empty | `adb devices` must show `device` (not `unauthorized`). Use `MALIMITE_ADB_CONNECT` for network devices. |
+
+## Traffic capture (D2)
+
+Needs `mitmdump` (mitmproxy) on the runner host, on `PATH` or named by `MALIMITE_MITMDUMP`, and `openssl` for
+the system-CA mode. Neither is bundled or installed for you.
+
+- Turn on "Capture HTTP(S) traffic" in the session launcher. This routes **all** of the device's HTTP(S)
+  traffic through the proxy, not only the app's, until the session ends.
+- System CA mode needs root: `adb root` (emulator or userdebug build) or a working `su` (the runner then runs the system-CA steps through `su -c`). It bind-mounts a copy of the CA store over the
+  system store (and, on Android 14+, over the conscrypt APEX store, including the zygote mount namespaces). The
+  system partition is not modified, and the overlay is removed at the end of the session or on reboot.
+  The Android 14+ path is written from the documented technique and is not verified on hardware.
+- Without system CA mode the CA is copied to `Downloads/malimite-mitm-ca.crt` and you install it by hand. Apps
+  that only trust system CAs will still reject it.
+- A client that refuses the proxy certificate is reported as `net.tls.pin`. Nothing is bypassed.
+
+| Symptom | Cause and fix |
+|---|---|
+| "mitmdump was not found" | Install mitmproxy or set `MALIMITE_MITMDUMP`. |
+| "system CA install failed" | neither `adb root` nor `su` gives uid 0, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
+| A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
+| No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |
+
+## Which traffic belongs to the app
+
+With capture on, all of the device's HTTP(S) traffic goes through the proxy, so system services and the browser
+show up next to the app. The proxy only sees adb's side of each connection, so the runner reads
+`/proc/net/tcp` and `/proc/net/tcp6` on the device (about four times a second, through `adb root` or `su`) and
+matches the owning uid of each connection to the proxy against the app's uid (`pm list packages -U`). Each
+`net.http` and `net.tls.pin` event then carries `app_owned`: `true` (only the app's uid), `false` (another uid),
+or no flag (unknown: no root, uid not found, or the app and another uid were active at the same moment).
+This is a heuristic. The web side shows `false` traffic with a "system" badge and never builds findings from it.

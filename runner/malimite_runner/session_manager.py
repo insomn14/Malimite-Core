@@ -8,6 +8,7 @@ by (session_id, seq), so resending is always safe.
 import asyncio
 import hashlib
 import logging
+import threading
 import time
 import urllib.request
 from collections import OrderedDict
@@ -15,12 +16,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from . import traffic
 from .backends.base import Backend, ProbeSpec, RunHandle
 from .config import Config
 from .events import InvalidEvent, validate_event
+from .mitm import MitmProxy
 
 log = logging.getLogger("malimite_runner")
 MAX_PENDING = 10_000
+STOP_TIMEOUT_S = 8.0
 
 
 @dataclass
@@ -34,11 +38,16 @@ class _Session:
     handle: RunHandle | None = None
     stopping: bool = False
     workdir: Path | None = None
+    proxy: Any = None
+    traffic_serial: str | None = None
+    tracker: Any = None
+    sampler: Any = None
 
 
 class SessionManager:
     def __init__(self, backend: Backend, cfg: Config, outbox: Callable[[dict[str, Any]], None],
-                 loop: asyncio.AbstractEventLoop):
+                 loop: asyncio.AbstractEventLoop, proxy_factory: Callable[[Path], Any] | None = None):
+        self._proxy_factory = proxy_factory or (lambda confdir: MitmProxy(confdir, mitmdump=cfg.mitmdump))
         self._backend = backend
         self._cfg = cfg
         self._outbox = outbox   # thread-safe enqueue of an outgoing message
@@ -76,7 +85,7 @@ class SessionManager:
         if op == "start":
             await self._start(sid, cmd)
         elif op == "stop":
-            self.stop(sid)
+            await asyncio.to_thread(self.stop, sid)  # never block the loop that answers websocket pings
         elif op == "pause":
             self._set_paused(sid, True)
         elif op == "resume":
@@ -101,6 +110,10 @@ class SessionManager:
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
             await asyncio.to_thread(self._backend.prepare, serial, str(apk), package)
+            traffic = cmd.get("traffic") or {}
+            if traffic.get("enabled"):
+                await asyncio.to_thread(self._start_traffic, sess, serial, package,
+                                       bool(traffic.get("system_ca")))
             sess.handle = await asyncio.to_thread(
                 self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
@@ -112,6 +125,69 @@ class SessionManager:
         # The run can finish (or be stopped) before this coroutine resumes; never overwrite that state.
         if sess.state == "preparing":
             self._state(sess, "running")
+
+    def _start_traffic(self, sess: _Session, serial: str, package: str, system_ca: bool) -> None:
+        """Start the proxy first, then point the device at it, so the app's first request is captured.
+        Anything that fails here leaves cleanup to _end (it also runs for sessions that never got further)."""
+        sid = sess.session_id
+        proxy = self._proxy_factory((sess.workdir or self._cfg.workdir / sid) / "mitm")
+        sess.proxy = proxy
+        sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
+        proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
+        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca)
+        try:
+            app_uid = self._backend.app_uid(serial, package)
+        except Exception:
+            app_uid = None
+        if app_uid is not None:  # without the uid nothing can be attributed, so flows stay "unknown"
+            sess.tracker = traffic.OwnerTracker(app_uid)
+            sess.sampler = traffic.OwnerSampler(
+                sess.tracker, lambda: self._backend.proxy_connections(serial, proxy.port))
+            sess.sampler.start()
+        self._loop.call_soon_threadsafe(self._emit_raw, sess, {
+            "kind": "runner.traffic", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+            "data": {"state": "capturing", "system_ca": system_ca, "notes": notes}})
+
+    def _teardown_traffic(self, sess: _Session) -> None:
+        """Always runs when a session ends, whatever the reason."""
+        proxy, serial = sess.proxy, sess.traffic_serial
+        if sess.sampler is not None:
+            sess.sampler.stop()
+            sess.sampler = None
+        sess.proxy = None
+        sess.traffic_serial = None
+        if proxy is not None:
+            try:
+                proxy.stop()
+            except Exception as exc:
+                log.warning("stopping the proxy of %s raised: %s", sess.session_id, exc)
+        if serial is None:
+            return
+        try:
+            failed = self._backend.teardown_traffic(serial)
+        except Exception as exc:
+            failed = [str(exc) or exc.__class__.__name__]
+        if failed:
+            log.warning("traffic cleanup for %s left problems: %s", sess.session_id, failed)
+        self._emit_raw(sess, {"kind": "runner.cleanup", "source": "runner", "probe_id": None, "stack": [],
+                              "thread": None, "data": {"clean": not failed, "failed": failed},
+                              "severity_hint": "HIGH" if failed else None})
+
+    def reconcile(self) -> list[str]:
+        """On connect: remove a proxy or CA left behind by an earlier runner process. Devices with a live
+        session of ours are skipped."""
+        busy = {s.traffic_serial for s in self._sessions.values() if s.traffic_serial}
+        cleaned = []
+        for dev in self._backend.list_devices():
+            serial = dev["serial"]
+            if serial in busy:
+                continue
+            try:
+                if self._backend.reconcile_traffic(serial):
+                    cleaned.append(serial)
+            except Exception as exc:
+                log.warning("reconcile of %s failed: %s", serial, exc)
+        return cleaned
 
     def _fetch_apk(self, sess: _Session, cmd: dict[str, Any]) -> Path:
         url = self._cfg.web_url.rstrip("/") + str(cmd["apk_path"])
@@ -139,11 +215,20 @@ class SessionManager:
         sess.stopping = True
         self._state(sess, "stopping")
         if sess.handle is not None:
-            try:
-                sess.handle.stop()
-            except Exception as exc:
-                log.warning("stop of %s raised: %s", sid, exc)
+            # A hung Frida call (unload/detach on a wedged app) must not keep the proxy and the device CA alive.
+            t = threading.Thread(target=self._stop_handle, args=(sess.handle, sid), daemon=True)
+            t.start()
+            t.join(STOP_TIMEOUT_S)
+            if t.is_alive():
+                log.warning("stopping the run of %s took longer than %ss; continuing with cleanup", sid, STOP_TIMEOUT_S)
         self._end(sess, "done")
+
+    @staticmethod
+    def _stop_handle(handle, sid: str) -> None:
+        try:
+            handle.stop()
+        except Exception as exc:
+            log.warning("stop of %s raised: %s", sid, exc)
 
     def _set_paused(self, sid: str, paused: bool) -> None:
         sess = self._sessions.get(sid)
@@ -166,6 +251,10 @@ class SessionManager:
         if sess.paused:
             sess.paused_dropped += 1
             return
+        if sess.tracker is not None and raw.get("source") == "mitm" and raw.get("kind") in ("net.http", "net.tls.pin"):
+            owner = sess.tracker.owner()
+            if owner is not None:
+                raw.setdefault("data", {})["app_owned"] = owner
         dropped = int(raw.pop("dropped_before", 0) or 0)
         if dropped:
             self._emit_raw(sess, {"kind": "runner.dropped", "source": "runner", "probe_id": None,
@@ -206,6 +295,7 @@ class SessionManager:
 
     def _end(self, sess: _Session, state: str, error: str | None = None) -> None:
         sess.handle = None
+        self._teardown_traffic(sess)
         sess.error = error
         if sess.workdir is not None:
             (sess.workdir / "app.apk").unlink(missing_ok=True)

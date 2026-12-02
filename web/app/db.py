@@ -370,7 +370,7 @@ async def get_vulnerabilities(db_path: str, executable: str) -> list[dict]:
                       OverrideNote, UpdatedAt,
                       OverrideDescription, OverrideEvidence, OverridePocSteps, OverrideRemediation,
                       COALESCE(AiFixStatus,'none'), AiFixProvider, AiFixModel, AiFixAt,
-                      COALESCE(Source,'rule')
+                      COALESCE(Source,'rule'), DynVerdict, DynSessionId, DynEvidenceRef
                FROM Vulnerabilities WHERE ExecutableName=?
                ORDER BY
                  CASE WHEN COALESCE(Status,'open') IN ('false_positive','fixed') THEN 1 ELSE 0 END,
@@ -433,6 +433,11 @@ async def get_vulnerabilities(db_path: str, executable: str) -> list[dict]:
             # 'rule' (scan engine) or 'ai_assistant' (added via /add-finding — see
             # agent/tools.py's propose_finding()). Display-only, never affects triage/scoring.
             "source":           r[28],
+            # Dynamic verification (D3). None when no session covered this rule. NOT_REPRODUCED is
+            # information only: it never changes `status`.
+            "dyn_verdict":      r[29],
+            "dyn_session_id":   r[30],
+            "dyn_evidence_ref": r[31],
             # derived: effective text after AI Fix override (falls back to the original)
             "effective_description": override_description or description,
             "effective_evidence":    override_evidence or evidence,

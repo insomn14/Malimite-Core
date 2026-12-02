@@ -1,0 +1,139 @@
+"""HTTP flows captured by the runner's proxy (D2): storage, queries, and the network checks.
+
+A flow arrives as a `net.http` event; ingest stores the event as usual and mirrors it into dyn_flows so
+the Traffic inspector can page and filter without scanning event JSON. The runner already redacted
+everything sensitive, so nothing here sees a raw secret.
+
+analyze() turns flows into *candidate* findings (cleartext HTTP, credentials over cleartext, secrets in
+URLs, pinning observed). Candidates are data only. D3 decides which of them become DYN- rows in the
+scan's Vulnerabilities table.
+"""
+import json
+from typing import Any
+
+import aiosqlite
+
+MAX_PAGE = 500
+
+
+async def insert_flow(db: aiosqlite.Connection, session_id: str, seq: int, ts_ms: int, d: dict[str, Any]) -> None:
+    flow_id = str(d.get("flow_id") or "")
+    if not flow_id:
+        return
+    flags = {"token_in_url": d.get("token_in_url") or [], "sensitive_req_headers": d.get("sensitive_req_headers") or [],
+             "app_owned": d.get("app_owned"), "req_body": d.get("req_body"), "resp_body": d.get("resp_body")}
+    await db.execute(
+        """INSERT OR IGNORE INTO dyn_flows (flow_id, session_id, seq, ts_ms, method, scheme, host, port, path,
+             status, req_headers_json, resp_headers_json, cleartext, query, flags_json, size_req, size_resp, redacted)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+        (flow_id, session_id, seq, ts_ms, d.get("method"), d.get("scheme"), d.get("host"), d.get("port"),
+         d.get("path"), d.get("status"), json.dumps(d.get("req_headers") or {}), json.dumps(d.get("resp_headers") or {}),
+         1 if d.get("cleartext") else 0, d.get("query") or "", json.dumps(flags),
+         (d.get("req_body") or {}).get("size"), (d.get("resp_body") or {}).get("size")))
+
+
+def _out(r: aiosqlite.Row, detail: bool) -> dict[str, Any]:
+    flags = json.loads(r["flags_json"] or "{}")
+    out = {"flow_id": r["flow_id"], "seq": r["seq"], "ts_ms": r["ts_ms"], "method": r["method"],
+           "scheme": r["scheme"], "host": r["host"], "port": r["port"], "path": r["path"], "query": r["query"] or "",
+           "status": r["status"], "cleartext": bool(r["cleartext"]), "size_req": r["size_req"],
+           "size_resp": r["size_resp"], "token_in_url": flags.get("token_in_url", []),
+           "sensitive_req_headers": flags.get("sensitive_req_headers", []),
+           "app_owned": flags.get("app_owned")}  # True / False (system or another app) / None (unknown)
+    if detail:
+        out["req_headers"] = json.loads(r["req_headers_json"] or "{}")
+        out["resp_headers"] = json.loads(r["resp_headers_json"] or "{}")
+        out["req_body"] = flags.get("req_body")
+        out["resp_body"] = flags.get("resp_body")
+    return out
+
+
+async def list_flows(scan_dir, session_id: str, after_seq: int = -1, limit: int = 200, host: str | None = None,
+                     q: str | None = None, cleartext: bool | None = None) -> list[dict[str, Any]]:
+    from .sessions import _connect
+    sql = "SELECT * FROM dyn_flows WHERE session_id = ? AND seq > ?"
+    args: list[Any] = [session_id, after_seq]
+    if host:
+        sql += " AND host = ?"
+        args.append(host)
+    if q:
+        sql += " AND (host LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\' OR method = ?)"
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        args += [like, like, q.upper()]
+    if cleartext is not None:
+        sql += " AND cleartext = ?"
+        args.append(1 if cleartext else 0)
+    sql += " ORDER BY seq LIMIT ?"
+    args.append(max(1, min(limit, MAX_PAGE)))
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(sql, args) as cur:
+            return [_out(r, False) for r in await cur.fetchall()]
+
+
+async def get_flow(scan_dir, session_id: str, flow_id: str) -> dict[str, Any] | None:
+    from .sessions import _connect
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM dyn_flows WHERE session_id = ? AND flow_id = ?",
+                              (session_id, flow_id)) as cur:
+            row = await cur.fetchone()
+    return _out(row, True) if row else None
+
+
+async def pin_events(scan_dir, session_id: str) -> list[dict[str, Any]]:
+    from .sessions import _connect
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT seq, data_json FROM dyn_events WHERE session_id = ? AND kind = 'net.tls.pin' "
+                              "ORDER BY seq LIMIT 500", (session_id,)) as cur:
+            return [{"seq": r["seq"], "data": json.loads(r["data_json"] or "{}")} for r in await cur.fetchall()]
+
+
+# ── network checks ─────────────────────────────────────────────────────────────
+
+def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Candidate findings from a session's flows. Pure: no I/O, same input gives the same output.
+    Each candidate: {key, kind, title, severity, cwe, hosts, params, evidence_flow_ids, summary}."""
+    # Traffic the runner attributed to another uid (system services, the browser) is shown but never judged.
+    flows = [f for f in flows if f.get("app_owned") is not False]
+    pins = [p for p in pins or [] if p["data"].get("app_owned") is not False]
+    out: list[dict[str, Any]] = []
+
+    clear_by_host: dict[str, list[dict[str, Any]]] = {}
+    for f in flows:
+        if f.get("cleartext"):
+            clear_by_host.setdefault(f["host"], []).append(f)
+    for host, items in sorted(clear_by_host.items()):
+        out.append({"key": f"cleartext:{host}", "kind": "cleartext_http", "severity": "MEDIUM", "cwe": "CWE-319",
+                    "title": f"Cleartext HTTP traffic to {host}", "hosts": [host], "params": [],
+                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]],
+                    "summary": f"{len(items)} request(s) to {host} used http:// instead of https://."})
+        leaked = sorted({h for f in items for h in f.get("sensitive_req_headers", [])})
+        if leaked:
+            out.append({"key": f"cleartext-credentials:{host}", "kind": "credentials_cleartext", "severity": "HIGH",
+                        "cwe": "CWE-319", "title": f"Credentials sent in cleartext to {host}", "hosts": [host],
+                        "params": leaked,
+                        "evidence_flow_ids": [f["flow_id"] for f in items if f.get("sensitive_req_headers")][:20],
+                        "summary": f"Requests to {host} over http:// carried: {', '.join(leaked)}."})
+
+    token_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for f in flows:
+        if f.get("token_in_url"):
+            token_groups.setdefault((f["host"], f["path"]), []).append(f)
+    for (host, path), items in sorted(token_groups.items()):
+        names = sorted({n for f in items for n in f["token_in_url"]})
+        out.append({"key": f"token-url:{host}{path}", "kind": "secret_in_url", "severity": "MEDIUM", "cwe": "CWE-598",
+                    "title": f"Secret passed in the URL query to {host}{path}", "hosts": [host], "params": names,
+                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]],
+                    "summary": f"Query parameter(s) {', '.join(names)} carry secrets. URLs end up in logs, "
+                               "proxies and browser history."})
+
+    pinned = sorted({p["data"].get("host", "") for p in pins if p["data"].get("likely_pinning")})
+    if pinned:
+        out.append({"key": "pinning-observed", "kind": "pinning_observed", "severity": "INFO", "cwe": None,
+                    "title": "TLS pinning observed", "hosts": pinned, "params": [], "evidence_flow_ids": [],
+                    "summary": "The app refused the proxy certificate for: " + ", ".join(pinned)
+                               + ". Traffic to these hosts was not captured, so absence of findings there is "
+                               "not evidence of safety."})
+    return out

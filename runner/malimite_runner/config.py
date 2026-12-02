@@ -17,6 +17,7 @@ class Config:
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]
     workdir: Path = Path.home() / ".malimite-runner"
     heartbeat_s: float = 15.0
+    mitmdump: str = "mitmdump"   # traffic capture (D2); not bundled
 
     @property
     def ws_url(self) -> str:
@@ -57,4 +58,5 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         java_bridge=env.get("MALIMITE_JAVA_BRIDGE") or None,
         adb_connect=connect,
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
+        mitmdump=env.get("MALIMITE_MITMDUMP", "mitmdump"),
     )

@@ -1,0 +1,42 @@
+"""mitmproxy addon, loaded with `mitmdump -s mitm_addon.py`. It converts each finished flow into one
+event (traffic.flow_to_event) and prints it as a single line on stdout; the runner reads those lines.
+
+It never modifies a request or a response: the proxy is observe-only. A TLS handshake that the
+client aborts is reported as net.tls.pin (a sign of certificate pinning), nothing more.
+mitmproxy is imported by mitmdump itself, so this file has no mitmproxy import and can be unit tested.
+"""
+import sys
+
+from malimite_runner import traffic
+
+
+def _emit(event: dict) -> None:
+    sys.stdout.write(traffic.encode_line(event) + "\n")
+    sys.stdout.flush()
+
+
+class MalimiteAddon:
+    def response(self, flow) -> None:
+        req, resp = flow.request, flow.response
+        _emit(traffic.flow_to_event({
+            "flow_id": flow.id[:16], "method": req.method, "scheme": req.scheme, "host": req.pretty_host,
+            "port": req.port, "path": req.path.split("?", 1)[0], "query": req.path.partition("?")[2],
+            "status": resp.status_code if resp is not None else None,
+            "req_headers": list(req.headers.items()),
+            "resp_headers": list(resp.headers.items()) if resp is not None else [],
+            "req_content": req.raw_content, "resp_content": resp.raw_content if resp is not None else None,
+        }))
+
+    def tls_failed_client(self, data) -> None:
+        server = getattr(data.context, "server", None)
+        address = getattr(server, "address", None) or ("unknown", 0)
+        _emit(traffic.tls_failure_event(str(address[0]), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
+                                        "client"))
+
+    def tls_failed_server(self, data) -> None:
+        address = getattr(data.conn, "address", None) or ("unknown", 0)
+        _emit(traffic.tls_failure_event(str(address[0]), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
+                                        "server"))
+
+
+addons = [MalimiteAddon()]

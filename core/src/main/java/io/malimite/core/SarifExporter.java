@@ -65,7 +65,7 @@ public final class SarifExporter {
         addEntryPointResults(results, report);
         addSuspiciousStringResults(results, report);
         addLlmVulnResults(results, report);
-        addVulnerabilityScannerResults(results, report);
+        addVulnerabilityScannerResults(results, report, DynamicSummary.load(outputDir));
         run.add("results", results);
 
         runs.add(run);
@@ -145,7 +145,7 @@ public final class SarifExporter {
      * suppressed findings (false_positive/fixed) the same way HtmlReporter does, so SARIF stays
      * consistent with what the HTML report and the web UI show as "active" findings.
      */
-    private static void addVulnerabilityScannerResults(JsonArray results, AnalysisReport report) {
+    private static void addVulnerabilityScannerResults(JsonArray results, AnalysisReport report, DynamicSummary dynamic) {
         if (report.vulnerabilities() == null) return;
         for (AnalysisReport.VulnerabilityRecord v : report.vulnerabilities()) {
             if (v.isSuppressed()) continue;
@@ -154,7 +154,18 @@ public final class SarifExporter {
                     ? v.evidenceLocation() : v.affectedName();
             String message = (v.ruleId() != null ? v.ruleId() + ": " : "")
                     + v.title() + (location != null && !location.isBlank() ? " [" + location + "]" : "");
-            results.add(result("MALIMITE004", level, truncate(message, 300), null, null));
+            JsonObject res = result("MALIMITE004", level, truncate(message, 300), null, null);
+            // Dynamic verification travels as a property, so SARIF consumers that ignore it see no change.
+            // A verdict other than CONFIRMED is information, not an all-clear.
+            org.json.JSONObject dv = DynamicSummary.isDynamicRule(v.ruleId()) ? null
+                    : dynamic != null ? dynamic.verdictFor(v.ruleId()) : null;
+            String verdict = DynamicSummary.isDynamicRule(v.ruleId()) ? "CONFIRMED" : dv != null ? dv.optString("verdict") : null;
+            if (verdict != null) {
+                JsonObject props = new JsonObject();
+                props.addProperty("dynamicVerdict", verdict);
+                res.add("properties", props);
+            }
+            results.add(res);
         }
     }
 

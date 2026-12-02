@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from .. import scanner
 from ..config import settings
-from . import probes, runners
+from . import flows, probes, runners
 from .models import EventEnvelope, SessionCreate
 from .store import dynamic_db_path, ensure_dynamic_store
 
@@ -115,34 +115,44 @@ def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
 
 
 async def _set_state(scan_dir: Path, session_id: str, new: str, error: str | None = None) -> dict[str, Any]:
-    """Apply one transition, checking it against the table. Raises InvalidTransition."""
-    row = await _fetch_row(scan_dir, session_id)
-    if row is None:
-        raise NotFound("session not found")
-    current = row["state"]
-    if current == new:
-        return row
-    if not transition_allowed(current, new):
-        raise InvalidTransition(f"cannot move a {current} session to {new}")
-    now = int(time.time())
-    sets = ["state = ?"]
-    args: list[Any] = [new]
-    if new == "running" and row["started_at"] is None:
-        sets.append("started_at = ?")
-        args.append(now)
-    if new in TERMINAL:
-        sets.append("finished_at = ?")
-        args.append(now)
-        _active_device.pop(session_id, None)
-    if error is not None:
-        sets.append("error = ?")
-        args.append(error[:500])
-    args.append(session_id)
-    async with _connect(scan_dir) as db:
-        await db.execute(f"UPDATE dyn_sessions SET {', '.join(sets)} WHERE session_id = ?", args)
-        await db.commit()
-    _notify(session_id)
-    return await _fetch_row(scan_dir, session_id) or row
+    """Apply one transition, checking it against the table. Raises InvalidTransition.
+
+    The write is conditional on the state that was checked. Runner messages and HTTP handlers both
+    write these rows, so a write based on a stale read must not overwrite a newer state; it is checked
+    again against the state that is there now."""
+    for _ in range(3):
+        row = await _fetch_row(scan_dir, session_id)
+        if row is None:
+            raise NotFound("session not found")
+        current = row["state"]
+        if current == new:
+            return row
+        if not transition_allowed(current, new):
+            raise InvalidTransition(f"cannot move a {current} session to {new}")
+        now = int(time.time())
+        sets = ["state = ?"]
+        args: list[Any] = [new]
+        if new == "running" and row["started_at"] is None:
+            sets.append("started_at = ?")
+            args.append(now)
+        if new in TERMINAL:
+            sets.append("finished_at = ?")
+            args.append(now)
+        if error is not None:
+            sets.append("error = ?")
+            args.append(error[:500])
+        args += [session_id, current]
+        async with _connect(scan_dir) as db:
+            cur = await db.execute(
+                f"UPDATE dyn_sessions SET {', '.join(sets)} WHERE session_id = ? AND state = ?", args)
+            changed = cur.rowcount
+            await db.commit()
+        if changed:
+            if new in TERMINAL:
+                _active_device.pop(session_id, None)
+            _notify(session_id)
+            return await _fetch_row(scan_dir, session_id) or row
+    raise InvalidTransition(f"the session kept changing while it moved to {new}; try again")
 
 
 def _notify(session_id: str) -> None:
@@ -235,10 +245,10 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
             """INSERT INTO dyn_sessions (session_id, scan_id, runner_id, device_id, device_label, platform,
                  state, mode, package, build_sha256, static_engine, probes_json, options_json, consent_json,
                  created_at)
-               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, '{}', ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, ?, ?, ?)""",
             (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, bundle,
              _sha256_file(apk), str(meta.get("decompiler") or "jadx"), json.dumps(probe_rows),
-             json.dumps(consent), created))
+             json.dumps(body.options.model_dump()), json.dumps(consent), created))
         await db.commit()
     _scan_of[session_id] = scan_dir
     _active_device[session_id] = body.device_id
@@ -247,17 +257,22 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
     payload = {
         "type": "command", "op": "start", "session_id": session_id, "serial": serial,
         "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
-        "apk_sha256": _sha256_file(apk), "probes": [
+        "apk_sha256": _sha256_file(apk),
+        "traffic": {"enabled": body.options.capture_traffic,
+                    "system_ca": body.options.capture_traffic and body.options.system_ca},
+        "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
             for row in probe_rows for defn in [catalog[row["id"]]]],
     }
+    # 'preparing' is written before the command leaves, so the runner's own replies (preparing, running,
+    # done) can only arrive after it. A late write from here could otherwise undo them.
+    await _set_state(scan_dir, session_id, "preparing")
     try:
         await conn.send(payload)
     except Exception as exc:  # the socket died between the check and the send
         await _set_state(scan_dir, session_id, "error", error=f"could not reach runner: {exc}")
         raise Conflict("The runner disconnected before the session could start.") from exc
-    await _set_state(scan_dir, session_id, "preparing")
     return _row_out(await _fetch_row(scan_dir, session_id) or {}, 0)
 
 
@@ -342,6 +357,8 @@ async def ingest_event(runner_id: str, raw: dict[str, Any]) -> int | None:
             (env.session_id, env.seq, env.ts_ms, env.source, env.kind, env.probe_id, env.severity_hint,
              env.thread, json.dumps(env.stack), json.dumps(env.data, ensure_ascii=False),
              1 if env.redacted else 0))
+        if env.kind == "net.http":
+            await flows.insert_flow(db, env.session_id, env.seq, env.ts_ms, env.data)
         await db.commit()
     _notify(env.session_id)
     return env.seq

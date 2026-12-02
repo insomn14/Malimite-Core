@@ -145,9 +145,10 @@ class ChatRouteTests(unittest.TestCase):
 
         # image attachment against a non-vision provider (default scan provider is ollama, which IS
         # vision-capable at the transport-format level — force a non-vision one explicitly)
-        r = self.client.post("/api/v1/scans/s1/chat", json={
-            "message": "q", "provider": "deepseek",
-            "attachments": [{"kind": "image", "name": "a.png", "content": "AAAA", "media_type": "image/png"}]})
+        with patch.object(main.settings, "deepseek_api_key", "test-key"):  # CI has no provider keys
+            r = self.client.post("/api/v1/scans/s1/chat", json={
+                "message": "q", "provider": "deepseek",
+                "attachments": [{"kind": "image", "name": "a.png", "content": "AAAA", "media_type": "image/png"}]})
         self.assertEqual(r.status_code, 422)
         self.assertIn("does not accept image attachments", r.json()["detail"])
 
