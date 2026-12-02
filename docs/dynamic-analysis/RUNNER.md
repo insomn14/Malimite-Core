@@ -79,9 +79,9 @@ Checked on this profile: the device runs 16.5.1 after the runner's push, a sessi
 `preparing → running → done`, `detect.root` events reach the web service, and five sessions in a row
 finish with no rejected state change. Traffic capture was checked on the 17.5.2 profile only.
 
-Known limit: the runner replaces the binary and kills the first matching process only. A frida-server
-started earlier by a different version can keep running next to the new one, so stop it by hand
-(`adb shell pidof malimite-frida-server`, then `kill`) when the version changes.
+When the binary changes, the runner stops every running `malimite-frida-server` with SIGKILL and waits
+for them to exit before it pushes and starts the new one. A copy from another version ignored SIGTERM
+on the emulator and kept running next to the new one, so a plain `kill` of the first pid was not enough.
 
 ## What the runner does for a session
 
