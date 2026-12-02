@@ -1451,6 +1451,22 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 
 /* Dynamic tab (D1) */
 .dyn-stack{display:flex;flex-direction:column;gap:1rem}
+.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dyn-sessions{display:none}
+.dyn-focus-bar{display:none;font-size:.8rem;color:var(--muted);gap:.5rem;align-items:center;flex-wrap:wrap}
+.dyn-stack.is-focus .dyn-focus-bar{display:flex}
+.dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
+.dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
+.dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.dyn-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
+.dyn-chip{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .55rem;border:1px solid var(--border);border-radius:6px;font-size:.76rem;color:var(--text);background:var(--surface);max-width:100%;overflow-wrap:anywhere}
+.dyn-kbd{font:inherit;font-size:.7rem;padding:0 .3rem;border:1px solid currentColor;border-radius:4px;margin-left:.35rem;opacity:.85}
+.dynlc{display:grid;grid-template-columns:230px minmax(0,1fr) 280px;gap:1rem;align-items:start}
+@media(max-width:1100px){.dynlc{grid-template-columns:minmax(0,1fr)}}
+.dynlc-side h4{margin:0 0 .5rem;font-size:.85rem}
+.dynlc-item{padding:.45rem 0;border-top:1px solid var(--border);font-size:.82rem}
+.dynlc-item:first-of-type{border-top:0}
+.dynlc-item .n{float:right;font-variant-numeric:tabular-nums;font-weight:700}
+.dynlc-sub{display:block;font-size:.74rem;color:var(--muted);margin-top:.1rem}
 .dynl{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1rem;align-items:start}
 @media(max-width:900px){.dynl{grid-template-columns:1fr}}
 .dynl-step{border:0;padding:0;margin:0 0 1.1rem;min-width:0}
@@ -4208,6 +4224,7 @@ async function renderTab(id, tab, detail, nav = {}) {
    request goes through api() or headers(), so the X-Api-Key check applies here too. */
 const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
+                  session: null, verdicts: null, recTimer: null, focusOff: false,
                   error: null, filter: '', ctl: null, probes: null,
                   view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null };
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
@@ -4256,6 +4273,7 @@ function dynTime(ms) {
 }
 function abortDynamicStream() {
   if (dynView.ctl) { dynView.ctl.abort(); dynView.ctl = null; }
+  if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
   if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
 }
 
@@ -4276,6 +4294,7 @@ async function tabDynamic(el, id, detail) {
   dynLaunch.package = detail.bundle_id || '';
   dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
     .map(f => dynBaseRule(f.rule_id)));
+  dynLaunch.titles = new Map(findings.map(f => [dynBaseRule(f.rule_id), f.title]));
   const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
   dynView.prefill = null;
   el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre);
@@ -4288,7 +4307,7 @@ async function tabDynamic(el, id, detail) {
 }
 
 // Session launcher state for the scan on screen: its package and the rules of its open findings (for the plan).
-const dynLaunch = {package: '', openRules: new Set()};
+const dynLaunch = {package: '', openRules: new Set(), titles: new Map()};
 const DYN_PRESETS = [
   ['findings', 'From static findings', "Picks the probes that can verify this scan's open findings."],
   ['all', 'All probes', 'Every probe in the catalog.'],
@@ -4343,7 +4362,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
       <div id="dyn-token"></div>
     </div>` : '';
   return `
-    <div class="dyn-stack">
+    <div class="dyn-stack" id="dyn-stack">
       <div class="dynl">
       <div class="card" id="dyn-launch">
         <h3>New dynamic session</h3>
@@ -4365,7 +4384,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
       </div>
       <aside class="card dynl-plan" id="dyn-plan" aria-live="polite"></aside>
       </div>
-      <div class="card">
+      <div class="card dyn-sessions">
         <h3>Sessions</h3>
         <div class="dyn-table-wrap"><table class="dyn-table">
           <thead><tr><th>State</th><th>Session</th><th>Device</th><th>Probes</th><th>Events</th><th>Created</th></tr></thead>
@@ -4375,36 +4394,141 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
     </div>`;
 }
 
+// The live console (mockup screen 3). While the open session is live the Dynamic tab is in focus mode: the
+// launcher and the sessions table are hidden so the console gets the room. Verdicts are not guessed while
+// recording; the findings panel shows activity and gets the real verdicts at Finalize.
 function dynConsoleShell(id) {
   return `
+    <div class="dyn-focus-bar">Focus mode · session <span class="mono" id="dyn-focus-sid"></span> is live
+      <button type="button" class="btn-link" onclick="dynFocusOff()">Show the launcher and sessions</button></div>
     <div class="card" id="dyn-console">
-      <div class="dyn-console-head">
-        <h3 style="margin:0">Live console</h3>
+      <div class="dyn-strip">
+        <span class="dyn-rec" id="dyn-rec" hidden></span>
         <span id="dyn-state"></span>
         <span class="muted mono" id="dyn-sid"></span>
+        <span id="dyn-chips" style="display:contents"></span>
+      </div>
+      <div class="dyn-console-head">
+        <h3 style="margin:0">Live console</h3>
         <span class="dyn-spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause</button>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-stop" onclick="dynControl('${id}','stop')">Stop</button>
+        <button type="button" class="btn btn-danger-solid btn-sm" id="dyn-stop" onclick="dynStopDetach('${id}')" aria-keyshortcuts="Alt+Shift+X"
+          title="Stop the session and detach. Alt+Shift+X stops at once, without asking.">Stop &amp; detach<kbd class="dyn-kbd">Alt+Shift+X</kbd></button>
         <button type="button" class="btn btn-primary btn-sm" id="dyn-finalize" onclick="dynFinalize('${id}')" title="Compute verdicts for this finished session, update the findings and refresh the report">Finalize</button>
       </div>
       <div id="dyn-error"></div>
-      <div class="dyn-views" role="group" aria-label="Console view">
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-events" aria-pressed="${dynView.view === 'events'}" onclick="dynSetView('${id}','events')">Events</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-traffic" aria-pressed="${dynView.view === 'traffic'}" onclick="dynSetView('${id}','traffic')">Traffic</button>
-      </div>
-      <div id="dyn-pane-events" ${dynView.view === 'events' ? '' : 'hidden'}>
-        <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
-        <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
-      </div>
-      <div id="dyn-pane-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
-        <div class="dyn-filter"><input type="search" id="dyn-flow-q" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
-        <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
-        <div id="dyn-flow-detail"></div>
-        <div id="dyn-net"></div>
+      <div class="dynlc">
+        <aside class="dynlc-side" aria-label="Probes in this session"><h4>Probes</h4><div id="dyn-side-probes"></div></aside>
+        <div style="min-width:0">
+          <div class="dyn-views" role="group" aria-label="Console view">
+            <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-events" aria-pressed="${dynView.view === 'events'}" onclick="dynSetView('${id}','events')">Events</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-traffic" aria-pressed="${dynView.view === 'traffic'}" onclick="dynSetView('${id}','traffic')">Traffic</button>
+          </div>
+          <div id="dyn-pane-events" ${dynView.view === 'events' ? '' : 'hidden'}>
+            <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
+            <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
+          </div>
+          <div id="dyn-pane-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
+            <div class="dyn-filter"><input type="search" id="dyn-flow-q" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
+            <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
+            <div id="dyn-flow-detail"></div>
+            <div id="dyn-net"></div>
+          </div>
+        </div>
+        <aside class="dynlc-side" aria-label="Findings this session can verify"><h4>Findings this session can verify</h4><div id="dyn-side-rules"></div></aside>
       </div>
     </div>`;
 }
+
+function dynFocusOff() {
+  dynView.focusOff = true;
+  document.getElementById('dyn-stack')?.classList.remove('is-focus');
+}
+
+// Device, package, mode and the consent record, from the session row.
+function dynConsoleHeader() {
+  const s = dynView.session, box = document.getElementById('dyn-chips');
+  if (!s || !box) return;
+  const c = s.consent || {};
+  const when = c.ts ? new Date(c.ts * 1000).toLocaleTimeString() : '';
+  box.innerHTML = [
+    s.device_label ? `<span class="dyn-chip" title="Device">${ico('cpu')} ${esc(s.device_label)}</span>` : '',
+    s.package ? `<span class="dyn-chip mono" title="Package">${esc(s.package)}</span>` : '',
+    `<span class="dyn-chip" title="Mode">${esc(s.mode || 'manual')}</span>`,
+    c.accepted ? `<span class="dyn-chip" title="Consent record">Consent: ${esc(c.actor || '')}${when ? ' · ' + esc(when) : ''}${c.scope_note ? ' · ' + esc(c.scope_note) : ''}</span>` : '',
+  ].join('');
+  const f = document.getElementById('dyn-focus-sid');
+  if (f) f.textContent = s.session_id.slice(0, 8);
+}
+
+// The REC chip: recording time since the session started running; PAUSED while paused; gone once it ends.
+function dynRec(state) {
+  const chip = document.getElementById('dyn-rec');
+  if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
+  if (!chip) return;
+  const live = state === 'running' || state === 'paused';
+  chip.hidden = !live;
+  if (!live) return;
+  chip.classList.toggle('is-paused', state === 'paused');
+  const start = (dynView.session?.started_at || Math.floor(Date.now() / 1000)) * 1000;
+  const tick = () => {
+    const s = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    const hms = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, '0')).join(':');
+    chip.textContent = `${state === 'paused' ? 'PAUSED' : 'RECORDING'} ${hms}`;
+  };
+  tick();
+  if (state === 'running') dynView.recTimer = setInterval(tick, 1000);
+}
+
+// Left: the session's probes with their event counts. Right: the rules they cover, with activity until
+// Finalize and the stored verdict after it.
+function dynRenderSide() {
+  const pBox = document.getElementById('dyn-side-probes'), rBox = document.getElementById('dyn-side-rules');
+  const s = dynView.session;
+  if (!s || (!pBox && !rBox)) return;
+  const catalog = new Map((dynView.probes || []).map(p => [p.id, p]));
+  const count = new Map();
+  for (const e of dynView.events) {
+    const pid = String(e.probe_id || '').split('@')[0];
+    if (pid) count.set(pid, (count.get(pid) || 0) + 1);
+  }
+  const probes = (s.probes || []).map(p => catalog.get(p.id) || {id: p.id, title: p.id, rules: [], intrusiveness: ''});
+  if (pBox) pBox.innerHTML = probes.map(p => `
+    <div class="dynlc-item"><span class="n" title="Events from this probe">${count.get(p.id) || 0}</span>${esc(p.title)}
+      <span class="dynlc-sub">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span></div>`).join('')
+    || '<p class="muted">No probe.</p>';
+  if (!rBox) return;
+  const rules = [...new Set(probes.flatMap(p => p.rules))].sort();
+  const note = dynView.verdicts ? '' : '<p class="dynlc-sub" style="margin:0 0 .4rem">Verdicts are computed when you Finalize; until then this shows activity, not results.</p>';
+  rBox.innerHTML = note + (rules.map(r => {
+    const title = dynLaunch.titles.get(r);
+    const v = dynView.verdicts?.get(r);
+    const by = probes.filter(p => p.rules.includes(r));
+    const n = by.reduce((a, p) => a + (count.get(p.id) || 0), 0);
+    const status = v ? dynVerdictChip(v.verdict)
+      : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`;
+    return `<div class="dynlc-item"><span class="mono" style="font-size:.74rem">${esc(r)}</span>
+      <span class="dynlc-sub">${title ? esc(title) : 'No static finding in this scan'}</span>${status}</div>`;
+  }).join('') || '<p class="muted">These probes verify no rule; their events are observations.</p>');
+}
+
+// Stop & detach asks first; Alt+Shift+X is the kill switch and does not.
+async function dynStopDetach(id, ask = true) {
+  if (!dynView.sid || !DYN_ACTIVE.includes(dynView.state)) return;
+  if (ask && !await uiDialog({
+    title: 'Stop and detach?', danger: true, confirmLabel: 'Stop & detach', icon: 'stop',
+    message: 'The probes are unloaded and the app is detached. If traffic was captured, the device proxy and the CA are removed. Events recorded so far are kept.',
+  })) return;
+  await dynControl(id, 'stop');
+}
+document.addEventListener('keydown', ev => {
+  if (ev.altKey && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && ev.code === 'KeyX' && document.getElementById('dyn-console')
+      && dynView.sid && DYN_ACTIVE.includes(dynView.state)) {
+    ev.preventDefault();
+    dynStopDetach(dynView.scanId, false);
+  }
+});
 
 function dynChosen() {
   const dev = document.querySelector('input[name="dyn-dev"]:checked');
@@ -4510,7 +4634,9 @@ async function dynControl(id, op) {
   if (!dynView.sid) return;
   try {
     const s = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/${op}`, {method: 'POST'});
-    dynSetState(s.state, s.error);
+    // The stream can deliver the end state (done after stop) before this reply, which still says "stopping".
+    // A finished session is final: a late reply never moves it back.
+    if (!['done', 'error', 'aborted'].includes(dynView.state)) dynSetState(s.state, s.error);
   } catch (e) {
     document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
@@ -4522,6 +4648,8 @@ async function dynFinalize(id) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/finalize`, {method: 'POST'});
+    dynView.verdicts = new Map((r.verdicts || []).map(v => [v.rule_id, v]));
+    dynRenderSide();
     const c = r.verdict_counts || {}, n = r.network_findings || {};
     box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.REFUTED || 0)} refuted, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>${r.report_warning ? `<div class="alert alert-warn" style="margin-top:.5rem">${esc(r.report_warning)}</div>` : ''}`;
     dynNetLoad(id);
@@ -4733,6 +4861,8 @@ function dynSetState(state, error) {
   const err = document.getElementById('dyn-error');
   if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
   const active = DYN_ACTIVE.includes(state);
+  dynRec(state);
+  document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
     const b = document.getElementById(sel);
@@ -4838,6 +4968,12 @@ async function dynOpenConsole(id, sid) {
     }
   }
   const row = await api(base);
+  dynView.session = row;
+  dynView.verdicts = null;
+  if (row.state === 'done' || row.state === 'error') {
+    try { dynView.verdicts = new Map((await api(`${base}/verdicts`)).map(v => [v.rule_id, v])); } catch (_) { /* none yet */ }
+  }
+  dynConsoleHeader();
   dynSetState(row.state, row.error);
   dynRenderEvents();
   if (dynView.view === 'traffic') dynFlowsStart(id);
@@ -4852,6 +4988,7 @@ function dynAdd(ev) {
 }
 
 function dynRenderEvents() {
+  dynRenderSide();
   const box = document.getElementById('dyn-events');
   if (!box) return;
   const f = dynView.filter.trim().toLowerCase();
