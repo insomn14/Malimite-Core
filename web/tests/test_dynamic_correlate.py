@@ -146,6 +146,24 @@ class RefutedTests(unittest.TestCase):
 
 
 class ShippedProbeTests(unittest.TestCase):
+    def test_prefs_probe_confirms_0287_only_for_credential_like_keys(self):
+        from web.app.dynamic import probes
+        m = probes.load_catalog(strict=True)["android.storage.prefs-write"].manifest
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        for key, expected in [("auth_token", "CONFIRMED"), ("user_password", "CONFIRMED"), ("API_KEY", "CONFIRMED"),
+                              ("refreshToken", "CONFIRMED"), ("user.auth", "CONFIRMED"),
+                              ("theme", "INCONCLUSIVE"), ("author_name", "INCONCLUSIVE"),
+                              # EncryptedSharedPreferences hands the plain store an encrypted key name.
+                              ("AQhW3n1fR0x8y9Ezk4qV2bT6", "INCONCLUSIVE")]:
+            with self.subTest(key=key):
+                out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                         [{"seq": 2, "kind": "storage.prefs.write",
+                                           "data": {"pref_name": key, "value_info": {"len": 12}, "type": "string"}}], 120)
+                got = out[0]
+                self.assertEqual(got["verdict"], expected)
+                if expected == "CONFIRMED":
+                    self.assertEqual((got["confidence"], got["severity"], got["evidence"]), ("HIGH", "MEDIUM", [2]))
+
     def test_root_probe_confirms_root_detection_only_from_a_root_check(self):
         from web.app.dynamic import probes
         m = probes.load_catalog(strict=True)["android.detect.root-frida"].manifest

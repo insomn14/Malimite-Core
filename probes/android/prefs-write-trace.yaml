@@ -13,3 +13,16 @@ params:
   max_events_per_sec: {type: int, default: 50}
 emits: [storage.prefs.write]
 requires: {frida: ">=16"}
+verdict:
+  # A credential-like key written through plain SharedPreferences. EncryptedSharedPreferences encrypts key names
+  # before this call, so it never matches. "auth" only as a whole word, so "author_name" does not count.
+  - when: {kind: storage.prefs.write, data.pref_name: {matches: '(?i)(password|passwd|token|secret|api.?key|credential)|(^|[_.-])auth([_.-]|$)'}}
+    rule: MASTG-TEST-0287
+    result: CONFIRMED
+    confidence: HIGH
+    severity: MEDIUM
+  # Saying nothing was seen is never "safe": the code path may simply not have run.
+  - when: {none_of_kind: [storage.prefs.write], session_min_duration_s: 60}
+    rule: MASTG-TEST-0287
+    result: NOT_REPRODUCED
+    confidence: LOW
