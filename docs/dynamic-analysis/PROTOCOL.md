@@ -198,7 +198,8 @@ is on.
 
 The runner starts `mitmdump` on `127.0.0.1` (never a LAN address), points the device at it with
 `adb reverse` plus the global `http_proxy` setting, and trusts the proxy CA (system CA overlay on a rootable
-emulator, or a file for a manual user-CA install). It never changes a request or response.
+emulator, or a file for a manual user-CA install). It never changes a request or response. Teardown puts back the
+`http_proxy` value the device had before the session (or removes the setting when there was none).
 
 Events (all redacted in the runner before they leave it):
 

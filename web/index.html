@@ -4895,7 +4895,8 @@ async function dynPairAgent() {
         <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
         ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
           <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
-        <li>Scan the code with the device, or open the link on it. Over USB:
+        <li>Scan the code with the device's camera. It opens a page with an <strong>Open in Malimite Agent</strong>
+          button. Or open the link on the device. Over USB:
           <pre class="dyn-pre">adb shell am start -a android.intent.action.VIEW -d '${esc(p.link)}'</pre></li>
         <li>Confirm the pairing in the app.</li>
       </ol>

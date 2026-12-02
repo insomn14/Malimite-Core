@@ -113,6 +113,14 @@ async def index():
     return HTMLResponse(html)
 
 
+# No API key: the phone opens this from the pairing QR code. The page holds no secret; the one-time code is in the
+# URL fragment, which the browser never sends.
+@app.get("/agent/pair", response_class=HTMLResponse, include_in_schema=False)
+async def agent_pair_page():
+    dynamic_routes._gate()
+    return HTMLResponse((_WEB / "agent-pair.html").read_text(), headers={"Referrer-Policy": "no-referrer"})
+
+
 # ── scan CRUD ─────────────────────────────────────────────────────────────────
 
 @app.get("/api/v1/scans", response_model=list[ScanMeta])

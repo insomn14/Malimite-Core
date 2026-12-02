@@ -1,7 +1,8 @@
 """Malimite Agent (the Android app in the malimite-android repository): pairing codes, paired agents, heartbeats.
 
-Pairing: the web UI asks for a one-time code (10 minutes, single use) and shows it as a malimite://pair QR link.
-The app presents the code once and receives its own token. Only the SHA-256 of a code or a token is kept.
+Pairing: the web UI asks for a one-time code (10 minutes, single use). The QR code opens <origin>/agent/pair#<code>
+in the phone's browser (a camera app does not open a custom scheme), and that page hands the malimite://pair link to
+the app. The code rides in the fragment, so it never reaches a server log or a Referer header. The app presents the code once and receives its own token. Only the SHA-256 of a code or a token is kept.
 Agents are stored next to the runners, in the same file (settings.dynamic_runners_path, key "agents").
 The last heartbeat of each agent is kept in memory only: it is status, not history.
 """
@@ -28,7 +29,9 @@ def create_pairing(urls: list[str]) -> dict[str, Any]:
     _codes[runners._digest(code)] = now + PAIR_TTL_S
     data = json.dumps({"v": 1, "urls": urls, "code": code}, separators=(",", ":")).encode()
     link = "malimite://pair?d=" + base64.urlsafe_b64encode(data).decode().rstrip("=")
-    return {"code": code, "link": link, "expires_at": int(now + PAIR_TTL_S)}
+    # The page builds the same link from its own origin, which the phone has just proved it can reach.
+    page_url = f"{urls[0]}/agent/pair#{code}"
+    return {"code": code, "link": link, "page_url": page_url, "expires_at": int(now + PAIR_TTL_S)}
 
 
 def redeem(code: str, device: dict[str, Any]) -> tuple[str, str] | None:

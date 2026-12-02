@@ -52,6 +52,8 @@ class AndroidBackend(Backend):
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
         self._traffic_ports: dict[str, int] = {}
+        # http_proxy before setup_traffic changed it, restored by teardown_traffic (None: it was not set).
+        self._orig_proxy: dict[str, str | None] = {}
         self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
@@ -261,6 +263,9 @@ class AndroidBackend(Backend):
                 notes.append(f"only {package} is routed to the proxy, through the Malimite Agent VPN; "
                              "the device-wide proxy setting is not touched")
             else:
+                rc, out = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
+                out = out.strip()
+                self._orig_proxy[serial] = out if rc == 0 and out and out != "null" else None
                 rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
                 if rc != 0:
                     raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
@@ -366,8 +371,13 @@ class AndroidBackend(Backend):
 
     def teardown_traffic(self, serial: str) -> list[str]:
         failed: list[str] = []
-        steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", ":0"))]
         port = self._traffic_ports.pop(serial, None)
+        # A session that went through the agent never touched http_proxy. Without a session (reconcile) the runner
+        # cannot know the original value, so it clears the setting.
+        touched = serial in self._orig_proxy or port is None
+        orig = self._orig_proxy.pop(serial, None)
+        steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", orig or ":0"))
+                 ] if touched else []
         steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
                       else ("reverse", "--remove-all")))
         if serial in self._agent_vpn:
@@ -387,7 +397,8 @@ class AndroidBackend(Backend):
                 continue
             if rc != 0:
                 failed.append(f"{label}: {out.strip()[-120:]}")
-        self._dev(serial, "shell", "settings", "delete", "global", "http_proxy")
+        if touched and orig is None:
+            self._dev(serial, "shell", "settings", "delete", "global", "http_proxy")
         return failed
 
     def reconcile_traffic(self, serial: str) -> bool:
