@@ -113,7 +113,36 @@ class VerdictTests(unittest.TestCase):
     def test_summarize(self):
         self.assertEqual(correlate.summarize([{"verdict": "CONFIRMED"}, {"verdict": "INCONCLUSIVE"},
                                               {"verdict": "CONFIRMED"}]),
-                         {"CONFIRMED": 2, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 1})
+                         {"CONFIRMED": 2, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 1})
+
+
+class RefutedTests(unittest.TestCase):
+    ABSENT = "MASTG-TEST-0324b"
+
+    def probe(self, *rules):
+        return {"id": "android.detect.root-frida", "rules": [self.ABSENT], "verdict": list(rules)}
+
+    def test_an_event_contradicting_an_absence_finding_refutes_it(self):
+        p = self.probe({"when": {"kind": "detect.root"}, "rule": self.ABSENT, "result": "REFUTED", "confidence": "MEDIUM"})
+        out = correlate.evaluate({"mode": "manual", "state": "done"}, [p], [ev(7, kind="detect.root")], 120)
+        self.assertEqual((out[0]["verdict"], out[0]["confidence"], out[0]["evidence"]), ("REFUTED", "MEDIUM", [7]))
+        self.assertIsNone(out[0]["severity"])
+        self.assertIn("contradicts", out[0]["reason"])
+
+    def test_silence_never_refutes(self):
+        p = self.probe({"when": {"kind": "detect.root"}, "rule": self.ABSENT, "result": "REFUTED", "confidence": "HIGH"})
+        out = correlate.evaluate({"mode": "guided", "state": "done"}, [p], [], 600)
+        self.assertEqual(out[0]["verdict"], "INCONCLUSIVE")
+
+    def test_evidence_both_ways_is_inconclusive(self):
+        p = self.probe({"when": {"kind": "detect.root"}, "rule": self.ABSENT, "result": "REFUTED", "confidence": "MEDIUM"},
+                       {"when": {"kind": "x.absent"}, "rule": self.ABSENT, "result": "CONFIRMED", "confidence": "HIGH"})
+        out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                 [ev(1, kind="detect.root"), ev(2, kind="x.absent")], 120)
+        self.assertEqual((out[0]["verdict"], out[0]["evidence"]), ("INCONCLUSIVE", [1, 2]))
+
+    def test_summary_counts_refuted(self):
+        self.assertEqual(correlate.summarize([{"verdict": "REFUTED"}])["REFUTED"], 1)
 
 
 class ShippedProbeTests(unittest.TestCase):
@@ -121,14 +150,17 @@ class ShippedProbeTests(unittest.TestCase):
         from web.app.dynamic import probes
         m = probes.load_catalog(strict=True)["android.detect.root-frida"].manifest
         p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
-        for kind, expected in [("detect.root", "CONFIRMED"), ("detect.frida", "INCONCLUSIVE")]:
+        for kind, present, absent in [("detect.root", "CONFIRMED", "REFUTED"),
+                                      ("detect.frida", "INCONCLUSIVE", "INCONCLUSIVE")]:
             with self.subTest(kind=kind):
                 out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
                                          [{"seq": 4, "kind": kind, "data": {"path": "/system/xbin/su"}}], 120)
-                got = {v["rule_id"]: v for v in out}["MASTG-TEST-0324"]
-                self.assertEqual(got["verdict"], expected)
-                if expected == "CONFIRMED":
-                    self.assertEqual((got["confidence"], got["severity"], got["evidence"]), ("MEDIUM", "LOW", [4]))
+                got = {v["rule_id"]: v for v in out}
+                # One root check: "References to Root Detection" is confirmed, "Root Detection Absent" refuted.
+                self.assertEqual((got["MASTG-TEST-0324"]["verdict"], got["MASTG-TEST-0324b"]["verdict"]), (present, absent))
+                if present == "CONFIRMED":
+                    self.assertEqual((got["MASTG-TEST-0324"]["confidence"], got["MASTG-TEST-0324"]["severity"],
+                                      got["MASTG-TEST-0324"]["evidence"]), ("MEDIUM", "INFO", [4]))
 
     def test_crypto_probe_maps_algorithms_to_0221_and_modes_to_0232_like_the_static_catalog(self):
         from web.app.dynamic import probes

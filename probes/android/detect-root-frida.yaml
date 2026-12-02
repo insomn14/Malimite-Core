@@ -6,7 +6,7 @@ category: ROOT_DETECTION
 phase: ENVIRONMENT
 intrusiveness: passive
 tests:
-  rules: [MASTG-TEST-0324]
+  rules: [MASTG-TEST-0324, MASTG-TEST-0324b]
   assessment_controls: [ASSESS-ROOT-DETECTION, ASSESS-FRIDA-DETECTION]
 script: detect-root-frida.js
 params:
@@ -15,9 +15,16 @@ emits: [detect.root, detect.frida]
 requires: {frida: ">=16"}
 verdict:
   # The app (or a library in it) looked for root artifacts at runtime: its root detection is real, not only a
-  # string in the code. MEDIUM, since a third-party SDK can make the same check. LOW severity: it is a control.
+  # string in the code. MEDIUM, since a third-party SDK can make the same check. INFO, as in the static
+  # catalog: root detection is a control, not a weakness.
   - when: {kind: detect.root}
     rule: MASTG-TEST-0324
     result: CONFIRMED
     confidence: MEDIUM
-    severity: LOW
+    severity: INFO
+  # MASTG-TEST-0324b says no root detection was found in the code. A runtime root check shows there is some, so
+  # the same event refutes it. Silence never confirms the absence.
+  - when: {kind: detect.root}
+    rule: MASTG-TEST-0324b
+    result: REFUTED
+    confidence: MEDIUM

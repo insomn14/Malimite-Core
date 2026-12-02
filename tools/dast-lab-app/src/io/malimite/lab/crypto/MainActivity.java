@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.util.Base64;
 import android.widget.TextView;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 
 import javax.crypto.Cipher;
@@ -30,6 +31,10 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             view.setText("crypto failed: " + e);
         }
+        // A root check whose path is assembled at runtime, as obfuscated apps do: the static scan finds no root
+        // detection (MASTG-TEST-0324b), while a session sees the check and refutes that finding.
+        boolean rooted = new File(String.join("/", "", "system", "xbin", "su")).exists();
+        view.append("\nroot check: " + (rooted ? "rooted" : "not rooted"));
         setContentView(view);
     }
 }

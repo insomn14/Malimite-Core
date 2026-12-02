@@ -4,6 +4,9 @@ Dynamic evidence can prove that something happened. It can almost never prove th
 So this module is deliberately asymmetric:
 
   CONFIRMED       an event matched a probe's `when` condition. Always carries evidence (event seqs).
+  REFUTED         an event showed the opposite of what the finding states, for a finding that claims an absence
+                  (MASTG-TEST-0324b "Root Detection Absent" against a runtime root check). Positive evidence
+                  only, like CONFIRMED: silence never refutes. If one rule has both, the verdict is INCONCLUSIVE.
   NOT_REPRODUCED  only when a rule says so AND the session established coverage, which needs a guided or
                   automated session. A manual session can never produce it.
   INCONCLUSIVE    the probe ran but nothing decided the rule, the app detected Frida, or the probe failed.
@@ -107,20 +110,29 @@ def evaluate(session: dict[str, Any], probes: list[dict[str, Any]], events: list
 
     out: list[dict[str, Any]] = []
     for rule_id in sorted(by_rule):
-        decided: dict[str, Any] | None = None
+        # The strongest event-backed candidate per outcome; events can confirm a finding or refute it.
+        best: dict[str, dict[str, Any]] = {}
         for probe in by_rule[rule_id]:
             for vr in probe.get("verdict", []):
-                if vr["rule"] != rule_id:
+                if vr["rule"] != rule_id or vr["result"] not in ("CONFIRMED", "REFUTED"):
                     continue
-                if vr["result"] == "CONFIRMED":
-                    hits = [e for e in events if event_matches(vr["when"], e)]
-                    if hits:
-                        cand = {"verdict": "CONFIRMED", "confidence": vr["confidence"], "probe_id": probe["id"],
-                                "severity": vr.get("severity"),
-                                "evidence": [e["seq"] for e in hits[:MAX_EVIDENCE]],
-                                "reason": f"{len(hits)} event(s) matched the probe's condition"}
-                        if decided is None or _CONF[cand["confidence"]] > _CONF[decided["confidence"]]:
-                            decided = cand
+                hits = [e for e in events if event_matches(vr["when"], e)]
+                if not hits:
+                    continue
+                cand = {"verdict": vr["result"], "confidence": vr["confidence"], "probe_id": probe["id"],
+                        "severity": vr.get("severity") if vr["result"] == "CONFIRMED" else None,
+                        "evidence": [e["seq"] for e in hits[:MAX_EVIDENCE]],
+                        "reason": f"{len(hits)} event(s) matched the probe's condition"
+                                  + ("" if vr["result"] == "CONFIRMED" else ", which contradicts this finding")}
+                held = best.get(vr["result"])
+                if held is None or _CONF[cand["confidence"]] > _CONF[held["confidence"]]:
+                    best[vr["result"]] = cand
+        if len(best) == 2:
+            seqs = sorted(set(best["CONFIRMED"]["evidence"]) | set(best["REFUTED"]["evidence"]))[:MAX_EVIDENCE]
+            decided = _inc(best["CONFIRMED"]["probe_id"],
+                           "Runtime evidence both supports and contradicts this finding.", seqs)
+        else:
+            decided = next(iter(best.values()), None)
         if decided is None:
             decided = _undecided(rule_id, by_rule[rule_id], events, duration_s, mode, errored,
                                  instrumentation_seen, runtime_errors)
@@ -141,8 +153,8 @@ def _undecided(rule_id, probes, events, duration_s, mode, errored, instrumentati
                     [e["seq"] for e in runtime_errors[:MAX_EVIDENCE]])
     for probe in probes:
         for vr in probe.get("verdict", []):
-            if vr["rule"] != rule_id or vr["result"] == "CONFIRMED":
-                continue
+            if vr["rule"] != rule_id or vr["result"] in ("CONFIRMED", "REFUTED"):
+                continue  # event-backed outcomes were decided above
             if not session_conditions_hold(vr["when"], events, duration_s):
                 continue
             if vr["result"] == "NOT_REPRODUCED":
@@ -163,7 +175,7 @@ def _inc(probe_id: str, reason: str, evidence: list[int] | None = None) -> dict[
 
 
 def summarize(verdicts: list[dict[str, Any]]) -> dict[str, int]:
-    counts = {"CONFIRMED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0}
+    counts = {"CONFIRMED": 0, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0}
     for v in verdicts:
         counts[v["verdict"]] += 1
     return counts

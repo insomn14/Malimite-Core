@@ -207,6 +207,7 @@ re-renders the report. `GET /verdicts` lists the stored verdicts.
 | verdict | meaning |
 |---|---|
 | `CONFIRMED` | an event matched a probe condition; evidence is the event numbers |
+| `REFUTED` | an event contradicted a finding that claims an absence (ADR-014); evidence is the event numbers |
 | `NOT_REPRODUCED` | only from a guided or automated session with coverage; never proof of safety |
 | `INCONCLUSIVE` | probe ran but nothing decided the rule, the app detected Frida, a probe errored, or the session errored |
 | (none) | `NOT_TESTED`: no probe was selected for the rule |

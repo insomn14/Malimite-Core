@@ -123,6 +123,7 @@ td.c,th.c{text-align:center}
 .vd{display:inline-block;padding:1px 8px;border-radius:5px;font-size:11px;font-weight:700;border:1px solid var(--line)}
 .vd.CONFIRMED{color:#b91c1c;border-color:#b91c1c}
 .vd.NOT_REPRODUCED,.vd.INCONCLUSIVE{color:var(--muted)}
+.vd.REFUTED{color:#0f5132;border-color:#198754}
 /* stat cards */
 .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:8px 0 18px}
 @media (max-width:700px){.stats{grid-template-columns:repeat(3,1fr)}}
@@ -247,7 +248,7 @@ const L = {
   llmNote:["Temuan ini dihasilkan analisis berbasis LLM dan perlu diverifikasi manual sebelum ditindaklanjuti.","This finding was produced by LLM-assisted analysis and requires manual verification before action."],
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
-  dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED bukan bukti bahwa perilaku itu tidak dapat terjadi.","Observed runtime behavior. Any verdict other than CONFIRMED is not proof that the behavior cannot occur."],
+  dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
   verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
