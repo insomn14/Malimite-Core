@@ -92,7 +92,13 @@ class AndroidBackend(Backend):
         if remote.split()[:1] == [local_sha] and running:
             return
         if running:
-            self._dev(serial, "shell", "kill " + running.split()[0])
+            # Every copy, and with SIGKILL: a copy left from another version keeps running (it ignored SIGTERM on
+            # an emulator) next to the new one.
+            self._dev(serial, "shell", "kill -9 " + " ".join(running.split()))
+            for _ in range(20):
+                if not self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
+                    break
+                time.sleep(0.1)
         self._dev(serial, "push", str(self._frida_server), REMOTE_FRIDA, timeout=300)
         self._dev(serial, "shell", f"chmod 755 {REMOTE_FRIDA}")
         self._dev(serial, "shell", f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{REMOTE_FRIDA_PORT} >/dev/null 2>&1 &)'")
