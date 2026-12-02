@@ -146,3 +146,9 @@ matches the owning uid of each connection to the proxy against the app's uid (`p
 `net.http` and `net.tls.pin` event then carries `app_owned`: `true` (only the app's uid), `false` (another uid),
 or no flag (unknown: no root, uid not found, or the app and another uid were active at the same moment).
 This is a heuristic. The web side shows `false` traffic with a "system" badge and never builds findings from it.
+
+## End-to-end check
+
+`tools/dast-e2e/run.py --repo <checkout> --frida-server <frida-server-16.5.1-android-x86_64>` runs the web
+service, the runner (emulator profile above), a static scan of the lab app and two sessions against
+`emulator-5554`, then checks the verdicts, report, SARIF and device teardown. See `tools/dast-e2e/README.md`.
