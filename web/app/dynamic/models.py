@@ -255,6 +255,18 @@ class DeviceOut(BaseModel):
     label: str
     serial: str
     busy_session_id: str | None = None
+    # Preflight info from the runner's hello (PROTOCOL.md section 4). None when the runner did not report it
+    # (an older runner); a string field may also be "unknown" when the runner could not find out.
+    adb_ok: bool | None = None
+    android_version: str | None = None
+    sdk: str | None = None
+    abi: str | None = None
+    root: str | None = None                 # adb | su | none | unknown
+    frida_server: str | None = None         # running version, none, or unknown
+    frida_client: str | None = None         # the runner's frida module version, or none
+    frida_match: bool | None = None
+    frida_server_binary: str | None = None  # managed mode: the binary the runner would push
+    frida_server_binary_error: str | None = None
 
 
 class ProbeOut(BaseModel):

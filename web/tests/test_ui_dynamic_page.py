@@ -13,6 +13,7 @@ import uvicorn
 
 from web.app import main
 from web.app.config import settings
+from web.app.dynamic import runners
 from web.tests.test_ui_vulnerabilities import BROWSER, SCAN, _free_port, _scan
 
 
@@ -21,6 +22,14 @@ def _render(port: int, profile: Path, path: str) -> str:
                            f"--user-data-dir={profile}", "--virtual-time-budget=10000", "--dump-dom",
                            f"http://127.0.0.1:{port}/#/{path}"], capture_output=True, text=True, timeout=120)
     return re.sub(r"<script\b.*?</script>", "", done.stdout, flags=re.S)
+
+
+HEALTHY = {"serial": "fake-0", "label": "Fake device", "platform": "android", "adb_ok": True,
+           "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb", "frida_server": "16.5.1",
+           "frida_client": "16.5.1", "frida_match": True, "frida_server_binary": None, "frida_server_binary_error": None}
+TROUBLED = {"serial": "R5CT", "label": "Galaxy S21", "platform": "android", "adb_ok": True, "android_version": "13",
+            "sdk": "33", "abi": "arm64-v8a", "root": "none", "frida_server": "unknown", "frida_client": "17.5.2",
+            "frida_match": None}
 
 
 @unittest.skipUnless(BROWSER, "no Chrome or Chromium installed")
@@ -47,6 +56,17 @@ class DynamicPageTests(unittest.TestCase):
         cls.probes = _render(port, root / "chrome-probes", "dynamic/probes")
         cls.devices = _render(port, root / "chrome-devices", "dynamic/devices")
         cls.launcher = _render(port, root / "chrome-launcher", f"scan/{SCAN}/dynamic")
+        # A connected runner with a healthy device (the fake backend's values) and one with problems.
+        conn = runners.RunnerConn(runner_id="r-ui", label="bench", ws=None)
+        conn.devices = [dict(HEALTHY, device_id="r-ui:fake-0", runner_id="r-ui"),
+                        dict(TROUBLED, device_id="r-ui:R5CT", runner_id="r-ui"),
+                        dict(TROUBLED, serial="emu-9", device_id="r-ui:emu-9", runner_id="r-ui", root="adb-available"),
+                        dict(TROUBLED, serial="odd", device_id="r-ui:odd", runner_id="r-ui", root="constructor")]
+        runners._live["r-ui"] = conn
+        try:
+            cls.live = _render(port, root / "chrome-live", "dynamic/devices")
+        finally:
+            runners.reset_live()
 
     @classmethod
     def tearDownClass(cls):
@@ -71,6 +91,38 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
         self.assertIn("No device is connected", self.devices)
         self.assertIn("Create runner token", self.devices)
+
+    def test_devices_table_shows_reported_preflight_columns(self):
+        table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.live, re.S).group(0)
+        for header in ("Android", "ABI", "Root", "frida-server"):
+            self.assertIn(f"<th>{header}</th>", table)
+        healthy = re.search(r'<tr [^>]*data-device="r-ui:fake-0".*?</tr>', table, re.S).group(0)
+        for text in ("Android 13", "x86_64", "adbd as root", "16.5.1", "(matches)"):
+            self.assertIn(text, healthy)
+        troubled = re.search(r'<tr [^>]*data-device="r-ui:R5CT".*?</tr>', table, re.S).group(0)
+        self.assertIn("Not rooted", troubled)
+        self.assertIn("unknown", troubled)   # the running server could not be read: shown as such, not guessed
+        emu = re.search(r'<tr [^>]*data-device="r-ui:emu-9".*?</tr>', table, re.S).group(0)
+        self.assertIn("adb root available", emu)
+        odd = re.search(r'<tr [^>]*data-device="r-ui:odd".*?</tr>', table, re.S).group(0)
+        self.assertNotIn("function", odd)   # a root value like "constructor" is not looked up on the prototype
+        self.assertIn("unknown", odd)
+
+    def test_preflight_panel_marks_checks_for_the_selected_device(self):
+        panel = re.search(r'<aside [^>]*id="dyng-preflight".*?</aside>', self.live, re.S).group(0)
+        self.assertIn("Preflight · Fake device", panel)
+        self.assertEqual(re.findall(r'<li class="(ok|warn|unk)"', panel), ["ok", "ok", "ok", "ok"])  # adb, root, frida, ABI
+        self.assertIn("frida-server 16.5.1 running", panel)
+        self.assertIn("ABI x86_64", panel)
+
+    def test_token_command_is_one_line_with_every_variable_and_no_key_value(self):
+        html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+        fn = re.search(r"async function dynNewToken\(\) \{.*?\n\}", html, re.S).group(0)
+        cmd = re.search(r"const cmd = (.*?);\n", fn, re.S).group(1)
+        for var in ("MALIMITE_WEB_URL=", "MALIMITE_RUNNER_TOKEN=", "MALIMITE_FRIDA_SERVER=",
+                    "MALIMITE_API_KEY=YOUR_API_KEY"):
+            self.assertIn(var, cmd)
+        self.assertNotIn("${apiKey()}", cmd)   # the key's value is never interpolated
 
     def test_launcher_preselects_the_probes_that_verify_open_findings(self):
         checked = re.search(r'<input type="radio" name="dyn-preset" value="([a-z]+)" checked', self.launcher)

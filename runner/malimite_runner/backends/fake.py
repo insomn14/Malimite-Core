@@ -39,7 +39,11 @@ class FakeBackend(Backend):
         self.connections: dict[int, int] = {}  # what proxy_connections() reports
 
     def list_devices(self) -> list[dict[str, Any]]:
-        return [{"serial": "fake-0", "label": "Fake device", "platform": "android"}]
+        # Same fields as AndroidBackend.device_info(), with the values of the emulator profile in RUNNER.md.
+        return [{"serial": "fake-0", "label": "Fake device", "platform": "android", "adb_ok": True,
+                 "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb",
+                 "frida_server": "16.5.1", "frida_client": "16.5.1", "frida_match": True,
+                 "frida_server_binary": None, "frida_server_binary_error": None}]
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))

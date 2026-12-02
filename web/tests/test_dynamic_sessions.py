@@ -116,6 +116,29 @@ class RunnerTokenAndSocketTests(DynamicSessionTestCase):
             status = self.client.get("/api/v1/dynamic/status").json()
             self.assertTrue(status["enabled"])
             self.assertEqual(len(status["devices"]), 1)
+            # An older runner sends no preflight info: the fields are present and None.
+            self.assertIsNone(devices[0]["frida_server"])
+            self.assertIsNone(devices[0]["frida_match"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_preflight_info_from_hello_is_kept_and_wrong_types_are_dropped(self):
+        runner_id, token = self._runner()
+        info = {"adb_ok": True, "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "su",
+                "frida_server": "16.5.1", "frida_client": "17.5.2", "frida_match": False,
+                "frida_server_binary": None, "frida_server_binary_error": "x" * 1000}
+        bad = {"serial": "emu-2", "label": "Bad", "platform": "android", "root": {"x": 1}, "frida_match": "yes",
+               "abi": ["x86"], "sdk": True}
+        cm, ws = self._connect(token, devices=(dict(DEVICE, **info), bad))
+        try:
+            devices = {d["serial"]: d for d in self.client.get("/api/v1/dynamic/devices").json()}
+            got = devices[DEVICE["serial"]]
+            for key in ("adb_ok", "android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_match"):
+                self.assertEqual(got[key], info[key], key)
+            self.assertEqual(len(got["frida_server_binary_error"]), 400)
+            self.assertIsNone(devices["emu-2"]["sdk"])   # True is not turned into "True"
+            self.assertEqual((devices["emu-2"]["root"], devices["emu-2"]["frida_match"], devices["emu-2"]["abi"]),
+                             (None, None, None))
         finally:
             cm.__exit__(None, None, None)
 

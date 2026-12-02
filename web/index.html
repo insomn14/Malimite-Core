@@ -1537,6 +1537,15 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.6rem 0}
 .dyng-detail dt{color:var(--muted)}
 .dyng-detail dd{margin:0;overflow-wrap:anywhere}
+.dyng-pf{list-style:none;margin:.6rem 0 0;padding:0;display:flex;flex-direction:column;gap:.6rem;font-size:.86rem}
+.dyng-pf li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.4rem}
+.dyng-pf li .ico{margin-top:.15rem}
+.dyng-pf strong{display:block}
+.dyng-pf .d{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.dyng-pf .ok strong,.dyng-pf .ok .ico{color:var(--green)}
+.dyng-pf .warn strong,.dyng-pf .warn .ico{color:var(--medium)}
+.dyng-pf .unk .ico{color:var(--muted)}
+.dyng-warn{color:var(--medium)}
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -4664,8 +4673,14 @@ async function dynNewToken() {
   const box = document.getElementById('dyn-token');
   try {
     const t = await api('/dynamic/runners/token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label: 'runner'})});
-    const cmd = `MALIMITE_RUNNER_TOKEN=${t.token} MALIMITE_WEB_URL=${location.origin} MALIMITE_FRIDA_SERVER=/path/to/frida-server malimite-runner`;
-    box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now.</p><pre class="dyn-pre">${esc(cmd)}</pre>`;
+    // The API key is never put in the command: only its variable name, for the user to fill in.
+    const cmd = `MALIMITE_WEB_URL=${location.origin} MALIMITE_RUNNER_TOKEN=${t.token} MALIMITE_FRIDA_SERVER=/path/to/frida-servers`
+      + (apiKey() ? ' MALIMITE_API_KEY=YOUR_API_KEY' : '') + ' malimite-runner';
+    box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now and run it on the machine that has the device
+      (after <span class="mono">pip install './runner[android]'</span>).</p><pre class="dyn-pre" id="dyn-token-cmd">${esc(cmd)}</pre>
+      <p class="muted" style="margin:.35rem 0 0;font-size:.8rem">MALIMITE_FRIDA_SERVER is one frida-server binary, or a directory of release files
+      named <span class="mono">frida-server-&lt;version&gt;-android-&lt;arch&gt;</span>; the runner picks the one matching its frida module and the device ABI.
+      ${apiKey() ? 'Replace YOUR_API_KEY with this server\'s API key. ' : ''}See docs/dynamic-analysis/RUNNER.md.</p>`;
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
@@ -4733,19 +4748,73 @@ document.addEventListener('keydown', ev => {
   location.hash = '#/dynamic/' + k;
 });
 
+const dyngDevView = {sel: null};
+const DYNG_ROOT = new Map([['adb', 'adbd as root'], ['su', 'su (uid 0)'], ['adb-available', 'adb root available'], ['none', 'Not rooted']]);
+const dyngKnown = v => v != null && v !== '' && v !== 'unknown';
+const dyngVal = v => dyngKnown(v) ? esc(String(v)) : '<span class="muted">unknown</span>';
+
+function dyngFridaCell(d) {
+  if (!dyngKnown(d.frida_server)) return dyngVal(null);
+  if (d.frida_server === 'none') return '<span class="muted">not running</span>';
+  if (d.frida_match === true) return `${esc(d.frida_server)} <span class="muted">(matches)</span>`;
+  if (d.frida_match === false) return `<span class="dyng-warn">${esc(d.frida_server)} (runner ${esc(d.frida_client || '?')})</span>`;
+  return esc(d.frida_server);
+}
+
+// [state, title, detail]; state is 'ok', 'warn' or 'unk'. Only what the runner reported; nothing is inferred.
+function dyngPreflight(d) {
+  if (d.adb_ok == null) return [['unk', 'No preflight info', 'This runner is older and does not report it. Update the runner.']];
+  const out = [];
+  if (d.adb_ok === true) out.push(['ok', 'adb reachable', `${d.serial || d.device_id} · Android ${dyngKnown(d.android_version) ? d.android_version : '?'} (SDK ${dyngKnown(d.sdk) ? d.sdk : '?'})`]);
+  else out.push(['warn', 'adb did not answer', 'getprop failed or timed out, so the other checks were skipped. Check adb devices on the runner machine.']);
+  if (d.root === 'adb' || d.root === 'su') out.push(['ok', 'Root: ' + DYNG_ROOT.get(d.root), 'Managed frida-server and system CA mode can work.']);
+  else if (d.root === 'adb-available') out.push(['ok', 'Root: adb root available', 'adbd is not root right now. A session in managed mode runs adb root first, which restarts adbd and drops existing adb forwards and reverses.']);
+  else if (d.root === 'none') out.push(['warn', 'Not rooted', 'Managed frida-server and system CA mode need root. Start frida-server yourself and set MALIMITE_FRIDA_PORT, or use a rootable emulator.']);
+  else out.push(['unk', 'Root: unknown', 'The root check did not finish.']);
+  const client = dyngKnown(d.frida_client) && d.frida_client !== 'none' ? d.frida_client : null;
+  const push = d.frida_server_binary ? `the runner pushes ${d.frida_server_binary} when a session starts.` : '';
+  if (d.frida_client === 'none') out.push(['warn', 'Runner has no frida module', 'Install it on the runner machine: pip install \'./runner[android]\'.']);
+  if (d.frida_server_binary_error) out.push(['warn', 'No frida-server to push', d.frida_server_binary_error]);
+  if (d.frida_match === true) out.push(['ok', `frida-server ${d.frida_server} running`, `Matches the runner (${client}).`]);
+  else if (d.frida_match === false) out.push(push ? ['ok', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions differ; ' + push]
+    : ['warn', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions must match exactly. Replace frida-server or change the runner\'s frida module.']);
+  else if (d.frida_server === 'none') out.push(push ? ['ok', 'frida-server not running yet', 'When a session starts, ' + push]
+    : ['warn', 'No frida-server running', 'Start frida-server on the device and forward its port (MALIMITE_FRIDA_PORT), or set MALIMITE_FRIDA_SERVER.']);
+  else if (dyngKnown(d.frida_server)) out.push(['unk', `frida-server ${d.frida_server} running`, 'The runner\'s frida version is unknown, so a match cannot be checked.']);
+  else out.push(['unk', 'frida-server: unknown', push ? 'When a session starts, ' + push : 'Reading the running version needs root.']);
+  if (dyngKnown(d.abi)) out.push(['ok', 'ABI ' + d.abi, 'frida-server and native code must be built for this ABI.']);
+  else out.push(['unk', 'ABI: unknown', '']);
+  return out;
+}
+
+function dyngPreflightHtml(d) {
+  const icon = {ok: 'check', warn: 'alert', unk: 'info'};
+  const label = {ok: 'OK', warn: 'Warning', unk: 'Unknown'};
+  return `<h3 style="margin:0">Preflight · ${esc(d.label)}</h3>
+    <ul class="dyng-pf" aria-label="Preflight checks for ${escAttr(d.label)}">${dyngPreflight(d).map(([st, t, detail]) =>
+      `<li class="${st}" data-pf="${st}">${ico(icon[st])}<div><strong><span class="sr-only">${label[st]}: </span>${esc(t)}</strong>${detail ? `<div class="d">${esc(detail)}</div>` : ''}</div></li>`).join('')}</ul>
+    <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
+}
+
 function dyngDevices(view, status) {
   const ready = status.devices.filter(d => !d.busy_session_id).length;
   const busy = status.devices.length - ready;
   const connected = status.runners.filter(r => r.connected);
+  const st = dyngDevView;
+  if (!status.devices.some(d => d.device_id === st.sel)) st.sel = status.devices[0]?.device_id || null;
   const rows = status.devices.map(d => `
-    <tr>
+    <tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
       <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}</div></td>
-      <td>${esc(d.platform)}</td>
+      <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
+      <td class="mono">${dyngVal(d.abi)}</td>
+      <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
+      <td>${dyngFridaCell(d)}</td>
       <td>${esc(d.runner_label || '')}</td>
       <td>${d.busy_session_id
         ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
         : '<span class="badge badge-done">Ready</span>'}</td>
     </tr>`).join('');
+  const sel = status.devices.find(d => d.device_id === st.sel);
   view.innerHTML = `
     <div class="dyng-tiles">
       <div class="dyng-tile"><div class="k">Runner</div>
@@ -4758,19 +4827,32 @@ function dyngDevices(view, status) {
         <div class="v">${busy}</div>
         <div class="s">one per device</div></div>
     </div>
-    <div class="card">
+    <div class="${sel ? 'dyng-split' : ''}">
+    <div class="card" style="min-width:0">
       <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
         <h3 style="margin:0">Devices</h3><span class="dyn-spacer" style="flex:1"></span>
         <button type="button" class="btn btn-ghost btn-sm" onclick="router()">${ico('refresh')} Refresh</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="dynNewToken()">Create runner token</button>
       </div>
       <div id="dyn-token"></div>
-      ${status.devices.length ? `<div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table">
-        <thead><tr><th>Device</th><th>Platform</th><th>Runner</th><th>State</th></tr></thead>
+      ${status.devices.length ? `<div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table" id="dyng-devices">
+        <thead><tr><th>Device</th><th>Android</th><th>ABI</th><th>Root</th><th>frida-server</th><th>Runner</th><th>State</th></tr></thead>
         <tbody>${rows}</tbody></table></div>`
         : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
       <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
+    </div>
+    ${sel ? `<aside class="card" id="dyng-preflight" aria-live="polite" style="margin:0">${dyngPreflightHtml(sel)}</aside>` : ''}
     </div>`;
+  const table = view.querySelector('#dyng-devices');
+  if (!table) return;
+  const pick = tr => {
+    if (!tr) return;
+    st.sel = tr.dataset.device;
+    dyngDevices(view, status);
+    view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
+  };
+  table.addEventListener('click', ev => pick(ev.target.closest('tr[data-device]')));
+  table.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('tr[data-device]')); } });
 }
 
 function dyngProbes(view, probes) {

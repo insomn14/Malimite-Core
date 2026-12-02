@@ -16,9 +16,23 @@ Two ways to provide frida-server:
 - **External (recommended for real devices):** you start frida-server yourself on a port of your
   choice and forward it: `adb forward tcp:4321 tcp:4321`. Set `MALIMITE_FRIDA_PORT=4321`. The
   runner does not push, start, forward, or remove anything. It also does not need `adb root`.
-- **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary.
-  The runner runs `adb root`, pushes the binary, starts it on device port 27042, and manages the
-  forward. This needs adbd running as root.
+- **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary,
+  or to a directory of frida-server release files (see below). The runner runs `adb root`, pushes the
+  binary, starts it on device port 27042, and manages the forward. This needs adbd running as root.
+
+### A directory of frida-server binaries
+
+`MALIMITE_FRIDA_SERVER` may point to a directory instead of one file. Name the files as on the Frida
+releases page, extracted with `xz -d`:
+
+    ~/frida-servers/frida-server-16.5.1-android-x86_64
+    ~/frida-servers/frida-server-17.5.2-android-arm64
+
+For each device the runner picks `frida-server-<version>-android-<arch>`, where `<version>` is its own
+`frida` module version and `<arch>` comes from the device ABI (`arm64-v8a` → `arm64`, `armeabi-v7a` →
+`arm`, `x86_64`, `x86`). When that file is missing, the session fails with an error that names the
+missing file and lists what the directory has. A single file is used as is, without a version or ABI
+check, as before.
 
 In external mode, use one device per runner: the forward is for one port.
 
@@ -29,7 +43,7 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
 | `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
-| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server 17.5.2 binary for the device architecture. |
+| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
 ### Java bridge (Frida 17)
@@ -55,6 +69,12 @@ Frida 17 session without the bundle, and says so in the session error.
     cd runner
     PYTHONPATH=$PWD MALIMITE_RUNNER_TOKEN=... MALIMITE_WEB_URL=http://127.0.0.1:7070 \
       MALIMITE_FRIDA_SERVER=/path/to/frida-server-16.5.1-android-x86_64 python3 -m malimite_runner -v
+
+Or, after `pip install './runner[android]'`, the one line that **Create runner token** prints on the
+Dynamic › Devices page (it fills in the URL and the token; set the frida-server path, and replace
+`YOUR_API_KEY` when the server has an API key):
+
+    MALIMITE_WEB_URL=http://127.0.0.1:7070 MALIMITE_RUNNER_TOKEN=... MALIMITE_FRIDA_SERVER=/path/to/frida-servers malimite-runner
 
 Add `--fake FIXTURE` to replay a recorded event file instead of driving a device. That mode needs
 no Frida and no device, and is what the contract tests use.
@@ -83,10 +103,30 @@ When the binary changes, the runner stops every running `malimite-frida-server` 
 for them to exit before it pushes and starts the new one. A copy from another version ignored SIGTERM
 on the emulator and kept running next to the new one, so a plain `kill` of the first pid was not enough.
 
+## Device preflight
+
+When the runner lists devices it gathers, with short read-only adb calls (5 s each, 20 s per device
+in total, up to four devices in parallel): Android version and SDK (`getprop`), ABI
+(`ro.product.cpu.abi`), root (`adb shell id` or `su -c id` giving uid 0; `adb-available` when neither
+does but the build is debuggable and not a `user` build), the version of a running frida-server
+(`/proc/<pid>/exe --version`, which needs root), and whether it equals the runner's `frida` module. In
+managed mode it also reports which frida-server file it would push, or why none fits. Listing never
+runs `adb root`, since restarting adbd drops every adb forward and reverse on the device; a managed
+session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
+`hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
+check again. A check that fails or times out is reported as `unknown`, and the remaining checks on that
+device are skipped. `su -c id` is asked once per device and its answer kept until the next session starts,
+since a root manager without a shell grant may prompt on every call. In external mode the runner never
+runs `adb root`, also not for traffic capture: root steps there use adbd's own root or `su`.
+
+The Dynamic › Devices page shows these as columns, and a preflight list for the selected device with
+a mark per check (ok, warning, or unknown). The fake backend (`--fake`) reports the values of the
+emulator profile above, so the page can be tried without a device.
+
 ## What the runner does for a session
 
 1. Downloads the scan's APK from the web service and checks its SHA-256.
-2. Runs `adb root`, makes sure frida-server runs on the device (pushes it to
+2. Runs `adb root`, picks the frida-server for the device (see above), makes sure it runs on the device (pushes it to
    `/data/local/tmp/malimite-frida-server` and starts it on port 27042, replacing an old copy when
    the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t`.
 3. Verifies every probe's pinned hash, then spawns the app under Frida, attaches, loads one

@@ -21,6 +21,15 @@ class FakeBackendTests(unittest.TestCase):
         devices = FakeBackend(FIXTURE).list_devices()
         self.assertEqual(devices[0]["serial"], "fake-0")
 
+    def test_fake_device_reports_the_same_preflight_fields_as_android(self):
+        from unittest.mock import patch
+        from malimite_runner.backends.android import AndroidBackend
+        with patch.object(AndroidBackend, "_dev", lambda *a, **k: (1, "")):
+            real = AndroidBackend()._probe_device("x")
+        fake = FakeBackend(FIXTURE).list_devices()[0]
+        self.assertLessEqual(set(real), set(fake))
+        self.assertEqual((fake["frida_server"], fake["frida_match"], fake["root"]), ("16.5.1", True, "adb"))
+
     def test_rejects_non_increasing_seq(self):
         lines = [
             {"schema_version": 1, "session_id": "f", "seq": 5, "ts_ms": 1, "source": "runner", "kind": "runner.progress"},
