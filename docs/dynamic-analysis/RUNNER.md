@@ -19,6 +19,9 @@ Two ways to provide frida-server:
 - **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary,
   or to a directory of frida-server release files (see below). The runner runs `adb root`, pushes the
   binary, starts it on device port 27042, and manages the forward. This needs adbd running as root.
+- **Managed, from Malimite Agent:** leave both variables unset and install a Malimite Agent build that bundles
+  frida-server (see [Malimite Agent](#malimite-agent-per-app-traffic-no-root)). When the bundled version equals
+  the runner's `frida` module, the runner uses it as in managed mode. Nothing has to be downloaded.
 
 ### A directory of frida-server binaries
 
@@ -43,7 +46,7 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
 | `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
-| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). |
+| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). Unset: the frida-server bundled in Malimite Agent, when its version matches. |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
 ### Java bridge (Frida 17)
@@ -110,7 +113,9 @@ in total, up to four devices in parallel): Android version and SDK (`getprop`), 
 (`ro.product.cpu.abi`), root (`adb shell id` or `su -c id` giving uid 0; `adb-available` when neither
 does but the build is debuggable and not a `user` build), the version of a running frida-server
 (`/proc/<pid>/exe --version`, which needs root), and whether it equals the runner's `frida` module. In
-managed mode it also reports which frida-server file it would push, or why none fits. Listing never
+managed mode it also reports which frida-server file it would push, or why none fits; without
+`MALIMITE_FRIDA_SERVER` that is "frida-server 16.5.1 from Malimite Agent", or why the agent's copy cannot be used
+(no bundle, or a version that differs from the runner's `frida` module). Listing never
 runs `adb root`, since restarting adbd drops every adb forward and reverse on the device; a managed
 session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
 `hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
@@ -141,7 +146,8 @@ emulator profile above, so the page can be tried without a device.
 - The device must be rooted, as above. Root detection inside the app is observed, not bypassed.
   Apps that check for root and exit will end their session with `error: detached: process-terminated`.
   The events before the exit are kept.
-- The frida-server binary is not downloaded automatically. Put the right version on disk yourself.
+- The frida-server binary is not downloaded automatically. Put the right version on disk yourself, or use a
+  Malimite Agent build that bundles it.
 - Pause drops events on the runner and reports the count when the session resumes
   (`runner.dropped`, reason `paused`). The app itself keeps running.
 - Only `.apk` scans. XAPK bundles and iOS are not supported yet.
@@ -190,6 +196,21 @@ The `runner.traffic` event says which path was used.
 Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. A paired agent reports its VPN and CA state,
 listed under **Paired agents**. Apps that ignore the system proxy (Flutter, some native stacks) are not captured
 through the agent yet.
+
+### frida-server from the agent
+
+A Malimite Agent build made with `-PfridaServerDir=<dir>` carries frida-server for each ABI in `<dir>` and reports
+it in its status line as `frida: {abi, version, path}`. When `MALIMITE_FRIDA_SERVER` and `MALIMITE_FRIDA_PORT` are
+unset and that version equals the runner's `frida` module, prepare copies the binary from the agent's install
+directory (`<dir of pm path>/lib/<arch>/libfrida-server.so`; the path in the status line is not used, since any app
+can write to logcat) to `/data/local/tmp/malimite-frida-server` as root and starts it there, with the same SHA-256
+check and replacement as a pushed binary. It is copied rather than run in place so the process keeps the name the
+runner looks for and kills. Otherwise the runner logs why and behaves as before: it expects a frida-server already
+listening on device port 27042.
+
+On a rooted phone the agent can also start that copy itself with `su` (a Start button on its screen, or
+`am start -n io.malimite.agent/.ControlActivity --es cmd frida-start`). It uses the same file and port, so the runner
+keeps a copy the app started.
 
 ## Which traffic belongs to the app
 
