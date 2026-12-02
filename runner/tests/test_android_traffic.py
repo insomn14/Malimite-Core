@@ -43,6 +43,7 @@ class AgentBackend(RecordingBackend):
         super().__init__(**kw)
         self.vpn = {"active": False, "package": None, "proxy": None, "error": None}
         self.vpn_after_start = vpn_after_start
+        self.modes = ["proxy"]  # what the agent build can do; 0.1.0 reports nothing
 
     def _dev(self, serial, *args, timeout=60.0):
         flat = " ".join(args)
@@ -58,7 +59,7 @@ class AgentBackend(RecordingBackend):
             return 0, "Status: ok"
         if args[:2] == ("logcat", "-d"):
             self.calls.append(args)
-            return 0, "12-03 I MalimiteAgent: MALIMITE_AGENT " + android.json.dumps({"vpn": self.vpn})
+            return 0, "12-03 I MalimiteAgent: MALIMITE_AGENT " + android.json.dumps({"vpn": self.vpn, "modes": self.modes})
         return super()._dev(serial, *args, timeout=timeout)
 
 
@@ -82,7 +83,7 @@ class AndroidTrafficTests(unittest.TestCase):
 
     def test_teardown_tries_every_step_and_reports_failures(self):
         b = RecordingBackend(fail_on=("settings put global http_proxy :0",))
-        b._traffic_ports["emu"] = 18080
+        b._traffic_ports["emu"] = [18080]
         failed = b.teardown_traffic("emu")
         flat = b.flat()
         self.assertEqual(len(failed), 1)
@@ -206,6 +207,35 @@ class AgentTrafficTests(unittest.TestCase):
         b = AgentBackend()
         b.setup_traffic("emu", 18080, self.ca, system_ca=False)
         self.assertIn("shell settings put global http_proxy 127.0.0.1:18080", b.flat())
+
+    def test_tunnel_mode_reverses_both_ports_and_starts_the_agent_tunnel(self):
+        up = {"active": True, "package": "io.app", "proxy": "127.0.0.1:18080", "mode": "tunnel", "error": None}
+        b = AgentBackend(vpn_after_start=up)
+        b.modes = ["proxy", "tunnel"]
+        notes = b.setup_traffic("emu", 18080, self.ca, system_ca=False, package="io.app", socks_port=18081)
+        flat = b.flat()
+        self.assertIn("reverse tcp:18080 tcp:18080", flat)
+        self.assertIn("reverse tcp:18081 tcp:18081", flat)
+        start = next(c for c in flat if "cmd start" in c)
+        self.assertIn("--es mode tunnel --es socks 127.0.0.1:18081", start)
+        self.assertIn("all of io.app's TCP", notes[0])
+        b.teardown_traffic("emu")
+        self.assertIn("reverse --remove tcp:18081", b.flat())
+        self.assertNotIn("reverse --remove-all", b.flat())
+
+    def test_an_agent_without_tunnel_support_falls_back_to_proxy_mode_and_says_so(self):
+        up = {"active": True, "package": "io.app", "proxy": "127.0.0.1:18080", "error": None}
+        b = AgentBackend(vpn_after_start=up)
+        notes = b.setup_traffic("emu", 18080, self.ca, system_ca=False, package="io.app", socks_port=18081)
+        self.assertNotIn("--es mode", next(c for c in b.flat() if "cmd start" in c))
+        self.assertIn("update it", notes[0])
+
+    def test_an_agent_that_stays_in_proxy_mode_does_not_count_as_a_tunnel(self):
+        up = {"active": True, "package": "io.app", "proxy": "127.0.0.1:18080", "mode": "proxy", "error": None}
+        b = AgentBackend(vpn_after_start=up)
+        b.modes = ["proxy", "tunnel"]
+        with self.assertRaisesRegex(RuntimeError, "did not start"):
+            b.setup_traffic("emu", 18080, self.ca, system_ca=False, package="io.app", socks_port=18081)
 
     def test_reconcile_stops_a_vpn_an_earlier_runner_left_pointing_at_its_proxy(self):
         b = AgentBackend(proxy="null\n")

@@ -51,6 +51,13 @@ class ConfigTests(unittest.TestCase):
         cfg = from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_PORT": "4321"})
         self.assertEqual(cfg.frida_port, 4321)
         self.assertIsNone(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).frida_port)
+
+    def test_traffic_mode_defaults_to_proxy_and_rejects_typos(self):
+        self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).traffic_mode, "proxy")
+        self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_TRAFFIC_MODE": "Tunnel"}).traffic_mode,
+                         "tunnel")
+        with self.assertRaises(SystemExit):
+            from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_TRAFFIC_MODE": "vpn"})
         with self.assertRaises(SystemExit):
             from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_PORT": "http"})
         with self.assertRaises(SystemExit):

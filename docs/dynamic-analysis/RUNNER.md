@@ -188,8 +188,16 @@ to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left p
 The `runner.traffic` event says which path was used.
 
 Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. A paired agent reports its VPN and CA state,
-listed under **Paired agents**. Apps that ignore the system proxy (Flutter, some native stacks) are not captured
-through the agent yet.
+listed under **Paired agents**.
+
+**Tunnel mode.** By default the agent only sets the system proxy for the app, so apps that ignore it (Flutter, some
+native stacks) are not captured. Set `MALIMITE_TRAFFIC_MODE=tunnel` on the runner to capture them too: mitmdump then
+also listens as a SOCKS5 proxy (a second port, also `adb reverse`d), and the agent (0.2.0+) routes all of the app's
+IPv4 and IPv6 traffic into a packet tunnel that hands each TCP connection to that SOCKS5 port. DNS is answered
+inside the tunnel with placeholder addresses, so the proxy receives the host name and resolves it on the runner
+host. Other UDP (QUIC) is dropped, so apps fall back to TCP. Proxy-aware stacks keep using the HTTP proxy listener.
+An agent that cannot tunnel (older than 0.2.0) falls back to proxy mode and the `runner.traffic` notes say so.
+Flows from the SOCKS5 listener are marked `app_owned: true`: only the app under test is on the agent's VPN.
 
 ## Which traffic belongs to the app
 

@@ -51,7 +51,7 @@ class AndroidBackend(Backend):
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
-        self._traffic_ports: dict[str, int] = {}
+        self._traffic_ports: dict[str, list[int]] = {}
         self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
@@ -249,16 +249,25 @@ class AndroidBackend(Backend):
     # ── traffic capture (D2) ───────────────────────────────────────────────────
 
     def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool,
-                      package: str | None = None) -> list[str]:
+                      package: str | None = None, socks_port: int | None = None) -> list[str]:
         notes: list[str] = []
         try:
-            rc, out = self._dev(serial, "reverse", f"tcp:{port}", f"tcp:{port}")
-            if rc != 0:
-                raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
-            self._traffic_ports[serial] = port
+            self._traffic_ports[serial] = []
+            for p in (port, socks_port):
+                if p:
+                    rc, out = self._dev(serial, "reverse", f"tcp:{p}", f"tcp:{p}")
+                    if rc != 0:
+                        raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
+                    self._traffic_ports[serial].append(p)
             if package and self._agent_installed(serial):
-                self._agent_start(serial, port, package, ca_pem)
-                notes.append(f"only {package} is routed to the proxy, through the Malimite Agent VPN; "
+                if socks_port and "tunnel" not in ((self._agent_status(serial) or {}).get("modes") or []):
+                    notes.append("this Malimite Agent cannot tunnel all traffic; update it. Only apps that use "
+                                 "the system proxy are captured")
+                    socks_port = None
+                self._agent_start(serial, port, package, ca_pem, socks_port)
+                notes.append(f"all of {package}'s TCP traffic is tunnelled to the proxy by the Malimite Agent VPN"
+                             if socks_port else
+                             f"only {package} is routed to the proxy, through the Malimite Agent VPN; "
                              "the device-wide proxy setting is not touched")
             else:
                 rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
@@ -290,13 +299,14 @@ class AndroidBackend(Backend):
         _, out = self._dev(serial, "logcat", "-d", "-s", "MalimiteAgent:I", timeout=15)
         return agent_status_from_log(out)
 
-    def _agent_start(self, serial: str, port: int, package: str, ca_pem: Path) -> None:
+    def _agent_start(self, serial: str, port: int, package: str, ca_pem: Path, socks_port: int | None = None) -> None:
         self._agent_vpn.add(serial)  # before starting, so a half-started VPN is still stopped by teardown
         # A test device must not wait for a human to accept the VPN dialog; the session's consent covers this.
         self._dev(serial, "shell", "appops", "set", AGENT_PACKAGE, "ACTIVATE_VPN", "allow")
         ca_b64 = base64.b64encode(ca_der(ca_pem)).decode()
+        mode = ["--es", "mode", "tunnel", "--es", "socks", f"{PROXY_PREFIX}{socks_port}"] if socks_port else []
         rc, out = self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "start",
-                            "--es", "proxy", f"{PROXY_PREFIX}{port}", "--es", "package", package,
+                            "--es", "proxy", f"{PROXY_PREFIX}{port}", "--es", "package", package, *mode,
                             "--es", "ca", ca_b64, timeout=20)
         if rc != 0 or "Error" in out:
             raise RuntimeError(f"Malimite Agent did not accept the start command: {out.strip()[-200:]}")
@@ -305,7 +315,8 @@ class AndroidBackend(Backend):
         while time.monotonic() < deadline:
             status = self._agent_status(serial)
             vpn = (status or {}).get("vpn") or {}
-            if vpn.get("active") and vpn.get("package") == package and vpn.get("proxy") == f"{PROXY_PREFIX}{port}":
+            if vpn.get("active") and vpn.get("package") == package and vpn.get("proxy") == f"{PROXY_PREFIX}{port}" \
+                    and vpn.get("mode", "proxy") == ("tunnel" if socks_port else "proxy"):
                 return
             if vpn.get("error"):
                 break
@@ -367,9 +378,10 @@ class AndroidBackend(Backend):
     def teardown_traffic(self, serial: str) -> list[str]:
         failed: list[str] = []
         steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", ":0"))]
-        port = self._traffic_ports.pop(serial, None)
-        steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
-                      else ("reverse", "--remove-all")))
+        ports = self._traffic_ports.pop(serial, None)
+        if ports is None:
+            steps.append(("remove the adb reverse", ("reverse", "--remove-all")))
+        steps += [("remove the adb reverse", ("reverse", "--remove", f"tcp:{p}")) for p in ports or ()]
         if serial in self._agent_vpn:
             self._agent_vpn.discard(serial)
             steps.append(("stop the Malimite Agent VPN", ("shell", "am", "start", "-W", "-n", AGENT_CONTROL,

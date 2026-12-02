@@ -47,7 +47,8 @@ class _Session:
 class SessionManager:
     def __init__(self, backend: Backend, cfg: Config, outbox: Callable[[dict[str, Any]], None],
                  loop: asyncio.AbstractEventLoop, proxy_factory: Callable[[Path], Any] | None = None):
-        self._proxy_factory = proxy_factory or (lambda confdir: MitmProxy(confdir, mitmdump=cfg.mitmdump))
+        self._proxy_factory = proxy_factory or (lambda confdir: MitmProxy(
+            confdir, mitmdump=cfg.mitmdump, socks=cfg.traffic_mode == "tunnel"))
         self._backend = backend
         self._cfg = cfg
         self._outbox = outbox   # thread-safe enqueue of an outgoing message
@@ -134,7 +135,8 @@ class SessionManager:
         sess.proxy = proxy
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
-        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca, package)
+        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca, package,
+                                            socks_port=proxy.socks_port)
         try:
             app_uid = self._backend.app_uid(serial, package)
         except Exception:
@@ -253,7 +255,8 @@ class SessionManager:
             return
         if sess.tracker is not None and raw.get("source") == "mitm" and raw.get("kind") in ("net.http", "net.tls.pin"):
             owner = sess.tracker.owner()
-            if owner is not None:
+            # A flow from the tunnel already says it is the app's (only the app is on the agent's VPN).
+            if owner is not None and "app_owned" not in raw.get("data", {}):
                 raw.setdefault("data", {})["app_owned"] = owner
         dropped = int(raw.pop("dropped_before", 0) or 0)
         if dropped:
