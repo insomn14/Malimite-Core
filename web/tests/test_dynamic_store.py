@@ -23,6 +23,33 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mode.lower(), "wal")
             self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
 
+    async def test_version_2_store_keeps_its_verdicts_and_accepts_refuted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store.dynamic_db_path(Path(tmp))
+            old_ddl = store._DDL.replace("'CONFIRMED', 'REFUTED', ", "'CONFIRMED', ")
+            self.assertNotIn("'REFUTED'", old_ddl)
+            with sqlite3.connect(path) as conn:
+                conn.executescript(old_ddl)
+                conn.execute("INSERT INTO dyn_sessions (session_id, scan_id, state, created_at) VALUES ('s1','x','done',1)")
+                conn.execute("INSERT INTO dyn_verdicts (session_id, rule_id, verdict, confidence) "
+                             "VALUES ('s1','MASTG-TEST-0232','CONFIRMED','HIGH')")
+                conn.execute("PRAGMA user_version=2")
+            conn.close()
+            await store.ensure_dynamic_store(Path(tmp))
+            await store.ensure_dynamic_store(Path(tmp))  # the rebuild runs once
+            with sqlite3.connect(path) as conn:
+                conn.execute("INSERT INTO dyn_verdicts (session_id, rule_id, verdict, confidence) "
+                             "VALUES ('s1','MASTG-TEST-0324b','REFUTED','MEDIUM')")
+                rows = conn.execute("SELECT rule_id, verdict FROM dyn_verdicts ORDER BY id").fetchall()
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("INSERT INTO dyn_verdicts (session_id, rule_id, verdict) VALUES ('s1','r','SAFE')")
+            conn.close()
+            self.assertEqual(rows, [("MASTG-TEST-0232", "CONFIRMED"), ("MASTG-TEST-0324b", "REFUTED")])
+            self.assertEqual(version, 3)
+            self.assertNotIn("dyn_verdicts_v2", tables)
+
     async def test_event_seq_is_unique_per_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = await store.ensure_dynamic_store(Path(tmp))

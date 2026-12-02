@@ -109,10 +109,10 @@ class VerdictRule(BaseModel):
 
     when: dict[str, Any] = Field(min_length=1)
     rule: str
-    result: Literal["CONFIRMED", "NOT_REPRODUCED", "INCONCLUSIVE"]
+    result: Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
     confidence: Literal["HIGH", "MEDIUM", "LOW"]
     # Severity of the DYN- finding a CONFIRMED verdict creates. Absent: the confidence decides.
-    severity: Literal["HIGH", "MEDIUM", "LOW"] | None = None
+    severity: Literal["HIGH", "MEDIUM", "LOW", "INFO"] | None = None
 
 
 class ProbeManifest(BaseModel):

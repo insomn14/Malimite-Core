@@ -43,6 +43,9 @@ def _scan(root: Path) -> None:
                                              "dbPath": str(db)}))
     ref = json.dumps({"session_id": "abcd1234ffff", "probe_id": "android.crypto.cipher-trace", "events": [3],
                       "confidence": "HIGH", "reason": "1 event(s) matched the probe's condition"})
+    refuted = json.dumps({"session_id": "abcd1234ffff", "probe_id": "android.detect.root-frida", "events": [5],
+                          "confidence": "MEDIUM",
+                          "reason": "1 event(s) matched the probe's condition, which contradicts this finding"})
     with closing(sqlite3.connect(db)) as c:
         c.execute("""CREATE TABLE Vulnerabilities (id INTEGER PRIMARY KEY AUTOINCREMENT, RuleId TEXT, Title TEXT,
             Category TEXT, Severity TEXT, CvssScore REAL, Cwe TEXT, Description TEXT, AffectedType TEXT,
@@ -52,8 +55,10 @@ def _scan(root: Path) -> None:
                 ("MASTG-TEST-0221", "Broken algorithm", None, None, None),              # a probe covers it: NOT_TESTED
                 ("MASTG-TEST-0212", "Hardcoded key", "INCONCLUSIVE", "abcd1234ffff", None),
                 ("MASTG-TEST-9999", "No probe covers this", None, None, None),          # no dynamic state at all
-                # The opposite of MASTG-TEST-0324, which the root probe covers: a suffix is a different rule.
-                ("MASTG-TEST-0324b", "Root Detection Absent", None, None, None)]
+                # 0212 is covered by the crypto probe; 0212b (API keys in strings) is a different rule no probe names.
+                ("MASTG-TEST-0212b", "Hardcoded API Keys in Strings", None, None, None),
+                # The root probe names 0324b and refutes it when the app checks for root at runtime.
+                ("MASTG-TEST-0324b", "Root Detection Absent", "REFUTED", "abcd1234ffff", refuted)]
         for rule, title, verdict, sid, evref in rows:
             c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Category, Severity, CvssScore, AffectedName, "
                       "ExecutableName, CreatedAt, DynVerdict, DynSessionId, DynEvidenceRef) VALUES (?,?,?,?,?,?,?,1,?,?,?)",
@@ -121,7 +126,7 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         states = {rule: re.search(r'data-dyn="([^"]*)"', html).group(1) for rule, html in self.cards.items()}
         self.assertEqual(states, {"MASTG-TEST-0232": "CONFIRMED", "MASTG-TEST-0221": "NOT_TESTED",
                                   "MASTG-TEST-0212": "INCONCLUSIVE", "MASTG-TEST-9999": "",
-                                  "MASTG-TEST-0324b": ""})
+                                  "MASTG-TEST-0212b": "", "MASTG-TEST-0324b": "REFUTED"})
 
     def test_confirmed_panel_shows_the_session_and_offers_reverify(self):
         card = self.cards["MASTG-TEST-0232"]
@@ -142,13 +147,21 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-9999"])
 
     def test_a_suffixed_rule_is_not_verified_by_its_base_rules_probe(self):
-        # 0324b means root detection is absent, 0324 that it is referenced. Treating them as one rule would show
-        # runtime root checks as confirming "absent". A suffixed rule gets a panel only if a probe names it.
-        self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-0324b"])
+        # A letter suffix is a different rule, sometimes the opposite of its base (0324b "Root Detection Absent"
+        # vs 0324). It gets a panel only when a probe's manifest names it, and no probe names 0212b.
+        self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-0212b"])
+
+    def test_refuted_finding_says_the_evidence_contradicts_it_without_claiming_safety(self):
+        card = self.cards["MASTG-TEST-0324b"]
+        self.assertIn("REFUTED", card)
+        self.assertIn("Runtime evidence contradicts this finding", card)
+        self.assertIn("may be a false positive", card)
+        self.assertNotIn("Not proof that the behavior cannot occur", card)
 
     def test_verdict_filter_is_offered(self):
         self.assertIn('id="vuln-dyn"', self.dom)
         self.assertIn('value="NOT_TESTED"', self.dom)
+        self.assertIn('value="REFUTED"', self.dom)
 
 
 if __name__ == "__main__":

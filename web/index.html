@@ -1470,6 +1470,8 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .badge-dyn-inconcl{color:#92400e;border-color:#b45309}
 .badge-dyn-notrepro{color:#374151;border-color:#6b7280}
 .badge-dyn-nottested{color:#4b5563;border-style:dashed;border-color:#8b909a}
+.badge-dyn-refuted{color:#0f5132;border-color:#198754}
+.dynv-panel.is-refuted{border-color:#a3cfbb;background:#f0f8f4}
 .dynv-panel{border:1px solid var(--border);border-radius:8px;padding:.7rem .85rem;background:var(--bg)}
 .dynv-panel.is-confirmed{border-color:#fca5a5;background:#fef2f2}
 .dynv-head{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;font-size:.85rem}
@@ -4175,6 +4177,7 @@ function dynBadge(state) {
 // session has given it a verdict yet. Anything but CONFIRMED is not an all-clear.
 const DYN_VERDICT = {
   CONFIRMED:      {icon: '🎯', cls: 'badge-dyn-confirmed', line: 'Behavior observed at runtime.'},
+  REFUTED:        {icon: '⊘',  cls: 'badge-dyn-refuted',   line: 'Runtime evidence contradicts this finding.'},
   NOT_REPRODUCED: {icon: '○',  cls: 'badge-dyn-notrepro',  line: 'Not observed in a session long enough to count.'},
   INCONCLUSIVE:   {icon: '◌',  cls: 'badge-dyn-inconcl',   line: 'The session could not decide either way.'},
   NOT_TESTED:     {icon: '◌',  cls: 'badge-dyn-nottested', line: 'Never verified in a session.'},
@@ -4375,7 +4378,7 @@ async function dynFinalize(id) {
   try {
     const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/finalize`, {method: 'POST'});
     const c = r.verdict_counts || {}, n = r.network_findings || {};
-    box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>`;
+    box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.REFUTED || 0)} refuted, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>${r.report_warning ? `<div class="alert alert-warn" style="margin-top:.5rem">${esc(r.report_warning)}</div>` : ''}`;
     dynNetLoad(id);
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
@@ -8004,6 +8007,7 @@ async function tabVulnerabilities(el, id, detail) {
         ${hasDyn ? `<select id="vuln-dyn" aria-label="Filter by dynamic verdict">
           <option value="">All dynamic verdicts</option>
           <option value="CONFIRMED">Confirmed</option>
+          <option value="REFUTED">Refuted</option>
           <option value="NOT_REPRODUCED">Not reproduced</option>
           <option value="INCONCLUSIVE">Inconclusive</option>
           ${vulnDyn.available ? '<option value="NOT_TESTED">Not tested yet</option>' : ''}
@@ -8149,7 +8153,7 @@ function renderVulnCard(group, i, id) {
   const dynPanel = dynState ? `
         <div class="vuln-section">
           <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(one verdict for rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
-          <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : ''}">
+          <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : dynV === 'REFUTED' ? 'is-refuted' : ''}">
             <div class="dynv-head">
               ${dynVerdictChip(dynState)}
               <span>${esc(DYN_VERDICT[dynState]?.line || '')}</span>
@@ -8159,7 +8163,8 @@ function renderVulnCard(group, i, id) {
             </div>
             ${dynRef?.reason ? `<div class="dynv-note">${esc(dynRef.reason)}</div>` : ''}
             <div class="dynv-meta">${dynMeta}</div>
-            ${dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
+            ${dynV === 'REFUTED' ? '<div class="dynv-meta">Review it: it may be a false positive. The verdict does not change its triage.</div>'
+              : dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
           </div>
         </div>` : '';
   const locBadge = locCount > 1
