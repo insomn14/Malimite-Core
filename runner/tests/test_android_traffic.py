@@ -34,6 +34,34 @@ class RecordingBackend(AndroidBackend):
         return [" ".join(c) for c in self.calls]
 
 
+CA_PEM = "-----BEGIN CERTIFICATE-----\nAAEC\nAwQ=\n-----END CERTIFICATE-----\n"  # DER bytes 00 01 02 03 04
+
+
+class AgentBackend(RecordingBackend):
+    """A device with Malimite Agent installed. The agent reports `vpn` after a start command."""
+    def __init__(self, vpn_after_start=None, **kw):
+        super().__init__(**kw)
+        self.vpn = {"active": False, "package": None, "proxy": None, "error": None}
+        self.vpn_after_start = vpn_after_start
+
+    def _dev(self, serial, *args, timeout=60.0):
+        flat = " ".join(args)
+        if flat == f"shell pm path {android.AGENT_PACKAGE}":
+            self.calls.append(args)
+            return 0, f"package:/data/app/{android.AGENT_PACKAGE}/base.apk"
+        if "ControlActivity" in flat:
+            self.calls.append(args)
+            if "cmd start" in flat:
+                self.vpn = self.vpn_after_start
+            elif "cmd stop" in flat:
+                self.vpn = {"active": False, "package": None, "proxy": None, "error": None}
+            return 0, "Status: ok"
+        if args[:2] == ("logcat", "-d"):
+            self.calls.append(args)
+            return 0, "12-03 I MalimiteAgent: MALIMITE_AGENT " + android.json.dumps({"vpn": self.vpn})
+        return super()._dev(serial, *args, timeout=timeout)
+
+
 class AndroidTrafficTests(unittest.TestCase):
     def test_user_ca_mode_sets_proxy_and_tells_the_user_to_install_the_ca(self):
         b = RecordingBackend()
@@ -139,6 +167,55 @@ class ExternalFridaTests(unittest.TestCase):
         b._frida_server = Path("/nonexistent/frida-server")
         with self.assertRaises(RuntimeError):
             b._ensure_frida_server("S")
+
+
+class AgentTrafficTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ca = Path(tmp.name) / "ca.pem"
+        self.ca.write_text(CA_PEM)
+        from unittest.mock import patch
+        p = patch.object(android, "AGENT_WAIT", 0.2)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_installed_agent_routes_only_the_app_and_leaves_the_global_proxy_alone(self):
+        up = {"active": True, "package": "io.app", "proxy": "127.0.0.1:18080", "error": None}
+        b = AgentBackend(vpn_after_start=up)
+        notes = b.setup_traffic("emu", 18080, self.ca, system_ca=False, package="io.app")
+        flat = b.flat()
+        self.assertNotIn("shell settings put global http_proxy 127.0.0.1:18080", flat)
+        self.assertIn(f"shell appops set {android.AGENT_PACKAGE} ACTIVATE_VPN allow", flat)
+        start = next(c for c in flat if "cmd start" in c)
+        self.assertIn("--es proxy 127.0.0.1:18080 --es package io.app --es ca AAECAwQ=", start)
+        self.assertIn("only io.app", notes[0])
+        b.teardown_traffic("emu")
+        self.assertTrue(any("cmd stop" in c for c in b.flat()))
+        self.assertFalse(b.vpn["active"])
+
+    def test_agent_that_reports_an_error_fails_setup_and_is_stopped(self):
+        b = AgentBackend(vpn_after_start={"active": False, "package": None, "proxy": None,
+                                          "error": "VPN permission not granted"})
+        with self.assertRaisesRegex(RuntimeError, "VPN permission not granted"):
+            b.setup_traffic("emu", 18080, self.ca, system_ca=False, package="io.app")
+        self.assertTrue(any("cmd stop" in c for c in b.flat()))
+
+    def test_without_a_package_the_device_wide_proxy_is_used(self):
+        b = AgentBackend()
+        b.setup_traffic("emu", 18080, self.ca, system_ca=False)
+        self.assertIn("shell settings put global http_proxy 127.0.0.1:18080", b.flat())
+
+    def test_reconcile_stops_a_vpn_an_earlier_runner_left_pointing_at_its_proxy(self):
+        b = AgentBackend(proxy="null\n")
+        b.vpn = {"active": True, "package": "io.app", "proxy": "127.0.0.1:18080", "error": None}
+        self.assertTrue(b.reconcile_traffic("emu"))
+        self.assertFalse(b.vpn["active"])
+        other = AgentBackend(proxy="null\n")
+        other.vpn = {"active": True, "package": "io.app", "proxy": "10.0.0.5:8080", "error": None}
+        self.assertFalse(other.reconcile_traffic("emu"))  # not ours
+
 
 if __name__ == "__main__":
     unittest.main()

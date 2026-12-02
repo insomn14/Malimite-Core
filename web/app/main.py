@@ -102,6 +102,7 @@ app.include_router(dynamic_routes.router, dependencies=[Depends(_check_auth)])
 app.include_router(dynamic_routes.scan_router, dependencies=[Depends(_check_auth)])
 # The runner socket authenticates with its own token (dynamic/runners.py), not the API key.
 app.include_router(dynamic_routes.ws_router)
+app.include_router(dynamic_routes.agent_router)
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────

@@ -134,7 +134,7 @@ class SessionManager:
         sess.proxy = proxy
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
-        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca)
+        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca, package)
         try:
             app_uid = self._backend.app_uid(serial, package)
         except Exception:

@@ -1504,6 +1504,10 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;flex:1 1 200px;min-width:0}
 .dyn-detail{display:none;margin-top:.4rem}
 .dyn-ev.open .dyn-detail{display:block}
+.dyn-pair{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:start;margin-top:.5rem}
+.dyn-pair-qr svg{display:block;width:200px;height:200px;border-radius:6px}
+.dyn-pair-steps{margin:0;padding-left:1.2rem;font-size:.86rem;display:flex;flex-direction:column;gap:.4rem}
+@media(max-width:640px){.dyn-pair{grid-template-columns:1fr}.dyn-pair-qr svg{margin:0 auto}}
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
 .badge-dyn{border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:600}
 .badge-dyn-confirmed{color:#b91c1c;border-color:#b91c1c}
@@ -4759,7 +4763,10 @@ route('dynamic', async function(sub) {
   const want = [sub, saved].find(k => DYNG_SUBS.some(([s]) => s === k)) || 'devices';
   try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
   let status, probes;
-  try { [status, probes] = await Promise.all([api('/dynamic/status'), api('/dynamic/probes')]); }
+  try {
+    [status, probes, status.agents] = await Promise.all([api('/dynamic/status'), api('/dynamic/probes'),
+      api('/dynamic/agents').catch(() => [])]);
+  }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
   const counts = {devices: status.devices.length, probes: probes.length};
   render(`<div class="page-wrap" id="dyng-page">
@@ -4850,6 +4857,62 @@ function dyngPreflightHtml(d) {
     <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
 }
 
+// Malimite Agent (the malimite-android app). Paired agents report their VPN and CA state; a runner uses the agent
+// on the same device to route only the app under test to its proxy.
+function dyngAgentsHtml(agents) {
+  if (!agents.length) return '';
+  const ago = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
+    return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
+  const rows = agents.map(a => {
+    const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {};
+    return `<tr>
+      <td><strong>${esc(d.model || 'Android device')}</strong><div class="muted mono">${esc(a.agent_id)}</div></td>
+      <td>${d.android ? `Android ${esc(d.android)}` : dyngVal(null)}<div class="muted">agent ${esc(st.agent_version || d.agent_version || '?')}</div></td>
+      <td>${vpn.active ? `On for <span class="mono">${esc(vpn.package || '')}</span>` : vpn.error ? `<span class="dyng-warn">${esc(vpn.error)}</span>` : 'Off'}</td>
+      <td>${ca.trust ? `Trusted (${esc(ca.trust)})` : ca.present ? '<span class="dyng-warn">Received, not trusted</span>' : '<span class="muted">Not received yet</span>'}</td>
+      <td>${esc(ago(a.last_seen))}</td>
+      <td><button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(a.agent_id)}')">Unpair</button></td>
+    </tr>`;
+  }).join('');
+  return `<h3 style="margin:1.25rem 0 0">Paired agents</h3>
+    <div class="dyn-table-wrap" style="margin-top:.5rem"><table class="dyn-table" id="dyng-agents">
+      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>Proxy CA</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
+
+async function dynPairAgent() {
+  let p;
+  try {
+    p = await api('/dynamic/agents/pairing', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: [location.origin]})});
+  } catch (e) { uiAlert(e.message, 'Pairing failed'); return; }
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const port = location.port || (location.protocol === 'https:' ? '443' : '80');
+  await uiDialog({title: 'Pair a device', icon: 'plug', alert: true, confirmLabel: 'Done', wide: true, html: `
+    <div class="dyn-pair">
+      <div class="dyn-pair-qr">${p.qr_svg}</div>
+      <ol class="dyn-pair-steps">
+        <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
+        ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
+          <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
+        <li>Scan the code with the device, or open the link on it. Over USB:
+          <pre class="dyn-pre">adb shell am start -a android.intent.action.VIEW -d '${esc(p.link)}'</pre></li>
+        <li>Confirm the pairing in the app.</li>
+      </ol>
+    </div>
+    <p class="muted" style="font-size:.8rem;margin:.5rem 0 0">The code works once and expires in 10 minutes. The device then
+      reports its status here; a runner on the computer that has the device uses the agent to route only the app under
+      test to its proxy.</p>`});
+  router();
+}
+
+async function dynUnpairAgent(id) {
+  if (!await uiConfirm('The device stops reporting here. Pair it again with a new code to bring it back.',
+    {title: 'Unpair this device?', confirmLabel: 'Unpair', danger: true})) return;
+  try { await api(`/dynamic/agents/${encodeURIComponent(id)}`, {method: 'DELETE'}); router(); }
+  catch (e) { uiAlert(e.message, 'Unpair failed'); }
+}
+
 function dyngDevices(view, status) {
   const ready = status.devices.filter(d => !d.busy_session_id).length;
   const busy = status.devices.length - ready;
@@ -4886,6 +4949,7 @@ function dyngDevices(view, status) {
       <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
         <h3 style="margin:0">Devices</h3><span class="dyn-spacer" style="flex:1"></span>
         <button type="button" class="btn btn-ghost btn-sm" onclick="router()">${ico('refresh')} Refresh</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
         <button type="button" class="btn btn-outline btn-sm" onclick="dynNewToken()">Create runner token</button>
       </div>
       <div id="dyn-token"></div>
@@ -4894,6 +4958,7 @@ function dyngDevices(view, status) {
         <tbody>${rows}</tbody></table></div>`
         : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
       <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
+      ${dyngAgentsHtml(status.agents || [])}
     </div>
     ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite" style="margin:0">
       <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel)}</aside>` : ''}

@@ -257,6 +257,55 @@ class RunnerTokenOut(BaseModel):
     token: str  # shown once; only its SHA-256 is stored
 
 
+class AgentPairingIn(BaseModel):
+    """Server URLs the app should try, in order (the page's own origin first)."""
+    model_config = ConfigDict(extra="forbid")
+
+    urls: list[Annotated[str, Field(max_length=200, pattern=r"^https?://[^\s/?#]+$")]] = Field(min_length=1, max_length=4)
+
+
+class AgentDevice(BaseModel):
+    model_config = ConfigDict(extra="ignore")  # a newer app may report more; only these are kept
+
+    model: str = Field(default="", max_length=80)
+    android: str = Field(default="", max_length=20)
+    sdk: int = 0
+    abi: str = Field(default="", max_length=32)
+    agent_version: str = Field(default="", max_length=32)
+
+
+class AgentPairIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=64)
+    device: AgentDevice = Field(default_factory=AgentDevice)
+
+
+class AgentVpn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    active: bool = False
+    package: str | None = Field(default=None, max_length=200)
+    proxy: str | None = Field(default=None, max_length=80)
+    error: str | None = Field(default=None, max_length=300)
+
+
+class AgentCa(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    present: bool = False
+    trust: Literal["system", "user"] | None = None
+
+
+class AgentStatusIn(BaseModel):
+    """The app's heartbeat. Its pairing block is ignored: the token already says which agent this is."""
+    model_config = ConfigDict(extra="ignore")
+
+    vpn: AgentVpn = Field(default_factory=AgentVpn)
+    ca: AgentCa = Field(default_factory=AgentCa)
+    agent_version: str = Field(default="", max_length=32)
+
+
 class DeviceOut(BaseModel):
     device_id: str
     runner_id: str

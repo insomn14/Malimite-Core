@@ -5,6 +5,7 @@ and a frida-server binary whose version matches the Frida Python client. The bin
 per device and replaced when its SHA-256 changes. Probes run as separate Frida scripts; each one
 receives the probe's own source, and the source is hashed and compared before it is loaded.
 """
+import base64
 import json
 import logging
 import re
@@ -27,6 +28,11 @@ REMOTE_FRIDA_PORT = 27042
 TRAFFIC_DIR = "/data/local/tmp/malimite-ca"      # holds the CA store copy used for the system-CA overlay
 USER_CA_FILE = "/sdcard/Download/malimite-mitm-ca.crt"
 PROXY_PREFIX = "127.0.0.1:"
+# Malimite Agent (github.com/insomn14/malimite-android): when installed, only the app under test is routed to the
+# proxy, through the agent's per-app VPN, instead of the device-wide http_proxy setting.
+AGENT_PACKAGE = "io.malimite.agent"
+AGENT_CONTROL = f"{AGENT_PACKAGE}/.ControlActivity"
+AGENT_WAIT = 6.0
 CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
 UNKNOWN = "unknown"
 PROBE_TIMEOUT = 5.0     # per adb call while gathering device info; a device that does not answer is reported unknown
@@ -46,6 +52,7 @@ class AndroidBackend(Backend):
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
         self._traffic_ports: dict[str, int] = {}
+        self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
         self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
@@ -241,16 +248,22 @@ class AndroidBackend(Backend):
 
     # ── traffic capture (D2) ───────────────────────────────────────────────────
 
-    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool) -> list[str]:
+    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool,
+                      package: str | None = None) -> list[str]:
         notes: list[str] = []
         try:
             rc, out = self._dev(serial, "reverse", f"tcp:{port}", f"tcp:{port}")
             if rc != 0:
                 raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
             self._traffic_ports[serial] = port
-            rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
-            if rc != 0:
-                raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
+            if package and self._agent_installed(serial):
+                self._agent_start(serial, port, package, ca_pem)
+                notes.append(f"only {package} is routed to the proxy, through the Malimite Agent VPN; "
+                             "the device-wide proxy setting is not touched")
+            else:
+                rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
+                if rc != 0:
+                    raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
             if system_ca:
                 self._install_system_ca(serial, ca_pem)
                 notes.append("proxy CA installed as a system CA until the session ends")
@@ -263,6 +276,45 @@ class AndroidBackend(Backend):
             self.teardown_traffic(serial)  # never leave a half-configured device behind
             raise
         return notes
+
+    # ── Malimite Agent ─────────────────────────────────────────────────────────
+
+    def _agent_installed(self, serial: str) -> bool:
+        rc, out = self._dev(serial, "shell", "pm", "path", AGENT_PACKAGE, timeout=15)
+        return rc == 0 and "package:" in out
+
+    def _agent_status(self, serial: str) -> dict[str, Any] | None:
+        """The agent's last MALIMITE_AGENT status line, after asking it for a fresh one."""
+        self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status", timeout=15)
+        # No -t: it counts lines before the tag filter, so on a busy device the agent's lines fall outside it.
+        _, out = self._dev(serial, "logcat", "-d", "-s", "MalimiteAgent:I", timeout=15)
+        return agent_status_from_log(out)
+
+    def _agent_start(self, serial: str, port: int, package: str, ca_pem: Path) -> None:
+        self._agent_vpn.add(serial)  # before starting, so a half-started VPN is still stopped by teardown
+        # A test device must not wait for a human to accept the VPN dialog; the session's consent covers this.
+        self._dev(serial, "shell", "appops", "set", AGENT_PACKAGE, "ACTIVATE_VPN", "allow")
+        ca_b64 = base64.b64encode(ca_der(ca_pem)).decode()
+        rc, out = self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "start",
+                            "--es", "proxy", f"{PROXY_PREFIX}{port}", "--es", "package", package,
+                            "--es", "ca", ca_b64, timeout=20)
+        if rc != 0 or "Error" in out:
+            raise RuntimeError(f"Malimite Agent did not accept the start command: {out.strip()[-200:]}")
+        deadline = time.monotonic() + AGENT_WAIT
+        status = None
+        while time.monotonic() < deadline:
+            status = self._agent_status(serial)
+            vpn = (status or {}).get("vpn") or {}
+            if vpn.get("active") and vpn.get("package") == package and vpn.get("proxy") == f"{PROXY_PREFIX}{port}":
+                return
+            if vpn.get("error"):
+                break
+            time.sleep(0.5)
+        err = ((status or {}).get("vpn") or {}).get("error") or "no confirmation from the app"
+        raise RuntimeError(f"Malimite Agent VPN did not start: {err}")
+
+    def _agent_stop(self, serial: str) -> tuple[int, str]:
+        return self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "stop", timeout=20)
 
     def _root_mode(self, serial: str) -> str | None:
         """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does.
@@ -318,6 +370,10 @@ class AndroidBackend(Backend):
         port = self._traffic_ports.pop(serial, None)
         steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
                       else ("reverse", "--remove-all")))
+        if serial in self._agent_vpn:
+            self._agent_vpn.discard(serial)
+            steps.append(("stop the Malimite Agent VPN", ("shell", "am", "start", "-W", "-n", AGENT_CONTROL,
+                                                          "--es", "cmd", "stop")))
         steps.append(("remove the system CA overlay", None))
         steps.append(("remove the user CA file", ("shell", f"rm -f {USER_CA_FILE}")))
         for label, args in steps:
@@ -337,7 +393,13 @@ class AndroidBackend(Backend):
     def reconcile_traffic(self, serial: str) -> bool:
         _, proxy = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
         _, leftover = self._dev(serial, "shell", f"[ -d {TRAFFIC_DIR} ] && echo yes")
-        if proxy.strip().startswith(PROXY_PREFIX) or "yes" in leftover:
+        agent_left = False
+        if self._agent_installed(serial):
+            vpn = (self._agent_status(serial) or {}).get("vpn") or {}
+            if vpn.get("active") and str(vpn.get("proxy") or "").startswith(PROXY_PREFIX):
+                self._agent_vpn.add(serial)
+                agent_left = True
+        if proxy.strip().startswith(PROXY_PREFIX) or "yes" in leftover or agent_left:
             self.teardown_traffic(serial)
             return True
         return False
@@ -409,6 +471,24 @@ def pick_frida_server(path: Path, version: str | None, abi: str | None) -> Path:
     have = sorted(p.name for p in path.glob("frida-server-*"))
     raise RuntimeError(f"{want.name} is missing in {path} (MALIMITE_FRIDA_SERVER); it has: "
                        + (", ".join(have) or "no frida-server-* files"))
+
+
+def ca_der(ca_pem: Path) -> bytes:
+    """The DER bytes of the first certificate in a PEM file."""
+    text = ca_pem.read_text(encoding="ascii")
+    body = text.split("-----BEGIN CERTIFICATE-----", 1)[1].split("-----END CERTIFICATE-----", 1)[0]
+    return base64.b64decode("".join(body.split()))
+
+
+def agent_status_from_log(logcat: str) -> dict[str, Any] | None:
+    """The JSON of the last "MALIMITE_AGENT {...}" line, or None."""
+    for line in reversed(logcat.splitlines()):
+        if "MALIMITE_AGENT " in line:
+            try:
+                return json.loads(line.split("MALIMITE_AGENT ", 1)[1])
+            except json.JSONDecodeError:
+                return None
+    return None
 
 
 def ca_file_name(ca_pem: Path) -> str:

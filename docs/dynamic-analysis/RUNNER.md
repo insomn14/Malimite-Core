@@ -177,6 +177,20 @@ the system-CA mode. Neither is bundled or installed for you.
 | A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
 | No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |
 
+## Malimite Agent (per-app traffic, no root)
+
+When the [Malimite Agent](https://github.com/insomn14/malimite-android) app (`io.malimite.agent`) is installed on
+the device, a session with traffic capture routes **only the app under test** to the proxy, through the agent's
+per-app VPN. The device-wide `http_proxy` setting is not touched. The runner sets the `ACTIVATE_VPN` app-op so no
+consent dialog blocks the session, starts the VPN with `am start` (the agent's control activity requires
+`android.permission.DUMP`, which only the adb shell holds), hands it the session's proxy CA, and waits for the agent
+to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left pointing at `127.0.0.1` is stopped.
+The `runner.traffic` event says which path was used.
+
+Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. A paired agent reports its VPN and CA state,
+listed under **Paired agents**. Apps that ignore the system proxy (Flutter, some native stacks) are not captured
+through the agent yet.
+
 ## Which traffic belongs to the app
 
 With capture on, all of the device's HTTP(S) traffic goes through the proxy, so system services and the browser

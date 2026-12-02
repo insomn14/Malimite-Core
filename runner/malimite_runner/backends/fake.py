@@ -48,7 +48,7 @@ class FakeBackend(Backend):
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
 
-    def setup_traffic(self, serial, port, ca_pem, system_ca):
+    def setup_traffic(self, serial, port, ca_pem, system_ca, package=None):
         self.traffic_calls.append(("setup", serial, system_ca))
         if self.fail_traffic_setup:
             raise RuntimeError("fake proxy setup failed")
