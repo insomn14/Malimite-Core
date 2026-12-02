@@ -1478,6 +1478,25 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynv-head .dyn-spacer{flex:1}
 .dynv-note{font-size:.82rem;margin-top:.45rem}
 .dynv-meta{font-size:.74rem;color:var(--muted);margin-top:.4rem}
+/* Global Dynamic page: Devices and Probes */
+#dyng-page{max-width:1400px}
+#dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
+#dyng-tabs{align-self:flex-start}
+#dyng-view{display:flex;flex-direction:column;gap:1rem;min-width:0}
+.dyng-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem}
+.dyng-tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.85rem 1rem}
+.dyng-tile .k{font-size:.78rem;color:var(--muted)}
+.dyng-tile .v{font-size:1.5rem;font-weight:750;margin-top:.2rem}
+.dyng-tile .v small{font-size:.85rem;font-weight:600;color:var(--muted)}
+.dyng-tile .s{font-size:.74rem;color:var(--muted);margin-top:.15rem}
+.dyng-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:1rem;align-items:start}
+@media(max-width:900px){.dyng-split{grid-template-columns:1fr}}
+.dyng-table tr.dyng-row{cursor:pointer}
+.dyng-table tr.dyng-row:hover,.dyng-table tr.dyng-row.sel{background:#f5f6ff}
+.dyng-rules{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.74rem;line-height:1.5}
+.dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.6rem 0}
+.dyng-detail dt{color:var(--muted)}
+.dyng-detail dd{margin:0;overflow-wrap:anywhere}
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -1516,6 +1535,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
   <a class="nav-link" href="#/" data-route="home">Home</a>
   <a class="nav-link" href="#/scans" data-route="scans">Scans</a>
   <a class="nav-link" href="#/learned" data-route="learned">Learned Rules</a>
+  <a class="nav-link" href="#/dynamic" data-route="dynamic" id="nav-dynamic" hidden>Dynamic</a>
   <a class="nav-link" href="#/config" data-route="config">Config</a>
   <span class="nav-spacer"></span>
   <span class="nav-apikey">
@@ -4165,6 +4185,8 @@ const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'de
 async function loadDynamicStatus() {
   try { dynGlobal.enabled = !!(await api('/dynamic/status')).enabled; }
   catch (_) { dynGlobal.enabled = false; }
+  const link = document.getElementById('nav-dynamic');
+  if (link) link.hidden = !dynGlobal.enabled;   // the global Dynamic page exists only when the server enables it
   return dynGlobal.enabled;
 }
 function dynamicAvailable(detail) {
@@ -4396,6 +4418,178 @@ async function dynNewToken() {
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ── Global Dynamic page (#/dynamic/<sub>): devices and the probe catalog, shared by every scan.
+   Sessions belong to a scan and start from its Dynamic tab. Agents arrive with D4. */
+const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
+const DYNG_SUB_LS = 'malimite.dynSub';
+const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
+const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null};
+
+route('dynamic', async function(sub) {
+  render('<div class="page-wrap"><div class="loading"><div class="spinner"></div></div></div>');
+  if (!await loadDynamicStatus()) {
+    render(`<div class="page-wrap"><section class="panel"><div class="empty-state"><strong>Dynamic analysis is off</strong>
+      This server runs without DYNAMIC_ENABLED=true, so there are no devices or sessions.</div></section></div>`);
+    return;
+  }
+  let saved = null;
+  try { saved = localStorage.getItem(DYNG_SUB_LS); } catch (_) { /* optional */ }
+  const want = [sub, saved].find(k => DYNG_SUBS.some(([s]) => s === k)) || 'devices';
+  try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
+  let status, probes;
+  try { [status, probes] = await Promise.all([api('/dynamic/status'), api('/dynamic/probes')]); }
+  catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
+  const counts = {devices: status.devices.length, probes: probes.length};
+  render(`<div class="page-wrap" id="dyng-page">
+    <div class="page-head">
+      <div class="page-head-main">
+        <div class="page-ico">${ico('crosshair')}</div>
+        <div><h1 class="page-title">Dynamic</h1>
+          <div class="page-sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; sessions run from a scan's Dynamic tab.</div></div>
+      </div>
+    </div>
+    <div class="seg" id="dyng-tabs" role="tablist" aria-label="Dynamic sections">${DYNG_SUBS.map(([k, label], i) =>
+      `<button type="button" role="tab" id="dyng-tab-${k}" data-dyngsub="${k}" aria-controls="dyng-view" aria-selected="${k === want}"
+         tabindex="${k === want ? 0 : -1}" class="${k === want ? 'active' : ''}" aria-keyshortcuts="${i + 1}" title="${label} (${i + 1})">${label}<span class="n">${counts[k]}</span></button>`).join('')}</div>
+    <div id="dyng-view" role="tabpanel" aria-labelledby="dyng-tab-${want}"></div>
+  </div>`);
+  document.getElementById('app').classList.add('main-wide');   // the device and probe tables need the width; render() resets it
+  const page = document.getElementById('dyng-page');
+  const go = k => { location.hash = '#/dynamic/' + k; };
+  page.querySelector('#dyng-tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-dyngsub]'); if (b) go(b.dataset.dyngsub); });
+  page.querySelector('#dyng-tabs').addEventListener('keydown', ev => {   // roving tabindex: arrows/Home/End
+    const keys = DYNG_SUBS.map(s => s[0]), i = keys.indexOf(want);
+    const j = ev.key === 'ArrowRight' ? (i + 1) % keys.length : ev.key === 'ArrowLeft' ? (i + keys.length - 1) % keys.length
+      : ev.key === 'Home' ? 0 : ev.key === 'End' ? keys.length - 1 : -1;
+    if (j < 0 || j === i) return;
+    ev.preventDefault();
+    go(keys[j]);
+    requestAnimationFrame(() => document.getElementById('dyng-tab-' + keys[j])?.focus());
+  });
+  const view = page.querySelector('#dyng-view');
+  if (want === 'devices') dyngDevices(view, status); else dyngProbes(view, probes);
+});
+
+// 1, 2 … switch sub-views anywhere on the page, except while typing. Registered once; it acts only while the page is shown.
+document.addEventListener('keydown', ev => {
+  if (!document.getElementById('dyng-page') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName) || ev.target.isContentEditable) return;
+  const k = /^[1-9]$/.test(ev.key) ? DYNG_SUBS[Number(ev.key) - 1]?.[0] : null;
+  if (!k || document.getElementById('dyng-tab-' + k)?.getAttribute('aria-selected') === 'true') return;
+  ev.preventDefault();
+  location.hash = '#/dynamic/' + k;
+});
+
+function dyngDevices(view, status) {
+  const ready = status.devices.filter(d => !d.busy_session_id).length;
+  const busy = status.devices.length - ready;
+  const connected = status.runners.filter(r => r.connected);
+  const rows = status.devices.map(d => `
+    <tr>
+      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}</div></td>
+      <td>${esc(d.platform)}</td>
+      <td>${esc(d.runner_label || '')}</td>
+      <td>${d.busy_session_id
+        ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
+        : '<span class="badge badge-done">Ready</span>'}</td>
+    </tr>`).join('');
+  view.innerHTML = `
+    <div class="dyng-tiles">
+      <div class="dyng-tile"><div class="k">Runner</div>
+        <div class="v">${connected.length}<small> connected</small></div>
+        <div class="s">${connected.length ? esc(connected.map(r => r.label).join(', ')) : 'none: start one on the machine that has the device'}</div></div>
+      <div class="dyng-tile"><div class="k">Devices ready</div>
+        <div class="v">${ready}<small> of ${status.devices.length}</small></div>
+        <div class="s">${busy} busy</div></div>
+      <div class="dyng-tile"><div class="k">Active sessions</div>
+        <div class="v">${busy}</div>
+        <div class="s">one per device</div></div>
+    </div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
+        <h3 style="margin:0">Devices</h3><span class="dyn-spacer" style="flex:1"></span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="router()">${ico('refresh')} Refresh</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dynNewToken()">Create runner token</button>
+      </div>
+      <div id="dyn-token"></div>
+      ${status.devices.length ? `<div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table">
+        <thead><tr><th>Device</th><th>Platform</th><th>Runner</th><th>State</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`
+        : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
+      <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
+    </div>`;
+}
+
+function dyngProbes(view, probes) {
+  const opts = (key, all) => [...new Set(probes.map(p => p[key]))].sort()
+    .map(v => `<option value="${escAttr(v)}">${esc(v)}</option>`).join('');
+  view.innerHTML = `
+    <div class="dyng-split">
+      <div class="card">
+        <div class="toolbar">
+          <div class="search-ctl">${ico('search')}<input class="ctl" id="dyng-q" type="search" placeholder="Search name, id or rule id" aria-label="Search probes"></div>
+          <select class="ctl" id="dyng-platform" aria-label="Platform"><option value="">All platforms</option>${opts('platform')}</select>
+          <select class="ctl" id="dyng-phase" aria-label="Phase"><option value="">All phases</option>${opts('phase')}</select>
+          <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${opts('intrusiveness')}</select>
+          <span class="muted" id="dyng-count" role="status" aria-live="polite"></span>
+        </div>
+        <div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table">
+          <thead><tr><th>Probe</th><th>Phase</th><th>Platform</th><th>Intrusiveness</th><th>Rules</th></tr></thead>
+          <tbody id="dyng-rows"></tbody></table></div>
+      </div>
+      <aside class="card dyng-detail" id="dyng-detail" aria-live="polite"></aside>
+    </div>`;
+  const st = dyngProbeView;
+  for (const [id, key] of [['dyng-q', 'q'], ['dyng-platform', 'platform'], ['dyng-phase', 'phase'], ['dyng-intr', 'intr']]) {
+    const el = document.getElementById(id);
+    el.value = st[key];
+    el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { st[key] = el.value; dyngProbeRows(probes); });
+  }
+  const tbody = document.getElementById('dyng-rows');
+  const pick = tr => { if (tr) { st.sel = tr.dataset.probe; dyngProbeRows(probes); } };
+  tbody.addEventListener('click', ev => pick(ev.target.closest('tr[data-probe]')));
+  tbody.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || ev.key === ' ') { const tr = ev.target.closest('tr[data-probe]'); if (tr) { ev.preventDefault(); pick(tr); } }
+  });
+  dyngProbeRows(probes);
+}
+
+function dyngProbeRows(probes) {
+  const st = dyngProbeView, q = st.q.trim().toLowerCase();
+  const shown = probes.filter(p => (!st.platform || p.platform === st.platform) && (!st.phase || p.phase === st.phase)
+    && (!st.intr || p.intrusiveness === st.intr)
+    && (!q || [p.title, p.id, ...p.rules].some(s => String(s).toLowerCase().includes(q))));
+  if (!shown.some(p => p.id === st.sel)) st.sel = shown[0]?.id || null;
+  document.getElementById('dyng-count').textContent = `${shown.length} of ${probes.length} probes`;
+  document.getElementById('dyng-rows').innerHTML = shown.length ? shown.map(p => `
+    <tr class="dyng-row${p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${p.id === st.sel}">
+      <td><strong>${esc(p.title)}</strong><div class="muted mono">${esc(p.id)} · v${esc(p.version)}</div></td>
+      <td>${esc(p.phase)}</td>
+      <td>${esc(p.platform)}</td>
+      <td title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)}</td>
+      <td class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="muted">No probe matches.</td></tr>';
+  const p = probes.find(x => x.id === st.sel);
+  document.getElementById('dyng-detail').innerHTML = p ? `
+    <h3 style="margin:0">${esc(p.title)}</h3>
+    <div style="margin-top:.4rem;display:flex;gap:.35rem;flex-wrap:wrap">
+      <span class="badge badge-queued" title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span>
+      <span class="badge badge-queued">${esc(p.phase)}</span><span class="badge badge-queued">${esc(p.platform)}</span>
+    </div>
+    <dl>
+      <dt>ID</dt><dd class="mono">${esc(p.id)}</dd>
+      <dt>Version</dt><dd>${esc(p.version)}</dd>
+      <dt>Verifies</dt><dd class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">No rule: its events are observations only</span>'}</dd>
+      ${p.assessment_controls.length ? `<dt>Controls</dt><dd class="dyng-rules">${p.assessment_controls.map(esc).join('<br>')}</dd>` : ''}
+      <dt>Emits</dt><dd class="dyng-rules">${p.emits.map(esc).join('<br>')}</dd>
+      ${Object.keys(p.params || {}).length ? `<dt>Parameters</dt><dd>${Object.entries(p.params).map(([k, v]) =>
+        `<span class="mono">${esc(k)}</span> <span class="muted">(${esc(v.type)}, default ${esc(String(v.default))})</span>`).join('<br>')}</dd>` : ''}
+      <dt>SHA-256</dt><dd class="mono" title="${escAttr(p.sha256)}">${esc(p.sha256.slice(0, 16))}…</dd>
+    </dl>
+    <p class="muted" style="font-size:.78rem;margin:0">Observe only. The script is pinned by this hash; the runner refuses a script that does not match it.</p>`
+    : '<p class="muted">No probe selected.</p>';
 }
 
 function dynSetFilter(v) {
@@ -9949,6 +10143,7 @@ function tabDownloads(id, detail) {
 }
 
 /* ── init ── */
+loadDynamicStatus();   // shows the Dynamic nav link when the server enables it; pages do not wait for it
 router();
 </script>
 </body>
