@@ -1467,6 +1467,15 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
 .badge-dyn{border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:600}
 .badge-dyn-confirmed{color:#b91c1c;border-color:#b91c1c}
+.badge-dyn-inconcl{color:#92400e;border-color:#b45309}
+.badge-dyn-notrepro{color:#374151;border-color:#6b7280}
+.badge-dyn-nottested{color:#4b5563;border-style:dashed;border-color:#8b909a}
+.dynv-panel{border:1px solid var(--border);border-radius:8px;padding:.7rem .85rem;background:var(--bg)}
+.dynv-panel.is-confirmed{border-color:#fca5a5;background:#fef2f2}
+.dynv-head{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;font-size:.85rem}
+.dynv-head .dyn-spacer{flex:1}
+.dynv-note{font-size:.82rem;margin-top:.45rem}
+.dynv-meta{font-size:.74rem;color:var(--muted);margin-top:.4rem}
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -4162,6 +4171,26 @@ function dynamicAvailable(detail) {
 function dynBadge(state) {
   return `<span class="badge badge-${DYN_BADGE[state] || 'queued'}">${esc(state)}</span>`;
 }
+// Dynamic verdicts on findings (D3). A verdict is per rule; NOT_TESTED means a probe covers the rule but no
+// session has given it a verdict yet. Anything but CONFIRMED is not an all-clear.
+const DYN_VERDICT = {
+  CONFIRMED:      {icon: '🎯', cls: 'badge-dyn-confirmed', line: 'Behavior observed at runtime.'},
+  NOT_REPRODUCED: {icon: '○',  cls: 'badge-dyn-notrepro',  line: 'Not observed in a session long enough to count.'},
+  INCONCLUSIVE:   {icon: '◌',  cls: 'badge-dyn-inconcl',   line: 'The session could not decide either way.'},
+  NOT_TESTED:     {icon: '◌',  cls: 'badge-dyn-nottested', line: 'Never verified in a session.'},
+};
+function dynVerdictChip(verdict) {
+  const m = DYN_VERDICT[verdict] || DYN_VERDICT.INCONCLUSIVE;
+  return `<span class="badge badge-dyn ${m.cls}" title="Dynamic verdict for this rule">${m.icon} ${esc(String(verdict).replace('_', ' '))}</span>`;
+}
+function dynBaseRule(ruleId) { return String(ruleId || '').replace(/^DYN-/, ''); }
+// Filled by tabVulnerabilities: whether dynamic sessions can run for this scan, and which probes cover each rule.
+const vulnDyn = { available: false, byRule: {} };
+function verifyDynamically(scanId, ruleId) {
+  const rule = dynBaseRule(ruleId);
+  dynView.prefill = {rule, probes: (vulnDyn.byRule[rule] || []).map(p => p.id)};
+  goTab(scanId, 'dynamic');
+}
 function dynTime(ms) {
   return ms ? new Date(ms).toLocaleTimeString() : '';
 }
@@ -4183,17 +4212,23 @@ async function tabDynamic(el, id, detail) {
   const [devices, probes, sessions] = await Promise.all([
     api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`)]);
   dynView.probes = probes;
-  el.innerHTML = dynHtml(id, devices, probes, sessions, detail);
+  const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
+  dynView.prefill = null;
+  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre);
+  if (pre) {
+    document.getElementById('dyn-launch')?.scrollIntoView({block: 'start'});
+    document.getElementById('dyn-device')?.focus();
+  }
   if (dynView.sid) await dynOpenConsole(id, dynView.sid);
 }
 
-function dynHtml(id, devices, probes, sessions, detail) {
+function dynHtml(id, devices, probes, sessions, detail, pre = null) {
   const deviceOpts = devices.length
     ? devices.map(d => `<option value="${escAttr(d.device_id)}"${d.busy_session_id ? ' disabled' : ''}>${esc(d.label)} (${esc(d.runner_label)})${d.busy_session_id ? ' · busy' : ''}</option>`).join('')
     : '';
   const probeRows = probes.map(p => `
     <label class="dyn-probe">
-      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" checked onchange="dynFormCheck('${id}')">
+      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${!pre || pre.probes.includes(p.id) ? 'checked' : ''} onchange="dynFormCheck('${id}')">
       <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
       <span class="muted"> · ${esc(p.intrusiveness)} · ${esc(p.phase)}</span></span>
     </label>`).join('');
@@ -4221,8 +4256,9 @@ function dynHtml(id, devices, probes, sessions, detail) {
         ${noRunner}
         ${devices.length ? `<div class="muted">${devices.length} device(s) connected. Package: <span class="mono">${esc(detail.bundle_id || '')}</span></div>` : ''}
       </div>
-      <div class="card">
+      <div class="card" id="dyn-launch">
         <h3>Start a session</h3>
+        ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .5rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
         <p class="muted" style="margin:.25rem 0 .75rem">Runs the app on the device with passive probes. Probes observe, they do not change behavior. Nothing is sent to the app's network or changed on the device beyond installing this APK.</p>
         <div class="field"><label>Device</label>
           <select id="dyn-device" onchange="dynFormCheck('${id}')" ${devices.length ? '' : 'disabled'}>
@@ -7913,6 +7949,15 @@ async function tabVulnerabilities(el, id, detail) {
       return;
     }
 
+    // Which rules a dynamic session could verify here: only for scans that can run one, from the probe catalog.
+    vulnDyn.available = dynamicAvailable(detail);
+    vulnDyn.byRule = {};
+    if (vulnDyn.available) {
+      try { for (const p of await api('/dynamic/probes')) for (const r of p.rules || []) (vulnDyn.byRule[r] ||= []).push(p); }
+      catch (_) { vulnDyn.available = false; }
+    }
+    const hasDyn = vulnDyn.available || findings.some(f => f.dyn_verdict);
+
     const groups = groupFindingsByRule(findings);
     const counts = countUniqueIssueSeverities(groups);
     const totals = `
@@ -7953,6 +7998,13 @@ async function tabVulnerabilities(el, id, detail) {
           <option value="accepted_risk">Accepted risk only</option>
           <option value="fixed">Fixed only</option>
         </select>
+        ${hasDyn ? `<select id="vuln-dyn" aria-label="Filter by dynamic verdict">
+          <option value="">All dynamic verdicts</option>
+          <option value="CONFIRMED">Confirmed</option>
+          <option value="NOT_REPRODUCED">Not reproduced</option>
+          <option value="INCONCLUSIVE">Inconclusive</option>
+          ${vulnDyn.available ? '<option value="NOT_TESTED">Not tested yet</option>' : ''}
+        </select>` : ''}
       </div>
       <div class="vuln-prefill" id="vuln-prefill" role="status" aria-live="polite"></div>
       ${fpCount ? `<div class="alert alert-info" style="margin-bottom:.75rem">
@@ -7977,6 +8029,7 @@ async function tabVulnerabilities(el, id, detail) {
       const q   = (document.getElementById('vuln-q')?.value || '').toLowerCase();
       const sev = document.getElementById('vuln-sev')?.value || '';
       const st  = document.getElementById('vuln-status')?.value || 'all';
+      const dv  = document.getElementById('vuln-dyn')?.value || '';
       $$('#vuln-list .vuln-card').forEach(card => {
         const text    = card.dataset.search || '';
         const cardSev = card.dataset.severity || '';
@@ -7986,7 +8039,8 @@ async function tabVulnerabilities(el, id, detail) {
         const matchT  =  st === 'all'   ? true
                       : st === 'active' ? (cardSt !== 'false_positive' && cardSt !== 'fixed')
                       : cardSt === st;
-        card.style.display = (matchQ && matchS && matchT) ? '' : 'none';
+        const matchD  = !dv || card.dataset.dyn === dv;
+        card.style.display = (matchQ && matchS && matchT && matchD) ? '' : 'none';
       });
       syncPrefill($$('#vuln-list .vuln-card').filter(c => c.style.display !== 'none').length);
     };
@@ -8006,6 +8060,7 @@ async function tabVulnerabilities(el, id, detail) {
     document.getElementById('vuln-q').addEventListener('input', filterFn);
     sevSel.addEventListener('change', () => { syncTiles(); filterFn(); });
     document.getElementById('vuln-status').addEventListener('change', filterFn);
+    document.getElementById('vuln-dyn')?.addEventListener('change', filterFn);
     if (vulnPendingSev) { sevSel.value = vulnPendingSev; vulnPendingSev = null; syncTiles(); }
     if (vulnPendingQ) { prefill = vulnPendingQ; document.getElementById('vuln-q').value = vulnPendingQ; vulnPendingQ = null; }
     document.getElementById('vuln-prefill').addEventListener('click', ev => {
@@ -8073,15 +8128,37 @@ function renderVulnCard(group, i, id) {
   // Dynamic verification (D3). Information only: it never changes the finding's status or severity,
   // and anything but CONFIRMED is explicitly not an all-clear.
   const dynV = v.dyn_verdict || null;
-  const dynBadgeHtml = dynV ? `<span class="badge badge-dyn ${dynV === 'CONFIRMED' ? 'badge-dyn-confirmed' : ''}" title="Dynamic verdict from a runtime session">${dynV === 'CONFIRMED' ? '🎯' : '◌'} ${esc(dynV.replace('_', ' ').toLowerCase())}</span>` : '';
+  const dynRule = dynBaseRule(v.rule_id);
+  const dynProbes = vulnDyn.byRule[dynRule] || [];
+  // NOT_TESTED only where a probe could give a verdict; a rule no probe covers has no dynamic state at all.
+  const dynState = dynV || (vulnDyn.available && dynProbes.length ? 'NOT_TESTED' : '');
+  const dynBadgeHtml = dynV ? dynVerdictChip(dynV) : '';
   let dynRef = null;
   try { dynRef = v.dyn_evidence_ref ? JSON.parse(v.dyn_evidence_ref) : null; } catch (_) { dynRef = null; }
-  const dynStrip = dynV ? `
-    <div class="vuln-status-strip">
-      <span><span class="label">Dynamic:</span> ${esc(dynV)}${dynRef && dynRef.confidence ? ` (${esc(dynRef.confidence)} confidence)` : ''}</span>
-      ${dynRef && dynRef.reason ? `<span>· ${esc(dynRef.reason)}</span>` : ''}
-      ${dynV !== 'CONFIRMED' ? '<span>· Not proof that the behavior cannot occur.</span>' : ''}
-    </div>` : '';
+  const dynSid = dynRef?.session_id || v.dyn_session_id || '';
+  const dynMeta = dynV
+    ? [dynSid ? `Session <span class="mono">${esc(dynSid.slice(0, 8))}</span>` : '',
+       dynRef?.probe_id ? `probe <span class="mono">${esc(dynRef.probe_id)}</span>` : '',
+       dynRef?.confidence ? `${esc(dynRef.confidence)} confidence` : '',
+       dynRef?.events?.length ? `event${dynRef.events.length === 1 ? '' : 's'} ${dynRef.events.slice(0, 5).map(e => '#' + esc(String(e))).join(', ')}` : '']
+      .filter(Boolean).join(' · ')
+    : `${dynProbes.length === 1 ? 'Probe that covers' : 'Probes that cover'} this rule: ${dynProbes.map(p => esc(p.title)).join(', ')}`;
+  const dynPanel = dynState ? `
+        <div class="vuln-section">
+          <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(one verdict for rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
+          <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : ''}">
+            <div class="dynv-head">
+              ${dynVerdictChip(dynState)}
+              <span>${esc(DYN_VERDICT[dynState]?.line || '')}</span>
+              <span class="dyn-spacer"></span>
+              ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
+              ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
+            </div>
+            ${dynRef?.reason ? `<div class="dynv-note">${esc(dynRef.reason)}</div>` : ''}
+            <div class="dynv-meta">${dynMeta}</div>
+            ${dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
+          </div>
+        </div>` : '';
   const locBadge = locCount > 1
     ? `<span class="vuln-loc-count" title="${occCount} occurrence${occCount===1?'':'s'}">${locCount} locations</span>`
     : (occCount > 1 ? `<span class="vuln-loc-count">${occCount} hits</span>` : '');
@@ -8103,7 +8180,7 @@ function renderVulnCard(group, i, id) {
 
   return `
     <div class="vuln-card ${isFp?'is-fp':''} ${overridden?'is-overridden':''} ${isAiFixed?'is-ai-fixed':''} ${isAiAdded?'is-ai-added':''}"
-         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-search="${escAttr(search)}"
+         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-dyn="${escAttr(dynState)}" data-search="${escAttr(search)}"
          data-rule-id="${escAttr(v.rule_id||'')}" data-rep-id="${v.id}">
       <div class="vuln-head" onclick="toggleVuln(${i})">
         <div class="vuln-head-l">
@@ -8126,7 +8203,6 @@ function renderVulnCard(group, i, id) {
         ${overrideStrip}
         ${aiFixStrip}
         ${aiAddedStrip}
-        ${dynStrip}
         <div class="vuln-section">
           <div class="vuln-section-title">Description</div>
           <p>${esc(fieldOr(descText, 'No description provided for this finding.'))}</p>
@@ -8168,6 +8244,7 @@ function renderVulnCard(group, i, id) {
                 ? `<a href="${escAttr(v.reference_url)}" target="_blank" rel="noopener">${esc(v.reference_url)}</a>`
                 : `<span>${esc(v.reference_url)}</span>`)}</p>
         </div>
+        ${dynPanel}
         <div class="vuln-section">
           <div class="vuln-section-title" style="display:flex;justify-content:space-between;align-items:center">
             <span>✨ AI Fix <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(applies to finding #${v.id})</em></span>
