@@ -35,6 +35,9 @@ public class MainActivity extends Activity {
         // detection (MASTG-TEST-0324b), while a session sees the check and refutes that finding.
         boolean rooted = new File(String.join("/", "", "system", "xbin", "su")).exists();
         view.append("\nroot check: " + (rooted ? "rooted" : "not rooted"));
+        // A session token kept in plain SharedPreferences (MASTG-TEST-0287), not EncryptedSharedPreferences.
+        getSharedPreferences("session", MODE_PRIVATE).edit().putString("auth_token", "lab-token-0001").apply();
+        view.append("\nsession token stored in plain SharedPreferences");
         setContentView(view);
     }
 }
