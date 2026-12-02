@@ -38,6 +38,13 @@ public class MainActivity extends Activity {
         // A session token kept in plain SharedPreferences (MASTG-TEST-0287), not EncryptedSharedPreferences.
         getSharedPreferences("session", MODE_PRIVATE).edit().putString("auth_token", "lab-token-0001").apply();
         view.append("\nsession token stored in plain SharedPreferences");
+        // An export written to app-specific external storage (MASTG-TEST-0202).
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(getExternalFilesDir(null), "export.txt"))) {
+            out.write("lab export".getBytes(StandardCharsets.UTF_8));
+            view.append("\nexport written to external storage");
+        } catch (Exception e) {
+            view.append("\nexport failed: " + e);
+        }
         setContentView(view);
     }
 }

@@ -146,6 +146,20 @@ class RefutedTests(unittest.TestCase):
 
 
 class ShippedProbeTests(unittest.TestCase):
+    def test_file_probe_confirms_0202_only_for_external_storage_writes(self):
+        from web.app.dynamic import probes
+        m = probes.load_catalog(strict=True)["android.storage.file-write"].manifest
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        for path, expected in [("/storage/emulated/0/Android/data/x/files/a.txt", "CONFIRMED"),
+                               ("/sdcard/Download/export.csv", "CONFIRMED"),
+                               ("/data/user/0/x/files/a.txt", "INCONCLUSIVE"),
+                               ("/data/data/x/cache/storage/a.txt", "INCONCLUSIVE")]:
+            with self.subTest(path=path):
+                out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                         [{"seq": 6, "kind": "storage.file.write",
+                                           "data": {"path": path, "via": "FileOutputStream"}}], 120)
+                self.assertEqual(out[0]["verdict"], expected)
+
     def test_prefs_probe_confirms_0287_only_for_credential_like_keys(self):
         from web.app.dynamic import probes
         m = probes.load_catalog(strict=True)["android.storage.prefs-write"].manifest
