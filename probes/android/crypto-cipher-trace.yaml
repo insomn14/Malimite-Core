@@ -1,12 +1,15 @@
 id: android.crypto.cipher-trace
-version: 1.0.0
+version: 1.1.0
 platform: android
 title: Trace javax.crypto.Cipher usage
 category: CRYPTO
 phase: SECRETS
 intrusiveness: passive
 tests:
-  rules: [MASTG-TEST-0221, MASTG-TEST-0232, MASTG-TEST-0212]
+  # Not MASTG-TEST-0212 (hardcoded keys): at runtime a key from a constant and a key derived or loaded at run
+  # time are the same bytes handed to the same API, so no event in one session could decide it. Listing it
+  # would offer "Verify dynamically" for a rule that always ends INCONCLUSIVE.
+  rules: [MASTG-TEST-0221, MASTG-TEST-0232]
   assessment_controls: [ASSESS-KEYSTORE]
 script: crypto-cipher-trace.js
 params:

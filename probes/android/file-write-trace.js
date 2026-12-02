@@ -1,12 +1,35 @@
-// android.storage.file-write: log FileOutputStream constructions (files opened for writing).
+// android.storage.file-write: log files opened for writing through any FileOutputStream(String|File[, append]).
+// Java constructors delegate (FileOutputStream(String) calls this(File, boolean)), so a per-thread depth counter
+// lets the outermost hooked constructor emit once and keeps the nested ones quiet.
 Java.perform(function () {
   var FOS = Java.use('java.io.FileOutputStream');
-  FOS.$init.overload('java.lang.String').implementation = function (path) {
-    Malimite.emit('storage.file.write', { path: String(path), via: 'FileOutputStream' });
-    return this.$init(path);
-  };
-  FOS.$init.overload('java.io.File').implementation = function (file) {
-    Malimite.emit('storage.file.write', { path: String(file.getAbsolutePath()), via: 'FileOutputStream' });
-    return this.$init(file);
-  };
+  var depth = {};
+  function hook(types, pathOf) {
+    var ov = FOS.$init.overload.apply(FOS.$init, types);
+    ov.implementation = function () {
+      var tid = Process.getCurrentThreadId();
+      if (!depth[tid]) {
+        var target = arguments[0];
+        Malimite.emit('storage.file.write', {
+          path: target === null ? null : pathOf(target),
+          append: types.length === 2 ? Boolean(arguments[1]) : false,
+          via: 'FileOutputStream'
+        });
+      }
+      depth[tid] = (depth[tid] || 0) + 1;
+      try {
+        return ov.apply(this, arguments);
+      } finally {
+        if (--depth[tid] === 0) {
+          delete depth[tid];
+        }
+      }
+    };
+  }
+  function str(p) { return String(p); }
+  function abs(f) { return String(f.getAbsolutePath()); }
+  hook(['java.lang.String'], str);
+  hook(['java.lang.String', 'boolean'], str);
+  hook(['java.io.File'], abs);
+  hook(['java.io.File', 'boolean'], abs);
 });

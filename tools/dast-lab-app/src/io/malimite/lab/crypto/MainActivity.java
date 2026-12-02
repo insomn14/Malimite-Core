@@ -14,6 +14,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * Each launch encrypts once with ECB mode and a hardcoded key, both on purpose (MASTG-TEST-0221 and
  * MASTG-TEST-0212), so the static scan has a finding and a dynamic session can confirm it at runtime.
+ * The hardcoded key is for the static scan only: no probe claims 0212, since runtime cannot tell a constant key apart.
  * No root or Frida detection and no network, so nothing stops the code path from running.
  */
 public class MainActivity extends Activity {
@@ -44,6 +45,15 @@ public class MainActivity extends Activity {
             view.append("\nexport written to external storage");
         } catch (Exception e) {
             view.append("\nexport failed: " + e);
+        }
+        // A log appended to app-specific external storage through FileOutputStream(String, boolean), the append
+        // overload (MASTG-TEST-0202). The probe should report it once, with append=true.
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(
+                new File(getExternalFilesDir(null), "activity.log").getAbsolutePath(), true)) {
+            out.write("lab launch\n".getBytes(StandardCharsets.UTF_8));
+            view.append("\nlog appended on external storage");
+        } catch (Exception e) {
+            view.append("\nlog append failed: " + e);
         }
         // A WebView with file access on that loads a local page (MASTG-TEST-0252) and a cleartext URL
         // (MASTG-TEST-0233). It is not shown; the loads are what the probe sees.

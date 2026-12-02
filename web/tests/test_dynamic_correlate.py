@@ -177,11 +177,22 @@ class ShippedProbeTests(unittest.TestCase):
                                ("/sdcard/Download/export.csv", "CONFIRMED"),
                                ("/data/user/0/x/files/a.txt", "INCONCLUSIVE"),
                                ("/data/data/x/cache/storage/a.txt", "INCONCLUSIVE")]:
-            with self.subTest(path=path):
-                out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
-                                         [{"seq": 6, "kind": "storage.file.write",
-                                           "data": {"path": path, "via": "FileOutputStream"}}], 120)
-                self.assertEqual(out[0]["verdict"], expected)
+            for append in (False, True):  # the append overloads report the same path, so the same verdict
+                with self.subTest(path=path, append=append):
+                    out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                             [{"seq": 6, "kind": "storage.file.write",
+                                               "data": {"path": path, "append": append, "via": "FileOutputStream"}}],
+                                             120)
+                    self.assertEqual(out[0]["verdict"], expected)
+
+    def test_crypto_probe_claims_no_hardcoded_key_rule(self):
+        # A constant key and a derived one reach the same APIs with the same kind of bytes; nothing decides 0212.
+        from web.app.dynamic import probes
+        m = probes.load_catalog(strict=True)["android.crypto.cipher-trace"].manifest
+        self.assertNotIn("MASTG-TEST-0212", m.tests.rules)
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        out = correlate.evaluate({"mode": "manual", "state": "done"}, [p], [ev(1, algorithm="AES/ECB/PKCS5Padding")], 120)
+        self.assertNotIn("MASTG-TEST-0212", {v["rule_id"] for v in out})
 
     def test_prefs_probe_confirms_0287_only_for_credential_like_keys(self):
         from web.app.dynamic import probes
