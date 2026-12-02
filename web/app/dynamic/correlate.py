@@ -146,6 +146,13 @@ def evaluate(session: dict[str, Any], probes: list[dict[str, Any]], events: list
     return out
 
 
+def confirming_events(rule_id: str, probes: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every event that matched a CONFIRMED condition for the rule, uncapped (per-occurrence attribution reads them)."""
+    whens = [vr["when"] for p in probes if rule_id in p.get("rules", []) for vr in p.get("verdict", [])
+             if vr["rule"] == rule_id and vr["result"] == "CONFIRMED"]
+    return [e for e in events if any(event_matches(w, e) for w in whens)]
+
+
 def _coverage(mode: str, ticked: bool, emitted: bool) -> str | None:
     """None when the session proved coverage for the rule, otherwise why it did not."""
     if mode != "guided":

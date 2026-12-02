@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 PACKAGE = "io.malimite.lab.crypto"
-REPORT_TEMPLATE = "12"
+REPORT_TEMPLATE = "13"
 PROBES = ["android.crypto.cipher-trace", "android.detect.root-frida", "android.storage.prefs-write",
           "android.storage.file-write", "android.webview.load"]
 
@@ -460,6 +460,12 @@ def _run(a, repo: Path, work: Path) -> None:
             check(f"static finding {rule} carries {want}", rows and all(x["dyn_verdict"] == want and
                   x["dyn_session_id"] == sid for x in rows),
                   [{k: x.get(k) for k in ("id", "dyn_verdict", "dyn_session_id")} for x in rows])
+    # Per-occurrence evidence: the lab's ECB call is one method, and the cipher's stack must name it.
+    occ = (verdicts.get("MASTG-TEST-0232") or {}).get("occurrences") or {}
+    check("MASTG-TEST-0232 occurrence on the stack", occ.get("triggered", 0) >= 1,
+          {k: occ.get(k) for k in ("total", "attributable", "triggered", "by_vuln")})
+    print("  occurrences:", {r: {k: (v.get("occurrences") or {}).get(k) for k in ("total", "attributable", "triggered")}
+                             for r, v in verdicts.items() if v.get("verdict") == "CONFIRMED"})
     for rule, sev in EXPECTED_DYN_FINDINGS.items():
         rows = [x for x in vulns if x["rule_id"] == rule]
         check(f"{rule} created ({sev})", rows and all(x["severity"] == sev and x["dyn_verdict"] == "CONFIRMED"

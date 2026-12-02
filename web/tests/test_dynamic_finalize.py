@@ -87,6 +87,39 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_each_static_occurrence_says_whether_its_own_location_ran(self):
+        with sqlite3.connect(self.db_path) as c:
+            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
+            for name, loc, kind in (("encrypt", "io.lab.Crypto.encrypt", "FUNCTION"), ("decrypt", "io.lab.Crypto.decrypt", "FUNCTION"),
+                                    ("Whole binary", "Whole binary", "BINARY")):
+                c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Severity, AffectedType, AffectedName, EvidenceLocation, "
+                          "ExecutableName, CreatedAt) VALUES ('MASTG-TEST-0232','Broken mode','HIGH',?,?,?,?,1)", (kind, name, loc, EXE))
+
+        def events(s):
+            ev = _crypto_event(s, 1, "AES/ECB/PKCS5Padding")
+            ev["stack"] = ["javax.crypto.Cipher.getInstance(Cipher.java:-2)", "io.lab.Crypto.encrypt(?:12)"]
+            return [ev]
+        cm, ws, sid = self._session(events)
+        try:
+            body = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            v = next(x for x in body["verdicts"] if x["rule_id"] == "MASTG-TEST-0232")
+            self.assertEqual(v["occurrences"], {"total": 3, "attributable": 2, "triggered": 1})
+            with sqlite3.connect(self.db_path) as c:
+                refs = {r[0]: json.loads(r[1]) for r in c.execute(
+                    "SELECT AffectedName, DynEvidenceRef FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")}
+            self.assertEqual(refs["encrypt"]["occurrence"], {"attributable": True, "triggered": True, "events": [1],
+                                                             "frame": "io.lab.Crypto.encrypt(?:12)"})
+            self.assertFalse(refs["decrypt"]["occurrence"]["triggered"])
+            self.assertFalse(refs["Whole binary"]["occurrence"]["attributable"])
+            self.assertEqual(refs["decrypt"]["occurrences"]["triggered"], 1)
+            stored = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/verdicts").json()
+            occ = next(x for x in stored if x["rule_id"] == "MASTG-TEST-0232")["occurrences"]
+            self.assertEqual((occ["triggered"], occ["attributable"], len(occ["by_vuln"])), (1, 2, 3))
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(next(x for x in summary["verdicts"] if x["rule_id"] == "MASTG-TEST-0232")["occurrences"]["triggered"], 1)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_confirmed_verdict_without_a_static_row_becomes_a_dyn_finding_once(self):
         with sqlite3.connect(self.db_path) as c:
             c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")

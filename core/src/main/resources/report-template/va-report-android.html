@@ -252,7 +252,7 @@ const L = {
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
   dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -481,7 +481,7 @@ const dynamicSec = DY ? `
     ${kvRow(t("reference"), (DY.session.consent||{}).scope_note ? esc(DY.session.consent.scope_note) : "")}
   </tbody></table></div>` : ""}
   ${(DY.verdicts||[]).length ? `<div class="tw"><table><thead><tr><th>${t("rule")}</th><th>${t("verdict")}</th><th>${t("reasonL")}</th></tr></thead><tbody>
-  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}</td></tr>`).join("")}
+  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}${v.occurrences&&v.occurrences.attributable?`<div class="small muted">${t("occRan")} ${esc(v.occurrences.triggered)} / ${esc(v.occurrences.attributable)}</div>`:""}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
   ${(DY.network||[]).length ? `<h3>${t("netObs")}</h3><div class="tw"><table><thead><tr><th>${t("level")}</th><th>${t("title")}</th><th>${t("detail")}</th></tr></thead><tbody>
   ${DY.network.map(c=>`<tr><td>${sev(c.severity)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.summary)}</td></tr>`).join("")}

@@ -350,8 +350,10 @@ async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     scan_dir = await _session_dir(scan_id, session_id)
     async with sessions._connect(scan_dir) as db:
         db.row_factory = sessions.aiosqlite.Row
-        async with db.execute("SELECT rule_id, verdict, reason, evidence_refs_json, confidence FROM dyn_verdicts "
+        async with db.execute("SELECT rule_id, verdict, reason, evidence_refs_json, confidence, occurrences_json "
+                              "FROM dyn_verdicts "
                               "WHERE session_id = ? ORDER BY rule_id", (session_id,)) as cur:
             rows = await cur.fetchall()
     return [{"rule_id": r["rule_id"], "verdict": r["verdict"], "reason": r["reason"], "confidence": r["confidence"],
-             "evidence": json.loads(r["evidence_refs_json"] or "[]")} for r in rows]
+             "evidence": json.loads(r["evidence_refs_json"] or "[]"),
+             "occurrences": json.loads(r["occurrences_json"]) if r["occurrences_json"] else None} for r in rows]

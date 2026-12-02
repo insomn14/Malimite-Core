@@ -1518,6 +1518,10 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynv-head .dyn-spacer{flex:1}
 .dynv-note{font-size:.82rem;margin-top:.45rem}
 .dynv-meta{font-size:.74rem;color:var(--muted);margin-top:.4rem}
+.dynv-occ{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.3rem;font-size:.8rem}
+.dynv-occ li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.35rem}
+.dynv-occ li .ico{margin-top:.15rem}
+.dynv-occ .loc{overflow-wrap:anywhere}
 /* Global Dynamic page: Devices and Probes */
 #dyng-page{max-width:1400px}
 #dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
@@ -4538,7 +4542,8 @@ function dynRenderSide() {
     const v = dynView.verdicts?.get(r);
     const by = probes.filter(p => p.rules.includes(r));
     const n = by.reduce((a, p) => a + (count.get(p.id) || 0), 0);
-    const status = v ? dynVerdictChip(v.verdict)
+    const occ = v?.occurrences?.attributable ? ` <span class="dynlc-sub">Ran at ${v.occurrences.triggered} of ${v.occurrences.attributable} location${v.occurrences.attributable === 1 ? '' : 's'}</span>` : '';
+    const status = v ? dynVerdictChip(v.verdict) + occ
       : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`;
     const step = guided ? `<label class="dyn-opt" style="margin-top:.3rem;font-size:.8rem"><input type="checkbox" data-rule="${escAttr(r)}"
         ${ticks[r] ? 'checked' : ''} ${live && !dynView.tickPending.has(r) ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
@@ -8543,6 +8548,28 @@ function fnAffectedLink(a) {
   return null;
 }
 
+// Per-occurrence evidence (D3): which of the rule's static locations a confirming event's stack passed through.
+// Each row carries its own answer in dyn_evidence_ref.occurrence; the counts are over unique locations.
+function dynOccurrencesHtml(counts, assets, id) {
+  if (!counts) return '';
+  const occ = a => { try { return JSON.parse(a.dyn_evidence_ref || 'null')?.occurrence || null; } catch (_) { return null; } };
+  const traced = assets.map(a => [a, occ(a)]).filter(([, o]) => o?.attributable);
+  const untraced = counts.total - counts.attributable;
+  const head = counts.attributable
+    ? `Ran at ${counts.triggered} of ${counts.attributable} traceable location${counts.attributable === 1 ? '' : 's'}`
+    : 'No location of this rule names a class and method, so the evidence cannot be tied to one';
+  const items = traced.map(([a, o]) => {
+    const link = fnAffectedLink(a);
+    const href = link?.sub === 'functions' && link.target ? decHash(id, 'functions', {class: link.target}) : '';
+    return `<li>${ico(o.triggered ? 'check' : 'info')}<div><span class="mono loc">${esc(a.evidence_location || a.affected_name || '—')}</span>
+      <div class="dynv-meta" style="margin-top:.1rem">${o.triggered
+        ? `Ran · event${o.events.length === 1 ? '' : 's'} ${o.events.map(e => '#' + esc(String(e))).join(', ')}`
+        : 'Not seen on any confirming event\'s stack'}${href ? ` · <a href="${escAttr(href)}">View in Decompiled ›</a>` : ''}</div></div></li>`;
+  }).join('');
+  return `<div class="dynv-note"><strong>${head}.</strong>${untraced > 0 ? ` <span class="muted">${untraced} other location${untraced === 1 ? ' has' : 's have'} no class and method to trace.</span>` : ''}</div>
+    ${items ? `<ul class="dynv-occ" aria-label="Locations of this rule">${items}</ul>` : ''}`;
+}
+
 function renderAffectedAssetsList(assets, id) {
   if (!assets.length) {
     return `<div class="kv">
@@ -8787,6 +8814,7 @@ function renderVulnCard(group, i, id) {
               ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
             </div>
             ${dynRef?.reason ? `<div class="dynv-note">${esc(dynRef.reason)}</div>` : ''}
+            ${dynV === 'CONFIRMED' ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
             <div class="dynv-meta">${dynMeta}</div>
             ${dynV === 'REFUTED' ? '<div class="dynv-meta">Review it: it may be a false positive. The verdict does not change its triage.</div>'
               : dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}

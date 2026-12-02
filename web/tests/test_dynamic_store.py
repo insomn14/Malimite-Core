@@ -68,7 +68,7 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
             conn.close()
             self.assertEqual(rows, [("s1", "manual", None)])
-            self.assertEqual(version, 4)
+            self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
 
     async def test_event_seq_is_unique_per_session(self):
         with tempfile.TemporaryDirectory() as tmp:
