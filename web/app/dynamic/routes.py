@@ -45,7 +45,13 @@ _INFO_BOOL = ("adb_ok", "frida_match")
 
 def _device_info(d: dict[str, Any]) -> dict[str, Any]:
     """The optional preflight fields a runner reported. Anything of the wrong type is dropped, not trusted."""
-    out: dict[str, Any] = {k: str(d[k])[:80] for k in _INFO_STR if isinstance(d.get(k), (str, int))}
+    out: dict[str, Any] = {}
+    for k in _INFO_STR:
+        v = d.get(k)
+        if isinstance(v, bool):  # bool is an int subclass; True must not become "True"
+            continue
+        if isinstance(v, (str, int)):
+            out[k] = str(v)[:80]
     out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
     if isinstance(d.get("frida_server_binary_error"), str):
         out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]

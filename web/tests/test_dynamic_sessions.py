@@ -128,7 +128,7 @@ class RunnerTokenAndSocketTests(DynamicSessionTestCase):
                 "frida_server": "16.5.1", "frida_client": "17.5.2", "frida_match": False,
                 "frida_server_binary": None, "frida_server_binary_error": "x" * 1000}
         bad = {"serial": "emu-2", "label": "Bad", "platform": "android", "root": {"x": 1}, "frida_match": "yes",
-               "abi": ["x86"]}
+               "abi": ["x86"], "sdk": True}
         cm, ws = self._connect(token, devices=(dict(DEVICE, **info), bad))
         try:
             devices = {d["serial"]: d for d in self.client.get("/api/v1/dynamic/devices").json()}
@@ -136,6 +136,7 @@ class RunnerTokenAndSocketTests(DynamicSessionTestCase):
             for key in ("adb_ok", "android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_match"):
                 self.assertEqual(got[key], info[key], key)
             self.assertEqual(len(got["frida_server_binary_error"]), 400)
+            self.assertIsNone(devices["emu-2"]["sdk"])   # True is not turned into "True"
             self.assertEqual((devices["emu-2"]["root"], devices["emu-2"]["frida_match"], devices["emu-2"]["abi"]),
                              (None, None, None))
         finally:

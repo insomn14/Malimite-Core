@@ -105,14 +105,17 @@ on the emulator and kept running next to the new one, so a plain `kill` of the f
 
 ## Device preflight
 
-When the runner first lists a device it gathers, with short adb calls (5 s each; `adb root` 10 s):
-Android version and SDK (`getprop`), ABI (`ro.product.cpu.abi`), root (`adbd` as root, `su -c id`
-giving uid 0, or none), the version of a running frida-server (`/proc/<pid>/exe --version`, which
-needs root), and whether it equals the runner's `frida` module. In managed mode it also reports which
-frida-server file it would push, or why none fits. The result is cached per device and sent in
+When the runner lists devices it gathers, with short read-only adb calls (5 s each, 20 s per device
+in total, up to four devices in parallel): Android version and SDK (`getprop`), ABI
+(`ro.product.cpu.abi`), root (`adb shell id` or `su -c id` giving uid 0; `adb-available` when neither
+does but the build is debuggable and not a `user` build), the version of a running frida-server
+(`/proc/<pid>/exe --version`, which needs root), and whether it equals the runner's `frida` module. In
+managed mode it also reports which frida-server file it would push, or why none fits. Listing never
+runs `adb root`, since restarting adbd drops every adb forward and reverse on the device; a managed
+session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
 `hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
-check again. A check that fails or times out is reported as `unknown`. In external mode the runner
-does not run `adb root` for the check, since restarting adbd would drop your forward.
+check again. A check that fails or times out is reported as `unknown`, and the remaining checks on that
+device are skipped.
 
 The Dynamic › Devices page shows these as columns, and a preflight list for the selected device with
 a mark per check (ok, warning, or unknown). The fake backend (`--fake`) reports the values of the

@@ -97,7 +97,8 @@ Every message is a JSON object with a `type` field.
 
 Each `devices[]` entry may carry these. All are optional, so an older runner that sends only `serial`,
 `label` and `platform` still works; the web service then reports them as `null`. The runner gathers them
-with short adb calls (5 s each, `adb root` 10 s) when it first lists a device and caches them per device.
+with short, read-only adb calls (5 s each, 20 s per device in total, several devices in parallel) and reuses
+them for 30 s. Listing never runs `adb root` (that restarts adbd and drops every forward and reverse).
 A check that fails or times out is reported as `"unknown"`, never guessed. The web service drops a field
 of the wrong type.
 
@@ -107,8 +108,8 @@ of the wrong type.
 | `android_version` | string | `ro.build.version.release`, e.g. `"13"`, or `"unknown"` |
 | `sdk` | string | `ro.build.version.sdk`, e.g. `"33"`, or `"unknown"` |
 | `abi` | string | `ro.product.cpu.abi`, e.g. `"x86_64"`, `"arm64-v8a"`, or `"unknown"` |
-| `root` | string | `"adb"` (adbd runs as root), `"su"` (`su -c id` gives uid 0), `"none"`, or `"unknown"`. In external mode the runner does not run `adb root` for this check (it would drop the operator's forward). |
-| `frida_server` | string | Version reported by a running frida-server (`/proc/<pid>/exe --version`, needs root), `"none"` when no frida process runs, or `"unknown"` |
+| `root` | string | `"adb"` (adbd runs as root now), `"su"` (`su -c id` gives uid 0), `"adb-available"` (neither, but `ro.debuggable=1` on a non-`user` build, so the `adb root` a managed session runs should work), `"none"`, or `"unknown"` |
+| `frida_server` | string | Version reported by a running frida-server (a process named `frida-server*`, `re.frida.server*` or `malimite-frida-*`; `/proc/<pid>/exe --version`, needs `adb` or `su` root), `"none"` when none runs, or `"unknown"` |
 | `frida_client` | string | The runner's `frida` module version, or `"none"` when it is not installed |
 | `frida_match` | bool or null | `frida_server == frida_client`; `null` when either is not a known version |
 | `frida_server_binary` | string or null | Managed mode: file name of the frida-server the runner would push to this device |

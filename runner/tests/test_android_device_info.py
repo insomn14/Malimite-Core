@@ -1,6 +1,8 @@
 """Device info for the hello payload, and frida-server selection from a directory. Adb is scripted, not run."""
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -108,17 +110,60 @@ class DeviceInfoTests(unittest.TestCase):
         b = _Adb(dict(ROOTED, **{"shell ps -A": (1, "bad option")}))
         self.assertEqual(b.device_info("emu-1")["frida_server"], "unknown")
 
-    def test_external_mode_never_restarts_adbd(self):
-        b = _Adb(ROOTED, external_port=4321)
-        b.device_info("emu-1")
-        self.assertNotIn("root", b.calls)
-        self.assertNotIn("wait-for-device", b.calls)
+    def test_listing_is_passive_in_both_modes(self):
+        for kw in ({}, {"external_port": 4321}):
+            b = _Adb({"shell getprop": (0, GETPROP), "shell id": (0, "uid=2000(shell)"), "shell ps -A": (0, PS)}, **kw)
+            b.list_devices()
+            self.assertNotIn("root", b.calls, kw)
+            self.assertNotIn("wait-for-device", b.calls, kw)
+            self.assertEqual(b._root, {}, kw)   # the session path's root cache is not written by a listing
 
-    def test_managed_mode_runs_adb_root_and_caches_the_mode(self):
-        b = _Adb(ROOTED)
-        b.device_info("emu-1")
-        self.assertIn("root", b.calls)
-        self.assertEqual(b._root["emu-1"], "adb")
+    def test_debuggable_non_user_build_reports_adb_root_available(self):
+        props = GETPROP + "[ro.debuggable]: [1]\n[ro.build.type]: [userdebug]\n"
+        b = _Adb({"shell getprop": (0, props), "shell id": (0, "uid=2000(shell)"), "shell ps -A": (0, PS)})
+        self.assertEqual(b.device_info("emu-1")["root"], "adb-available")
+        b = _Adb({"shell getprop": (0, props.replace("userdebug", "user")), "shell id": (0, "uid=2000(shell)"),
+                  "shell ps -A": (0, PS)})
+        self.assertEqual(b.device_info("emu-1")["root"], "none")
+
+    def test_info_is_probed_again_after_the_ttl(self):
+        b = _Adb({"shell getprop": subprocess.TimeoutExpired("adb", 5)})   # still booting
+        self.assertFalse(b.device_info("emu-1")["adb_ok"])
+        b.answers = dict(ROOTED)
+        self.assertFalse(b.device_info("emu-1")["adb_ok"])   # within the TTL: cached
+        with patch("malimite_runner.backends.android.time.monotonic", return_value=time.monotonic() + 31):
+            self.assertTrue(b.device_info("emu-1")["adb_ok"])
+
+    def test_a_slow_device_stops_at_the_deadline(self):
+        clock = [0.0]
+
+        class _Slow(_Adb):
+            def _dev(self, serial, *args, timeout=60.0):
+                clock[0] += 8   # every call takes 8 s
+                return super()._dev(serial, *args, timeout=timeout)
+
+        b = _Slow(dict(ROOTED, **{"shell id": (0, "uid=2000"), "shell su -c id": (0, "uid=2000")}))
+        with patch("malimite_runner.backends.android.time.monotonic", side_effect=lambda: clock[0]):
+            info = b.device_info("emu-1")
+        self.assertEqual(b.calls, ["shell getprop", "shell id", "shell su -c id"])   # 24 s > 20 s: ps is skipped
+        self.assertEqual((info["adb_ok"], info["root"], info["frida_server"]), (True, "none", "unknown"))
+
+    def test_devices_are_probed_in_parallel(self):
+        started = threading.Barrier(2, timeout=5)
+
+        class _Two(_Adb):
+            def _run(self, *args, timeout=60.0):
+                if args == ("devices", "-l"):
+                    return 0, "List of devices attached\na device\nb device\n"
+                return super()._run(*args, timeout=timeout)
+
+            def _dev(self, serial, *args, timeout=60.0):
+                if args[:2] == ("shell", "getprop"):
+                    started.wait()   # both devices must be inside getprop at the same time
+                return super()._dev(serial, *args, timeout=timeout)
+
+        devs = _Two(ROOTED).list_devices()
+        self.assertEqual([(d["serial"], d["adb_ok"]) for d in devs], [("a", True), ("b", True)])
 
     def test_managed_mode_reports_the_binary_it_would_push(self):
         with tempfile.TemporaryDirectory() as d:
@@ -149,6 +194,34 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(frida_pids(PS), [812])
         self.assertEqual(frida_pids("  PID NAME\n  44 frida-server-16\n  45 re.frida.server\n"), [44, 45])
         self.assertEqual(frida_pids(""), [])
+        # Only frida-server names: other processes that mention frida are never run as root.
+        self.assertEqual(frida_pids("  PID NAME\n  50 com.frida.game\n  51 myfrida\n  52 frida-inject\n"), [])
+
+
+class RootModeTests(unittest.TestCase):
+    """The session path's _root_mode: adb root, and a wait only when adbd actually restarts."""
+
+    def test_waits_only_when_adbd_restarts(self):
+        b = _Adb({"root": (0, "adbd is already running as root"), "shell id": (0, "uid=0(root)")})
+        self.assertEqual(b._root_mode("emu-1"), "adb")
+        self.assertNotIn("wait-for-device", b.calls)
+        b = _Adb({"root": (0, "restarting adbd as root"), "wait-for-device": (0, ""), "shell id": (0, "uid=0(root)")})
+        b._root_mode("emu-1")
+        self.assertEqual(b.calls[:2], ["root", "wait-for-device"])
+
+    def test_unplugged_device_does_not_wait(self):
+        b = _Adb({"root": (1, "error: device 'emu-1' not found")})
+        self.assertIsNone(b._root_mode("emu-1"))
+        self.assertNotIn("wait-for-device", b.calls)
+
+    def test_prepare_checks_root_again(self):
+        b = _Adb({"install": (0, "Success"), "shell pm path": (0, "package:/x.apk"),
+                  "root": (0, "adbd is already running as root"), "shell id": (0, "uid=2000(shell)")},
+                 external_port=4321)
+        b._root["emu-1"] = "adb"   # from before a reboot
+        b.prepare("emu-1", "/tmp/app.apk", "com.example")
+        self.assertNotIn("emu-1", b._root)
+        self.assertIsNone(b._root_mode("emu-1"))
 
 
 class PickFridaServerTests(unittest.TestCase):
@@ -195,6 +268,15 @@ class PickFridaServerTests(unittest.TestCase):
                 b._ensure_frida_server("emu-1")
         push = [c for c in b.calls if c.startswith("push")]
         self.assertEqual(push, [f"push {self.dir}/frida-server-17.5.2-android-arm64 /data/local/tmp/malimite-frida-server"])
+
+    def test_single_file_does_not_probe_the_device_for_its_abi(self):
+        f = self.dir / "frida-server-17.5.2-android-arm64"
+        b = _Adb({"shell pidof": (0, "")}, frida_server=str(f))
+        with patch("malimite_runner.backends.android.time.sleep"):
+            with self.assertRaises(RuntimeError):
+                b._ensure_frida_server("emu-1")
+        self.assertNotIn("shell getprop", b.calls)
+        self.assertIn(f"push {f} /data/local/tmp/malimite-frida-server", b.calls)
 
     @patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
     def test_ensure_frida_server_fails_clearly_when_nothing_matches(self):

@@ -59,7 +59,9 @@ class DynamicPageTests(unittest.TestCase):
         # A connected runner with a healthy device (the fake backend's values) and one with problems.
         conn = runners.RunnerConn(runner_id="r-ui", label="bench", ws=None)
         conn.devices = [dict(HEALTHY, device_id="r-ui:fake-0", runner_id="r-ui"),
-                        dict(TROUBLED, device_id="r-ui:R5CT", runner_id="r-ui")]
+                        dict(TROUBLED, device_id="r-ui:R5CT", runner_id="r-ui"),
+                        dict(TROUBLED, serial="emu-9", device_id="r-ui:emu-9", runner_id="r-ui", root="adb-available"),
+                        dict(TROUBLED, serial="odd", device_id="r-ui:odd", runner_id="r-ui", root="constructor")]
         runners._live["r-ui"] = conn
         try:
             cls.live = _render(port, root / "chrome-live", "dynamic/devices")
@@ -100,6 +102,11 @@ class DynamicPageTests(unittest.TestCase):
         troubled = re.search(r'<tr [^>]*data-device="r-ui:R5CT".*?</tr>', table, re.S).group(0)
         self.assertIn("Not rooted", troubled)
         self.assertIn("unknown", troubled)   # the running server could not be read: shown as such, not guessed
+        emu = re.search(r'<tr [^>]*data-device="r-ui:emu-9".*?</tr>', table, re.S).group(0)
+        self.assertIn("adb root available", emu)
+        odd = re.search(r'<tr [^>]*data-device="r-ui:odd".*?</tr>', table, re.S).group(0)
+        self.assertNotIn("function", odd)   # a root value like "constructor" is not looked up on the prototype
+        self.assertIn("unknown", odd)
 
     def test_preflight_panel_marks_checks_for_the_selected_device(self):
         panel = re.search(r'<aside [^>]*id="dyng-preflight".*?</aside>', self.live, re.S).group(0)
