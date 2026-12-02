@@ -1537,6 +1537,13 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.6rem 0}
 .dyng-detail dt{color:var(--muted)}
 .dyng-detail dd{margin:0;overflow-wrap:anywhere}
+.dyng-detail-x{display:none;float:right;margin:-.3rem -.4rem 0 .5rem}
+@media(max-width:900px){
+  /* Narrow screens: the detail floats over the table instead of stacking under it, and only after a row is picked. */
+  .dyng-detail{display:none;position:fixed;right:16px;bottom:16px;z-index:90;width:min(380px,calc(100vw - 32px));max-height:min(70vh,calc(100vh - 84px));overflow:auto;margin:0;box-shadow:0 12px 32px rgba(0,0,0,.22)}
+  .dyng-detail.open{display:block}
+  .dyng-detail-x{display:inline-flex}
+}
 .dyng-pf{list-style:none;margin:.6rem 0 0;padding:0;display:flex;flex-direction:column;gap:.6rem;font-size:.86rem}
 .dyng-pf li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.4rem}
 .dyng-pf li .ico{margin-top:.15rem}
@@ -4738,7 +4745,7 @@ async function dynNewToken() {
 const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
 const DYNG_SUB_LS = 'malimite.dynSub';
 const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
-const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null};
+const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
 
 route('dynamic', async function(sub) {
   render('<div class="page-wrap"><div class="loading"><div class="spinner"></div></div></div>');
@@ -4795,7 +4802,7 @@ document.addEventListener('keydown', ev => {
   location.hash = '#/dynamic/' + k;
 });
 
-const dyngDevView = {sel: null};
+const dyngDevView = {sel: null, open: false};
 const DYNG_ROOT = new Map([['adb', 'adbd as root'], ['su', 'su (uid 0)'], ['adb-available', 'adb root available'], ['none', 'Not rooted']]);
 const dyngKnown = v => v != null && v !== '' && v !== 'unknown';
 const dyngVal = v => dyngKnown(v) ? esc(String(v)) : '<span class="muted">unknown</span>';
@@ -4888,16 +4895,27 @@ function dyngDevices(view, status) {
         : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
       <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
     </div>
-    ${sel ? `<aside class="card" id="dyng-preflight" aria-live="polite" style="margin:0">${dyngPreflightHtml(sel)}</aside>` : ''}
+    ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite" style="margin:0">
+      <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel)}</aside>` : ''}
     </div>`;
   const table = view.querySelector('#dyng-devices');
   if (!table) return;
   const pick = tr => {
     if (!tr) return;
     st.sel = tr.dataset.device;
+    st.open = true;
     dyngDevices(view, status);
+    if (matchMedia('(max-width:900px)').matches) view.querySelector('#dyng-preflight .dyng-detail-x')?.focus();
+    else view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
+  };
+  const panel = view.querySelector('#dyng-preflight');
+  const close = () => {
+    st.open = false;
+    panel.classList.remove('open');
     view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
   };
+  panel?.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
+  panel?.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
   table.addEventListener('click', ev => pick(ev.target.closest('tr[data-device]')));
   table.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('tr[data-device]')); } });
 }
@@ -4928,7 +4946,22 @@ function dyngProbes(view, probes) {
     el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { st[key] = el.value; dyngProbeRows(probes); });
   }
   const tbody = document.getElementById('dyng-rows');
-  const pick = tr => { if (tr) { st.sel = tr.dataset.probe; dyngProbeRows(probes); } };
+  const overlay = () => matchMedia('(max-width:900px)').matches;
+  const pick = tr => {
+    if (!tr) return;
+    st.sel = tr.dataset.probe;
+    st.open = true;
+    dyngProbeRows(probes);
+    if (overlay()) document.querySelector('#dyng-detail .dyng-detail-x')?.focus();
+  };
+  const detail = document.getElementById('dyng-detail');
+  const close = () => {
+    st.open = false;
+    detail.classList.remove('open');
+    document.querySelector(`#dyng-rows tr[data-probe="${CSS.escape(st.sel || '')}"]`)?.focus();
+  };
+  detail.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
+  detail.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
   tbody.addEventListener('click', ev => pick(ev.target.closest('tr[data-probe]')));
   tbody.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' || ev.key === ' ') { const tr = ev.target.closest('tr[data-probe]'); if (tr) { ev.preventDefault(); pick(tr); } }
@@ -4952,7 +4985,10 @@ function dyngProbeRows(probes) {
       <td class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
     </tr>`).join('') : '<tr><td colspan="5" class="muted">No probe matches.</td></tr>';
   const p = probes.find(x => x.id === st.sel);
-  document.getElementById('dyng-detail').innerHTML = p ? `
+  const detail = document.getElementById('dyng-detail');
+  detail.classList.toggle('open', !!(p && st.open));
+  detail.innerHTML = p ? `
+    <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button>
     <h3 style="margin:0">${esc(p.title)}</h3>
     <div style="margin-top:.4rem;display:flex;gap:.35rem;flex-wrap:wrap">
       <span class="badge badge-queued" title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span>

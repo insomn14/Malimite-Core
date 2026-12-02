@@ -86,6 +86,9 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn("android.storage.prefs-write", rows)
         self.assertIn("MASTG-TEST-0287", self.probes)
         self.assertNotIn("Java.perform", self.probes)  # script bodies are never shown here
+        # Headless Chrome is 800px wide: the detail is a floating overlay there, closed until a row is picked.
+        self.assertRegex(self.probes, r'<aside class="card dyng-detail" id="dyng-detail"')
+        self.assertIn('class="btn btn-ghost btn-sm dyng-detail-x"', self.probes)
 
     def test_devices_view_without_a_runner_says_how_to_connect_one(self):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
