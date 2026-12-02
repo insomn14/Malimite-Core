@@ -11,7 +11,7 @@ class Config:
     label: str = "runner"
     api_key: str = ""            # the web service's API_KEY, if it has one
     adb: str = "adb"
-    frida_server: str | None = None  # managed mode: path to a frida-server binary matching the Frida client
+    frida_server: str | None = None  # managed mode: a frida-server binary, or a directory of frida-server-<ver>-android-<arch>
     frida_port: int | None = None    # external mode: local port the operator forwarded to frida-server
     java_bridge: str | None = None   # Frida 17: bundle built by runner/tools/build-java-bridge.sh
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]

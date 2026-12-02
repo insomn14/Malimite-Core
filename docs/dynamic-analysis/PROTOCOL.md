@@ -85,13 +85,34 @@ Every message is a JSON object with a `type` field.
 
 | Direction | `type` | Fields |
 |---|---|---|
-| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`), `active_sessions[]` |
+| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`, and the optional preflight fields below), `active_sessions[]` |
 | web to runner | `hello_ack` | `accepted`, `server_version`, `min_schema_version`, `stop_sessions[]` (sessions the web no longer considers active; the runner stops them) |
 | runner to web | `heartbeat` | `ts_ms`. Every 15 seconds. |
 | runner to web | `event` | `event`: one envelope from section 1, with `seq` numbered per session by the runner |
 | web to runner | `ack` | `session_id`, `seq`. Sent for each stored event. The runner keeps an event until it is acked. |
 | runner to web | `session_state` | `session_id`, `state`, `error` (optional) |
 | web to runner | `command` | `op` = `start`, `stop`, `pause`, `resume`; see below |
+
+#### Device preflight fields (optional)
+
+Each `devices[]` entry may carry these. All are optional, so an older runner that sends only `serial`,
+`label` and `platform` still works; the web service then reports them as `null`. The runner gathers them
+with short adb calls (5 s each, `adb root` 10 s) when it first lists a device and caches them per device.
+A check that fails or times out is reported as `"unknown"`, never guessed. The web service drops a field
+of the wrong type.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `adb_ok` | bool | `adb shell getprop` answered. When `false`, the other checks were skipped and are `"unknown"`. |
+| `android_version` | string | `ro.build.version.release`, e.g. `"13"`, or `"unknown"` |
+| `sdk` | string | `ro.build.version.sdk`, e.g. `"33"`, or `"unknown"` |
+| `abi` | string | `ro.product.cpu.abi`, e.g. `"x86_64"`, `"arm64-v8a"`, or `"unknown"` |
+| `root` | string | `"adb"` (adbd runs as root), `"su"` (`su -c id` gives uid 0), `"none"`, or `"unknown"`. In external mode the runner does not run `adb root` for this check (it would drop the operator's forward). |
+| `frida_server` | string | Version reported by a running frida-server (`/proc/<pid>/exe --version`, needs root), `"none"` when no frida process runs, or `"unknown"` |
+| `frida_client` | string | The runner's `frida` module version, or `"none"` when it is not installed |
+| `frida_match` | bool or null | `frida_server == frida_client`; `null` when either is not a known version |
+| `frida_server_binary` | string or null | Managed mode: file name of the frida-server the runner would push to this device |
+| `frida_server_binary_error` | string or null | Managed mode: why no frida-server could be picked (for example the file for this version and ABI is missing) |
 
 ### Session states
 
@@ -145,7 +166,7 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `GET /api/v1/dynamic/status` | `{enabled, runners[], devices[]}`. The only route that answers when the flag is off. |
 | `POST /api/v1/dynamic/runners/token` | Create a runner token (`{label}`). |
 | `GET /api/v1/dynamic/runners` | Runner records, with `connected` (no token material). |
-| `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id`. |
+| `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id` and the preflight fields from section 4 (`null` when the runner did not report one). |
 | `GET /api/v1/dynamic/probes` | Catalog, filterable by `platform` and `intrusiveness`. |
 | `GET /api/v1/dynamic/probes/{id}` | One probe, including its pinned `sha256`. |
 | `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |

@@ -39,6 +39,19 @@ def _raise(exc: sessions.SessionError) -> None:
     raise HTTPException(status_code=exc.status, detail=str(exc))
 
 
+_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary")
+_INFO_BOOL = ("adb_ok", "frida_match")
+
+
+def _device_info(d: dict[str, Any]) -> dict[str, Any]:
+    """The optional preflight fields a runner reported. Anything of the wrong type is dropped, not trusted."""
+    out: dict[str, Any] = {k: str(d[k])[:80] for k in _INFO_STR if isinstance(d.get(k), (str, int))}
+    out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
+    if isinstance(d.get("frida_server_binary_error"), str):
+        out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
+    return out
+
+
 def _device_list() -> list[dict[str, Any]]:
     out = []
     for conn in runners.all_live():
@@ -46,7 +59,8 @@ def _device_list() -> list[dict[str, Any]]:
             busy = next((sid for sid, did in sessions._active_device.items() if did == d["device_id"]), None)
             out.append(DeviceOut(device_id=d["device_id"], runner_id=conn.runner_id, runner_label=conn.label,
                                  platform=d.get("platform") or "android", label=d.get("label") or "device",
-                                 serial=d.get("serial") or "", busy_session_id=busy).model_dump())
+                                 serial=d.get("serial") or "", busy_session_id=busy,
+                                 **_device_info(d)).model_dump())
     return out
 
 

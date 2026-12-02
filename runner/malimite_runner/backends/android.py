@@ -7,6 +7,7 @@ receives the probe's own source, and the source is hashed and compared before it
 """
 import json
 import logging
+import re
 import shlex
 import subprocess
 import threading
@@ -26,6 +27,11 @@ TRAFFIC_DIR = "/data/local/tmp/malimite-ca"      # holds the CA store copy used 
 USER_CA_FILE = "/sdcard/Download/malimite-mitm-ca.crt"
 PROXY_PREFIX = "127.0.0.1:"
 CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
+UNKNOWN = "unknown"
+PROBE_TIMEOUT = 5.0   # per adb call while gathering device info; a device that does not answer is reported unknown
+ROOT_TIMEOUT = 10.0   # adb root restarts adbd, which takes a moment
+# Device ABI -> the arch suffix of frida-server release files (frida-server-<version>-android-<arch>).
+FRIDA_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm", "x86_64": "x86_64", "x86": "x86"}
 
 
 class AndroidBackend(Backend):
@@ -37,6 +43,8 @@ class AndroidBackend(Backend):
         self._ports: dict[str, int] = {}
         self._traffic_ports: dict[str, int] = {}
         self._root: dict[str, str | None] = {}
+        self._info: dict[str, dict[str, Any]] = {}   # device_info() cache, per serial
+        self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
         # External mode: frida-server is started by the operator and reached through a port the
         # operator forwarded with `adb forward tcp:<port> tcp:<port>`. The runner then does not
         # push, start, or forward anything, and does not remove the forward on stop.
@@ -65,8 +73,69 @@ class AndroidBackend(Backend):
             parts = line.split()
             if len(parts) >= 2 and parts[1] == "device":
                 model = next((p.split(":", 1)[1] for p in parts[2:] if p.startswith("model:")), parts[0])
-                devices.append({"serial": parts[0], "label": model.replace("_", " "), "platform": "android"})
+                devices.append({"serial": parts[0], "label": model.replace("_", " "), "platform": "android",
+                                **self.device_info(parts[0])})
         return devices
+
+    # ── device info for the hello payload (PROTOCOL.md section 4) ──────────────
+
+    def device_info(self, serial: str) -> dict[str, Any]:
+        """Android version, ABI, root, and frida-server state. Cached per device; every failure is 'unknown'."""
+        if serial not in self._info:
+            self._info[serial] = self._probe_device(serial)
+        return self._info[serial]
+
+    def _probe_device(self, serial: str) -> dict[str, Any]:
+        client = frida_client_version()
+        info: dict[str, Any] = {"adb_ok": False, "android_version": UNKNOWN, "sdk": UNKNOWN, "abi": UNKNOWN,
+                                "root": UNKNOWN, "frida_server": UNKNOWN, "frida_client": client or "none",
+                                "frida_match": None, "frida_server_binary": None, "frida_server_binary_error": None}
+        try:
+            rc, out = self._dev(serial, "shell", "getprop", timeout=PROBE_TIMEOUT)
+            props = parse_getprop(out) if rc == 0 else {}
+        except (subprocess.SubprocessError, OSError):
+            props = {}
+        if not props:
+            return info  # the device did not answer; every further call would only time out as well
+        self._props[serial] = props
+        info.update(adb_ok=True, android_version=props.get("ro.build.version.release") or UNKNOWN,
+                    sdk=props.get("ro.build.version.sdk") or UNKNOWN, abi=props.get("ro.product.cpu.abi") or UNKNOWN)
+        try:
+            # External mode: no adb root, which restarts adbd and drops the operator's forward.
+            mode = self._root_mode(serial, restart_adbd=self._external_port is None, timeout=ROOT_TIMEOUT)
+            info["root"] = mode or "none"
+        except (subprocess.SubprocessError, OSError):
+            pass
+        info["frida_server"] = self._running_frida_version(serial, rooted=info["root"] in ("adb", "su"))
+        if client and info["frida_server"] not in (UNKNOWN, "none"):
+            info["frida_match"] = info["frida_server"] == client
+        if self._frida_server is not None:
+            try:
+                info["frida_server_binary"] = pick_frida_server(self._frida_server, client, props.get("ro.product.cpu.abi")).name
+            except RuntimeError as exc:
+                info["frida_server_binary_error"] = str(exc)
+        return info
+
+    def _running_frida_version(self, serial: str, rooted: bool) -> str:
+        """'none' when no frida process runs, the version a running frida-server reports, or 'unknown'.
+        Reading another root process's binary needs root, so without it a running server is 'unknown'."""
+        try:
+            rc, out = self._dev(serial, "shell", "ps", "-A", "-o", "PID,NAME", timeout=PROBE_TIMEOUT)
+            if rc != 0:
+                return UNKNOWN
+            pids = frida_pids(out)
+            if not pids:
+                return "none"
+            if not rooted:
+                return UNKNOWN
+            for pid in pids:
+                rc, out = self._root_shell(serial, f"/proc/{pid}/exe --version", timeout=PROBE_TIMEOUT)
+                version = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
+                if re.fullmatch(r"\d+\.\d+\.\d+", version):
+                    return version
+        except (subprocess.SubprocessError, OSError):
+            pass
+        return UNKNOWN
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
         if self._external_port is None:
@@ -83,10 +152,13 @@ class AndroidBackend(Backend):
     def _ensure_frida_server(self, serial: str) -> None:
         if self._frida_server is None:
             return  # external mode: a frida-server the user started already listens on the device; attach fails clearly if not
-        if not self._frida_server.exists():
-            raise RuntimeError("MALIMITE_FRIDA_SERVER does not point to a frida-server binary")
+        if serial not in self._props:  # the listing could not read the ABI; try once more
+            self._info.pop(serial, None)
+            self.device_info(serial)
+        binary = pick_frida_server(self._frida_server, frida_client_version(),
+                                   self._props.get(serial, {}).get("ro.product.cpu.abi"))
         import hashlib
-        local_sha = hashlib.sha256(self._frida_server.read_bytes()).hexdigest()
+        local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
         _, remote = self._dev(serial, "shell", f"sha256sum {REMOTE_FRIDA} 2>/dev/null")
         running = self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip()
         if remote.split()[:1] == [local_sha] and running:
@@ -99,7 +171,8 @@ class AndroidBackend(Backend):
                 if not self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
                     break
                 time.sleep(0.1)
-        self._dev(serial, "push", str(self._frida_server), REMOTE_FRIDA, timeout=300)
+        self._info.pop(serial, None)  # the running frida-server changes; gather it again on the next listing
+        self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
         self._dev(serial, "shell", f"chmod 755 {REMOTE_FRIDA}")
         self._dev(serial, "shell", f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{REMOTE_FRIDA_PORT} >/dev/null 2>&1 &)'")
         for _ in range(20):
@@ -147,17 +220,22 @@ class AndroidBackend(Backend):
             raise
         return notes
 
-    def _root_mode(self, serial: str) -> str | None:
-        """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does."""
-        if serial not in self._root:
-            self._dev(serial, "root")  # fails on production builds
-            mode = None
-            if "uid=0" in self._dev(serial, "shell", "id")[1]:
-                mode = "adb"
-            elif "uid=0" in self._dev(serial, "shell", "su", "-c", "id")[1]:
-                mode = "su"
+    def _root_mode(self, serial: str, restart_adbd: bool = True, timeout: float = 60.0) -> str | None:
+        """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does.
+        restart_adbd=False skips `adb root`; that answer is not cached, since adb root might still work."""
+        if serial in self._root:
+            return self._root[serial]
+        if restart_adbd:
+            self._dev(serial, "root", timeout=timeout)  # fails on production builds
+            self._dev(serial, "wait-for-device", timeout=timeout)  # adbd restarts when it switches to root
+        mode = None
+        if "uid=0" in self._dev(serial, "shell", "id", timeout=timeout)[1]:
+            mode = "adb"
+        elif "uid=0" in self._dev(serial, "shell", "su", "-c", "id", timeout=timeout)[1]:
+            mode = "su"
+        if restart_adbd or mode is not None:
             self._root[serial] = mode
-        return self._root[serial]
+        return mode
 
     def _root_shell(self, serial: str, script: str, timeout: float = 60.0) -> tuple[int, str]:
         if self._root_mode(serial) == "su":
@@ -240,6 +318,52 @@ class AndroidBackend(Backend):
         session.on("detached", run._on_detached)
         device.resume(pid)
         return run
+
+
+def frida_client_version() -> str | None:
+    """The runner's own frida module version, or None when it is not installed."""
+    try:
+        import frida
+        return str(frida.__version__)
+    except Exception:  # not installed, or a broken native module
+        return None
+
+
+def parse_getprop(out: str) -> dict[str, str]:
+    """`adb shell getprop` prints one `[key]: [value]` per line."""
+    return dict(re.findall(r"^\[([^\]]+)\]: \[([^\]]*)\]", out, re.M))
+
+
+def frida_pids(ps_out: str) -> list[int]:
+    """PIDs of frida-server processes in `ps -A -o PID,NAME` output. Names are cut at 15 characters
+    (malimite-frida-server shows as malimite-frida-); frida's helper processes are left out."""
+    pids = []
+    for line in ps_out.splitlines()[1:]:
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit() and "frida" in parts[1].lower() and "helper" not in parts[1].lower():
+            pids.append(int(parts[0]))
+    return pids
+
+
+def pick_frida_server(path: Path, version: str | None, abi: str | None) -> Path:
+    """MALIMITE_FRIDA_SERVER may be one binary (used as is) or a directory of release files named
+    frida-server-<version>-android-<arch>; then the one matching the frida module and the device ABI is used."""
+    if path.is_file():
+        return path
+    if not path.is_dir():
+        raise RuntimeError(f"MALIMITE_FRIDA_SERVER ({path}) is neither a frida-server binary nor a directory")
+    if not version:
+        raise RuntimeError("the runner's frida module is not installed, so no frida-server version can be chosen "
+                           f"from {path}")
+    arch = FRIDA_ARCH.get(abi or "")
+    if arch is None:
+        raise RuntimeError(f"no frida-server can be chosen for device ABI {abi or UNKNOWN} from {path}")
+    want = path / f"frida-server-{version}-android-{arch}"
+    if want.is_file():
+        return want
+    have = sorted(p.name for p in path.glob("frida-server-*"))
+    raise RuntimeError(f"{want.name} is missing in {path} (MALIMITE_FRIDA_SERVER); it has: "
+                       + (", ".join(have) or "no frida-server-* files"))
 
 
 def ca_file_name(ca_pem: Path) -> str:
