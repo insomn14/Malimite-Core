@@ -22,7 +22,8 @@ What it does:
    launches the app, stops, finalizes, and checks verdicts, findings, `report.html` and `findings.sarif`.
 6. Runs a short session with `capture_traffic` and `system_ca`, and checks the device teardown (proxy, reverse,
    CA directory, `runner.cleanup`).
-7. Stops every process it started (by recorded pid), uninstalls the lab app (unless `--keep`), and checks the
+7. Stops every process it started (by recorded pid, plus the malimite-frida-server the runner left on the
+   device), uninstalls the lab app (unless `--keep`), and checks the
    device is clean.
 
 Output: one `PASS`/`FAIL` line per check with the elapsed time, and the evidence for each failure (verdict

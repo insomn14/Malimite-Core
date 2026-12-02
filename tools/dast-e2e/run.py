@@ -241,6 +241,7 @@ def main() -> int:
     ap.add_argument("--frida-server", default=os.environ.get("MALIMITE_FRIDA_SERVER"),
                     help="frida-server 16.5.1 android-x86_64 binary (or MALIMITE_FRIDA_SERVER)")
     ap.add_argument("--build-cli", action="store_true", help="rebuild cli/target/malimite-cli.jar even if present")
+    ap.add_argument("--cli-jar", type=Path, help="use this malimite-cli.jar instead of <repo>/cli/target (same core/ only)")
     ap.add_argument("--boot-emulator", metavar="AVD", help="start this AVD if the device is absent, kill it at the end")
     ap.add_argument("--dwell", type=float, default=30, help="max seconds to wait for probe events after launch")
     ap.add_argument("--json-out", type=Path, help="also write the result JSON here")
@@ -271,6 +272,14 @@ def main() -> int:
     finally:
         stop_all()
         st = device_state(a.serial) if _device_up(a.serial) else None
+        if st is not None and "frida_pids" in initial_state:
+            # The runner leaves frida-server running for the next session; this run started it, so it goes, and
+            # port 27042 is free again for whoever uses the device next.
+            ours = [p for p in adb(a.serial, "shell", "pidof", "malimite-frida-server")[1].split()
+                    if p not in initial_state["frida_pids"]]
+            if ours:
+                adb(a.serial, "shell", "kill", "-9", *ours)
+                print(f"       stopped malimite-frida-server {' '.join(ours)} on the device", flush=True)
         if st is not None:
             check("device clean after all processes stopped", device_clean(st), {"now": st, "before": initial_state})
             if not a.keep:
@@ -323,13 +332,14 @@ def _run(a, repo: Path, work: Path) -> None:
     if not check("device port 27042 free or held by malimite-frida-server", not holder, holder):
         raise Fatal("stop the other frida-server on the device first (it is not started by Malimite)")
     initial_state.update(device_state(serial))
+    initial_state["frida_pids"] = adb(serial, "shell", "pidof", "malimite-frida-server")[1].split()
     # Every build signs the lab app with a fresh throwaway key, so a copy installed earlier blocks `adb install -r`.
     if PACKAGE in adb(serial, "shell", "pm", "list", "packages", PACKAGE)[1]:
         adb(serial, "uninstall", PACKAGE)
         print(f"       uninstalled a previously installed {PACKAGE}", flush=True)
 
-    jar = repo / "cli/target/malimite-cli.jar"
-    if a.build_cli or not jar.is_file():
+    jar = a.cli_jar.resolve() if a.cli_jar else repo / "cli/target/malimite-cli.jar"
+    if not a.cli_jar and (a.build_cli or not jar.is_file()):
         r = subprocess.run(["mvn", "-B", "-ntp", "-q", "-pl", "cli", "-am", "package", "-DskipTests"], cwd=repo,
                            capture_output=True, text=True)
         if not check("cli jar built", r.returncode == 0, (r.stdout + r.stderr)[-3000:]):
@@ -398,7 +408,7 @@ def _run(a, repo: Path, work: Path) -> None:
         for key, ok in (("abi", dev.get("abi") == "x86_64"), ("sdk", str(dev.get("sdk")) == "33"),
                         ("root", dev.get("root") in ("adb", "adb-available")),
                         ("frida_client", dev.get("frida_client") == "16.5.1"),
-                        ("frida_server_binary", str(dev.get("frida_server_binary") or "").startswith(frida_server))):
+                        ("frida_server_binary", dev.get("frida_server_binary") == "frida-server-16.5.1-android-x86_64")):
             check(f"device info {key}", ok, dev)
 
     scan = api.upload("/api/v1/scans", apk)
