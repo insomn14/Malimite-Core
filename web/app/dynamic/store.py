@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 4
+DYNAMIC_SCHEMA_VERSION = 5
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -103,7 +103,8 @@ CREATE TABLE IF NOT EXISTS dyn_verdicts (
     ('CONFIRMED', 'REFUTED', 'NOT_REPRODUCED', 'INCONCLUSIVE', 'NOT_TESTED')),
   reason TEXT,
   evidence_refs_json TEXT,
-  confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW'))
+  confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW')),
+  occurrences_json TEXT  -- CONFIRMED only: {total, attributable, triggered, by_vuln: {id: occurrence}}
 );
 """
 
@@ -144,6 +145,10 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
         async with db.execute("PRAGMA table_info(dyn_sessions)") as cur:
             if "checklist_json" not in {row[1] for row in await cur.fetchall()}:
                 await db.execute("ALTER TABLE dyn_sessions ADD COLUMN checklist_json TEXT")
+        # Version 4 scans have no per-occurrence evidence. Added before the REFUTED rebuild, which copies SELECT *.
+        async with db.execute("PRAGMA table_info(dyn_verdicts)") as cur:
+            if "occurrences_json" not in {row[1] for row in await cur.fetchall()}:
+                await db.execute("ALTER TABLE dyn_verdicts ADD COLUMN occurrences_json TEXT")
         await _allow_refuted(db)
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()

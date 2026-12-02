@@ -27,18 +27,30 @@ NET_RULES = {
 _SEV_CVSS = {"CRITICAL": 9.0, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}
 
 
-async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str, Any]]) -> int:
-    """Set DynVerdict, DynSessionId and DynEvidenceRef on the rule's rows. The latest session wins. Returns rows updated."""
+async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str, Any]],
+                         by_vuln: dict[str, dict[int, dict[str, Any]]] | None = None) -> int:
+    """Set DynVerdict, DynSessionId and DynEvidenceRef on the rule's rows. The latest session wins. Returns rows updated.
+    by_vuln: {rule_id: {row id: occurrence}} from occurrences.attribute; each row's ref then says whether its own
+    location ran, next to the rule's counts."""
     updated = 0
     async with aiosqlite.connect(db_path) as db:
         await _ensure_triage_columns(db)
         for v in verdicts:
-            ref = json.dumps({"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
-                              "confidence": v["confidence"], "reason": v["reason"]})
-            cur = await db.execute(
-                "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE RuleId=?",
-                (v["verdict"], session_id, ref, v["rule_id"]))
-            updated += cur.rowcount
+            base = {"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
+                    "confidence": v["confidence"], "reason": v["reason"]}
+            per_row = (by_vuln or {}).get(v["rule_id"])
+            if not per_row:
+                cur = await db.execute(
+                    "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE RuleId=?",
+                    (v["verdict"], session_id, json.dumps(base), v["rule_id"]))
+                updated += cur.rowcount
+                continue
+            for row_id, occ in per_row.items():
+                ref = json.dumps(dict(base, occurrences=v["occurrences"], occurrence=occ))
+                cur = await db.execute(
+                    "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE id=? AND RuleId=?",
+                    (v["verdict"], session_id, ref, row_id, v["rule_id"]))
+                updated += cur.rowcount
         await db.commit()
     return updated
 
@@ -163,7 +175,8 @@ def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[s
                                 "scope_note": (session.get("consent") or {}).get("scope_note") or None}},
         "verdict_counts": counts,
         "verdicts": [{"rule_id": v["rule_id"], "verdict": v["verdict"], "confidence": v["confidence"],
-                      "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"]}
+                      "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"],
+                      "occurrences": v.get("occurrences")}
                      for v in verdicts],
         "network": [{"kind": c["kind"], "severity": c["severity"], "title": c["title"], "hosts": c["hosts"],
                      "params": c["params"], "summary": c["summary"], "cwe": c["cwe"]} for c in candidates],

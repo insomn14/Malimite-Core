@@ -7,9 +7,11 @@ import json
 import time
 from typing import Any
 
+import aiosqlite
+
 from .. import scanner
 from ..config import settings
-from . import correlate, dyn_findings, flows, probes, sessions
+from . import correlate, dyn_findings, flows, occurrences, probes, sessions
 from .store import ensure_dynamic_store
 
 
@@ -43,6 +45,27 @@ def _probe_inputs(row_probes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     return usable, stale
 
 
+async def _attribute(db_path: str, verdicts: list[dict[str, Any]], usable: list[dict[str, Any]],
+                     events: list[dict[str, Any]]) -> dict[str, dict[int, dict[str, Any]]]:
+    """Per-occurrence evidence for each CONFIRMED rule that has static rows. Sets v["occurrences"] (the counts) and
+    returns {rule_id: {vuln id: occurrence}}."""
+    out: dict[str, dict[int, dict[str, Any]]] = {}
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        for v in verdicts:
+            if v["verdict"] != "CONFIRMED":
+                continue
+            async with db.execute("SELECT id, AffectedType, AffectedName, EvidenceLocation FROM Vulnerabilities "
+                                  "WHERE RuleId = ? ORDER BY id", (v["rule_id"],)) as cur:
+                rows = [{"id": r["id"], "affected_type": r["AffectedType"], "affected_name": r["AffectedName"],
+                         "evidence_location": r["EvidenceLocation"]} for r in await cur.fetchall()]
+            if not rows:
+                continue  # a DYN- finding of its own; there is no static location to attribute
+            hits = correlate.confirming_events(v["rule_id"], usable, events)
+            out[v["rule_id"]], v["occurrences"] = occurrences.attribute(rows, hits)
+    return out
+
+
 async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     scan_dir = settings.scan_dir / scan_id
     row = await sessions.get_session(scan_id, session_id)
@@ -62,6 +85,7 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     have = {v["rule_id"] for v in verdicts}
     verdicts += [v for v in stale if v["rule_id"] not in have]
     counts = correlate.summarize(verdicts)
+    by_vuln = await _attribute(detail.db_path, verdicts, usable, events)
 
     all_flows = await flows.list_flows(scan_dir, session_id, -1, flows.MAX_PAGE)
     candidates = flows.analyze(all_flows, await flows.pin_events(scan_dir, session_id))
@@ -70,12 +94,13 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
         await db.execute("DELETE FROM dyn_verdicts WHERE session_id = ?", (session_id,))
         for v in verdicts:
             await db.execute(
-                "INSERT INTO dyn_verdicts (session_id, vuln_id, rule_id, verdict, reason, evidence_refs_json, confidence) "
-                "VALUES (?, NULL, ?, ?, ?, ?, ?)",
-                (session_id, v["rule_id"], v["verdict"], v["reason"], json.dumps(v["evidence"]), v["confidence"]))
+                "INSERT INTO dyn_verdicts (session_id, vuln_id, rule_id, verdict, reason, evidence_refs_json, confidence, "
+                "occurrences_json) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)",
+                (session_id, v["rule_id"], v["verdict"], v["reason"], json.dumps(v["evidence"]), v["confidence"],
+                 json.dumps(dict(v["occurrences"], by_vuln=by_vuln[v["rule_id"]])) if "occurrences" in v else None))
         await db.commit()
 
-    updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts)
+    updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
     net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
                                                      candidates, all_flows)
     catalog = probes.load_catalog()
