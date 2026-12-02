@@ -496,5 +496,243 @@ class SlackIntegrationInMainTests(unittest.TestCase):
             Path(apk_path).unlink(missing_ok=True)
 
 
+# ── dynamic gate ───────────────────────────────────────────────────────────────
+
+PROBES = [
+    {"id": "android.crypto.cipher-trace", "rules": ["MASTG-TEST-0221", "MASTG-TEST-0232"]},
+    {"id": "android.detect.root-frida", "rules": ["MASTG-TEST-0324", "MASTG-TEST-0324b"]},
+    {"id": "android.storage.prefs-write", "rules": ["MASTG-TEST-0287"]},
+]
+
+
+def _finding(rule, severity="HIGH", status="open", dyn_verdict=None, dyn_session_id=None, **kw):
+    return dict(_vuln(severity, status, kw.pop("effective_severity", None)), rule_id=rule,
+                dyn_verdict=dyn_verdict, dyn_session_id=dyn_session_id, **kw)
+
+
+class DynamicPureTests(unittest.TestCase):
+    def test_findings_preset_matches_open_rules(self):
+        vulns = [_finding("MASTG-TEST-0232"), _finding("MASTG-TEST-0287", status="false_positive")]
+        self.assertEqual(malimite_ci.select_probes(PROBES, "findings", vulns), ["android.crypto.cipher-trace"])
+
+    def test_findings_preset_strips_dyn_prefix(self):
+        self.assertEqual(malimite_ci.select_probes(PROBES, "findings", [_finding("DYN-MASTG-TEST-0287")]),
+                         ["android.storage.prefs-write"])
+
+    def test_findings_preset_keeps_letter_suffix(self):
+        # 0324b is its own rule: a probe that only names 0324 must not be picked for it
+        probes = [{"id": "base-only", "rules": ["MASTG-TEST-0324"]}]
+        self.assertEqual(malimite_ci.select_probes(probes, "findings", [_finding("MASTG-TEST-0324b")]), [])
+        self.assertEqual(malimite_ci.select_probes(PROBES, "findings", [_finding("MASTG-TEST-0324b")]),
+                         ["android.detect.root-frida"])
+
+    def test_all_preset(self):
+        self.assertEqual(len(malimite_ci.select_probes(PROBES, "all", [])), 3)
+
+    def test_pick_device_skips_busy(self):
+        devs = [{"device_id": "a", "busy_session_id": "x"}, {"device_id": "b", "busy_session_id": None}]
+        self.assertEqual(malimite_ci.pick_device(devs), "b")
+
+    def test_pick_device_none_ready(self):
+        for devs in ([], [{"device_id": "a", "busy_session_id": "x"}]):
+            with self.assertRaises(malimite_ci.MalimiteCiError) as cm:
+                malimite_ci.pick_device(devs)
+            self.assertEqual(cm.exception.exit_code, 5)
+
+    def test_confirmed_high_fails_at_high(self):
+        v = [_finding("R", "HIGH", dyn_verdict="CONFIRMED", dyn_session_id="s")]
+        self.assertEqual(len(malimite_ci.confirmed_failures(v, "s", "HIGH")), 1)
+
+    def test_confirmed_critical_fails_at_high_medium_below_does_not(self):
+        v = [_finding("R1", "CRITICAL", dyn_verdict="CONFIRMED", dyn_session_id="s"),
+             _finding("R2", "MEDIUM", dyn_verdict="CONFIRMED", dyn_session_id="s")]
+        self.assertEqual([f["rule_id"] for f in malimite_ci.confirmed_failures(v, "s", "HIGH")], ["R1"])
+        self.assertEqual(len(malimite_ci.confirmed_failures(v, "s", "MEDIUM")), 2)
+
+    def test_refuted_and_inconclusive_never_fail(self):
+        v = [_finding("R", "CRITICAL", dyn_verdict=verdict, dyn_session_id="s")
+             for verdict in ("REFUTED", "INCONCLUSIVE", "NOT_REPRODUCED", None)]
+        self.assertEqual(malimite_ci.confirmed_failures(v, "s", "INFO"), [])
+
+    def test_threshold_none_never_fails(self):
+        v = [_finding("R", "CRITICAL", dyn_verdict="CONFIRMED", dyn_session_id="s")]
+        self.assertEqual(malimite_ci.confirmed_failures(v, "s", "NONE"), [])
+
+    def test_other_session_and_suppressed_ignored(self):
+        v = [_finding("R", "HIGH", dyn_verdict="CONFIRMED", dyn_session_id="older"),
+             _finding("R", "HIGH", status="false_positive", dyn_verdict="CONFIRMED", dyn_session_id="s")]
+        self.assertEqual(malimite_ci.confirmed_failures(v, "s", "LOW"), [])
+
+    def test_effective_severity_is_used(self):
+        v = [_finding("R", "HIGH", dyn_verdict="CONFIRMED", dyn_session_id="s", effective_severity="LOW")]
+        self.assertEqual(malimite_ci.confirmed_failures(v, "s", "HIGH"), [])
+
+
+class FakeServer:
+    """Routes urlopen calls by (method, path) for the dynamic flow. Records every request."""
+
+    def __init__(self, vulns_before, vulns_after, verdicts, session_states=("preparing", "running", "done"),
+                 devices=None, create_error=None):
+        self.requests = []
+        self.vulns = [vulns_before, vulns_after]
+        self.verdicts = verdicts
+        self.states = list(session_states)
+        self.devices = devices if devices is not None else [{"device_id": "r1:emu", "busy_session_id": None}]
+        self.create_error = create_error
+
+    def __call__(self, req, timeout=None):
+        method, path = req.get_method(), req.full_url.split("http://x", 1)[1]
+        body = json.loads(req.data) if req.data and method == "POST" and "dynamic" in path else None
+        self.requests.append((method, path, body))
+        if path == "/api/v1/scans" and method == "POST":
+            return _http_response({"scan_id": "s1"})
+        if path == "/api/v1/scans/s1":
+            return _http_response({"state": "done"})
+        if path == "/api/v1/scans/s1/vulnerabilities":
+            return _http_response(self.vulns.pop(0) if len(self.vulns) > 1 else self.vulns[0])
+        if path == "/api/v1/dynamic/probes":
+            return _http_response(PROBES)
+        if path == "/api/v1/dynamic/devices":
+            return _http_response(self.devices)
+        if path == "/api/v1/scans/s1/dynamic/sessions" and method == "POST":
+            if self.create_error:
+                code, detail = self.create_error
+                raise urllib.error.HTTPError(req.full_url, code, "err", {},
+                                             io.BytesIO(json.dumps({"detail": detail}).encode()))
+            return _http_response({"session_id": "d1", "state": "created"})
+        if path == "/api/v1/scans/s1/dynamic/sessions/d1":
+            state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            return _http_response({"session_id": "d1", "state": state, "error": None})
+        if path == "/api/v1/scans/s1/dynamic/sessions/d1/stop":
+            return _http_response({"session_id": "d1", "state": "stopping"})
+        if path == "/api/v1/scans/s1/dynamic/sessions/d1/finalize":
+            return _http_response({"session_id": "d1", "verdicts": self.verdicts,
+                                   "verdict_counts": {"CONFIRMED": 1}})
+        raise AssertionError(f"unexpected request {method} {path}")
+
+
+class DynamicMainTests(unittest.TestCase):
+    BASE = ["--dynamic", "--consent-reference", "SEC-123", "--duration", "0", "--poll-interval", "0.001",
+            "--fail-on", "NONE"]
+
+    def _run(self, server, extra):
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".apk", delete=False) as f:
+            f.write(b"x")
+            apk = f.name
+        try:
+            with patch("urllib.request.urlopen", server), patch("sys.stdout", new_callable=io.StringIO) as out, \
+                    patch("sys.stderr", new_callable=io.StringIO) as err:
+                code = malimite_ci.main(["--url", "http://x", "--file", apk, "--no-ci-autodetect", *extra])
+            return code, out.getvalue(), err.getvalue()
+        finally:
+            Path(apk).unlink(missing_ok=True)
+
+    def _server(self, verdict="CONFIRMED", severity="HIGH", **kw):
+        return FakeServer(
+            vulns_before=[_finding("MASTG-TEST-0232", severity)],
+            vulns_after=[_finding("MASTG-TEST-0232", severity, dyn_verdict=verdict, dyn_session_id="d1")],
+            verdicts=[{"rule_id": "MASTG-TEST-0232", "verdict": verdict, "confidence": "HIGH"}], **kw)
+
+    def test_consent_reference_required(self):
+        server = self._server()
+        for ref in ([], ["--consent-reference", "  "]):
+            code, _, err = self._run(server, ["--dynamic", *ref])
+            self.assertEqual(code, 2)
+            self.assertIn("human must have authorized", err)
+        self.assertEqual(server.requests, [])  # refused before any upload
+
+    def test_probes_and_preset_are_exclusive(self):
+        with patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as cm:
+            malimite_ci.build_arg_parser().parse_args(
+                ["--url", "u", "--file", "f", "--probes", "a", "--probe-preset", "all"])
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_confirmed_high_fails_at_high(self):
+        server = self._server()
+        code, out, _ = self._run(server, [*self.BASE, "--fail-on-confirmed", "HIGH"])
+        self.assertEqual(code, 1)
+        self.assertIn("MASTG-TEST-0232", out)
+        self.assertIn("not proof", out)
+        create = next(b for m, p, b in server.requests if p.endswith("/dynamic/sessions") and m == "POST")
+        self.assertEqual(create["consent"], {"accepted": True, "statement_version": "2026-11", "scope_note": "SEC-123"})
+        self.assertEqual(create["device_id"], "r1:emu")
+        self.assertEqual(create["probes"], [{"id": "android.crypto.cipher-trace"}])  # findings preset
+        self.assertFalse(create["options"]["capture_traffic"])
+        paths = [p for _, p, _ in server.requests]
+        self.assertLess(paths.index("/api/v1/scans/s1/dynamic/sessions/d1/stop"),
+                        paths.index("/api/v1/scans/s1/dynamic/sessions/d1/finalize"))
+
+    def test_confirmed_medium_passes_at_high(self):
+        code, _, _ = self._run(self._server(severity="MEDIUM"), [*self.BASE, "--fail-on-confirmed", "HIGH"])
+        self.assertEqual(code, 0)
+
+    def test_refuted_and_inconclusive_pass(self):
+        for verdict in ("REFUTED", "INCONCLUSIVE"):
+            code, out, _ = self._run(self._server(verdict=verdict), [*self.BASE, "--fail-on-confirmed", "INFO"])
+            self.assertEqual(code, 0, verdict)
+            self.assertIn(verdict, out)
+
+    def test_explicit_probes_device_and_capture(self):
+        server = self._server()
+        code, _, _ = self._run(server, [*self.BASE, "--probes", "a.b, c.d", "--device", "r9:dev",
+                                        "--capture-traffic"])
+        self.assertEqual(code, 0)
+        create = next(b for m, p, b in server.requests if p.endswith("/dynamic/sessions") and m == "POST")
+        self.assertEqual(create["probes"], [{"id": "a.b"}, {"id": "c.d"}])
+        self.assertEqual(create["device_id"], "r9:dev")
+        self.assertTrue(create["options"]["capture_traffic"])
+        self.assertNotIn("/api/v1/dynamic/devices", [p for _, p, _ in server.requests])
+
+    def test_json_out_has_dynamic_summary(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out_path = str(Path(d) / "r.json")
+            code, _, _ = self._run(self._server(), [*self.BASE, "--fail-on-confirmed", "HIGH", "--json-out", out_path])
+            with open(out_path) as f:
+                summary = json.load(f)
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["verdict"], "pass")          # static gate, --fail-on NONE
+        self.assertEqual(summary["overall_verdict"], "fail")
+        dyn = summary["dynamic"]
+        self.assertEqual(dyn["verdict"], "fail")
+        self.assertEqual(dyn["consent_reference"], "SEC-123")
+        self.assertEqual(dyn["verdicts"], [{"rule_id": "MASTG-TEST-0232", "verdict": "CONFIRMED", "confidence": "HIGH"}])
+        self.assertIn("not proof", dyn["note"])
+
+    def test_409_device_busy_exits_5(self):
+        server = self._server(create_error=(409, "The device is busy with session abc"))
+        code, _, err = self._run(server, [*self.BASE, "--fail-on-confirmed", "HIGH"])
+        self.assertEqual(code, 5)
+        self.assertIn("409", err)
+        self.assertIn("busy", err)
+
+    def test_no_ready_device_exits_5(self):
+        code, _, err = self._run(self._server(devices=[]), self.BASE)
+        self.assertEqual(code, 5)
+        self.assertIn("no ready device", err)
+
+    def test_preset_with_no_match_exits_5(self):
+        server = self._server()
+        server.vulns = [[_finding("MASTG-TEST-9999")]] * 2
+        code, _, err = self._run(server, self.BASE)
+        self.assertEqual(code, 5)
+        self.assertIn("no probe selected", err)
+
+    def test_session_aborted_before_running_exits_5_and_stops(self):
+        server = self._server(session_states=("preparing", "aborted"))
+        code, _, err = self._run(server, self.BASE)
+        self.assertEqual(code, 5)
+        self.assertIn("aborted", err)
+        self.assertNotIn("/api/v1/scans/s1/dynamic/sessions/d1/finalize", [p for _, p, _ in server.requests])
+
+    def test_session_never_running_times_out_and_is_stopped(self):
+        server = self._server(session_states=("preparing",))
+        code, _, err = self._run(server, [*self.BASE, "--session-timeout", "0.01"])
+        self.assertEqual(code, 5)
+        self.assertIn("still 'preparing'", err)
+        self.assertIn("/api/v1/scans/s1/dynamic/sessions/d1/stop", [p for _, p, _ in server.requests])
+
+
 if __name__ == "__main__":
     unittest.main()

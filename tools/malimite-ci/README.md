@@ -121,11 +121,56 @@ triage override (`effective_severity`) is honored over the original scanner-assi
 
 | Code | Meaning |
 |---|---|
-| `0` | Scan completed; no finding met `--fail-on` (or `--fail-on NONE`) |
-| `1` | Scan completed; a finding at/above `--fail-on` was found — **fail the build** |
-| `2` | Usage/configuration error (bad args, file not found) |
-| `3` | Could not reach the server, or an HTTP/network error occurred |
+| `0` | Scan completed; no finding met `--fail-on` (or `--fail-on NONE`), and with `--dynamic` no CONFIRMED finding met `--fail-on-confirmed` |
+| `1` | A finding at/above `--fail-on` was found, or (with `--dynamic`) a finding this session CONFIRMED is at/above `--fail-on-confirmed` — **fail the build**. `--json-out` says which gate tripped |
+| `2` | Usage/configuration error (bad args, file not found, `--dynamic` without `--consent-reference`) |
+| `3` | Could not reach the server, or an HTTP/network error occurred (static phase) |
 | `4` | The scan itself errored server-side, or exceeded `--timeout` while still running |
+| `5` | `--dynamic` phase failed: the session API refused (e.g. HTTP 409 device busy or runner offline, 400 unknown probe), `--device auto` found no ready device, no probe was selected, the session was aborted, or it did not reach `running` / finish within `--session-timeout`. Any HTTP error during the dynamic phase is 5, not 3 |
+
+## Dynamic gate (`--dynamic`)
+
+After the static scan, `--dynamic` runs one Dynamic Analysis session on a device and can fail the
+build on findings it **confirms** at runtime. It needs `DYNAMIC_ENABLED=true` on the server and a
+connected runner (see `docs/dynamic-analysis/RUNNER.md`). Android (`.apk`) scans only.
+
+```bash
+python3 malimite_ci.py \
+  --url "$MALIMITE_URL" --api-key "$MALIMITE_API_KEY" \
+  --file app-release.apk --fail-on NONE \
+  --dynamic --consent-reference "SEC-1234" \
+  --device auto --probe-preset findings --duration 120 \
+  --fail-on-confirmed HIGH --json-out malimite-result.json
+```
+
+Flow: scan → wait done → create session → wait `running` → observe for `--duration` → stop → wait
+`done`/`error` → finalize → read verdicts and the scan's findings → print a verdict table
+(rule, verdict, confidence) → apply both gates.
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--dynamic` | off | Enable the dynamic phase |
+| `--consent-reference` | *(required with `--dynamic`)* | Reference to the **human** authorization to test this app on this device (ticket, change request). The client refuses to run without it. Sent as `consent.scope_note` (max 500 chars) with `accepted: true`, `statement_version: "2026-11"` and stored with the session |
+| `--device` | `auto` | A `device_id` from `GET /api/v1/dynamic/devices`, or `auto` = the first device not busy with another session |
+| `--probes` | — | Comma-separated probe ids. Excludes `--probe-preset` |
+| `--probe-preset` | `findings` | `findings`: probes whose manifest rules match the rule of an open finding (`DYN-` prefix stripped; a letter suffix such as `MASTG-TEST-0324b` is kept, it is a separate rule), as the web launcher does. `all`: the whole catalog |
+| `--duration` | `60` | Seconds the session runs before it is stopped. Nothing drives the app's UI: only code that runs on launch or by itself is observed |
+| `--capture-traffic` | off | Route the device's HTTP(S) traffic through the runner's proxy |
+| `--fail-on-confirmed` | `NONE` | `INFO`, `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`: exit 1 when a finding whose `dyn_verdict` is CONFIRMED **by this session** has `effective_severity` ≥ the threshold. Findings marked `false_positive`/`fixed` are ignored |
+| `--session-timeout` | `180` | Max seconds to wait for `running`, and again for the session to finish after stop |
+
+**Only CONFIRMED fails the gate.** REFUTED, NOT_REPRODUCED and INCONCLUSIVE never do, and none of them
+is proof the app is safe: a session only sees the code paths it exercised. The output and
+`--json-out` say this.
+
+With `--json-out`, the summary gets `overall_verdict` (both gates) and a `dynamic` object:
+`session_id`, `device_id`, `probes`, `state`, `consent_reference`, `verdicts` (`rule_id`, `verdict`,
+`confidence`), `verdict_counts`, `fail_on_confirmed`, `confirmed_failing`, `verdict`, `note`. The
+existing top-level `verdict` stays the static gate only. When the dynamic phase fails (exit 5) no
+summary is written.
+
+If the client fails after creating the session (timeout, abort), it sends a stop so the device is
+freed for the next job.
 
 ## Example: Bitbucket Pipelines step
 
@@ -168,10 +213,12 @@ cd tools/malimite-ci
 python3 -m unittest test_malimite_ci -v
 ```
 
-24 tests, all network calls mocked at `urllib.request.urlopen` — no live server required. The
+All network calls mocked at `urllib.request.urlopen` — no live server required. The
 severity-gating logic (`should_fail`, `active_findings`, `severity_counts`) is tested directly as
 pure functions; the upload → poll → fetch flow is tested with mocked HTTP responses, including
-error paths (HTTP error, connection error, scan error state, timeout).
+error paths (HTTP error, connection error, scan error state, timeout). The `--dynamic` flow is
+tested against a fake server routed by path: consent required, preset selection, gate decisions,
+409 busy, no ready device, abort, and timeout.
 
 Also runs automatically on every pull request and push to `main` via `.github/workflows/ci.yml`'s
 `malimite-ci-client` job.
