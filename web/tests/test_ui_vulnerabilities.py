@@ -51,7 +51,9 @@ def _scan(root: Path) -> None:
         rows = [("MASTG-TEST-0232", "Broken mode", "CONFIRMED", "abcd1234ffff", ref),   # verdict from a session
                 ("MASTG-TEST-0221", "Broken algorithm", None, None, None),              # a probe covers it: NOT_TESTED
                 ("MASTG-TEST-0212", "Hardcoded key", "INCONCLUSIVE", "abcd1234ffff", None),
-                ("MASTG-TEST-9999", "No probe covers this", None, None, None)]          # no dynamic state at all
+                ("MASTG-TEST-9999", "No probe covers this", None, None, None),          # no dynamic state at all
+                # The opposite of MASTG-TEST-0324, which the root probe covers: a suffix is a different rule.
+                ("MASTG-TEST-0324b", "Root Detection Absent", None, None, None)]
         for rule, title, verdict, sid, evref in rows:
             c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Category, Severity, CvssScore, AffectedName, "
                       "ExecutableName, CreatedAt, DynVerdict, DynSessionId, DynEvidenceRef) VALUES (?,?,?,?,?,?,?,1,?,?,?)",
@@ -118,7 +120,8 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
     def test_every_finding_is_rendered_with_its_dynamic_state(self):
         states = {rule: re.search(r'data-dyn="([^"]*)"', html).group(1) for rule, html in self.cards.items()}
         self.assertEqual(states, {"MASTG-TEST-0232": "CONFIRMED", "MASTG-TEST-0221": "NOT_TESTED",
-                                  "MASTG-TEST-0212": "INCONCLUSIVE", "MASTG-TEST-9999": ""})
+                                  "MASTG-TEST-0212": "INCONCLUSIVE", "MASTG-TEST-9999": "",
+                                  "MASTG-TEST-0324b": ""})
 
     def test_confirmed_panel_shows_the_session_and_offers_reverify(self):
         card = self.cards["MASTG-TEST-0232"]
@@ -137,6 +140,11 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
 
     def test_a_rule_no_probe_covers_has_no_panel(self):
         self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-9999"])
+
+    def test_a_suffixed_rule_is_not_verified_by_its_base_rules_probe(self):
+        # 0324b means root detection is absent, 0324 that it is referenced. Treating them as one rule would show
+        # runtime root checks as confirming "absent". A suffixed rule gets a panel only if a probe names it.
+        self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-0324b"])
 
     def test_verdict_filter_is_offered(self):
         self.assertIn('id="vuln-dyn"', self.dom)
