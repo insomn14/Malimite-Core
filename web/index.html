@@ -1430,6 +1430,8 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 /* In-app confirm / prompt / alert dialog (replaces the browser's native ones) */
 .ui-dlg-ov{z-index:400}
 .ui-dlg{width:min(440px,100%)}
+.ui-dlg.ui-dlg-wide{width:min(680px,100%)}
+.ui-dlg-wide .ui-dlg-body{overflow-y:auto}
 .ui-dlg-body{display:flex;gap:.9rem;padding:1.3rem 1.4rem 1rem}
 .ui-dlg-ico{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent-s,#eef2ff);color:var(--accent)}
 .ui-dlg-ico.danger{background:#fee2e2;color:var(--red)}
@@ -1439,15 +1441,37 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .ui-dlg-txt p{margin:0;font-size:.85rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 .ui-dlg-txt .ctl{width:100%;margin-top:.7rem}
 .ui-dlg-err{margin-top:.35rem;font-size:.74rem;color:#b91c1c}
+.ui-dlg-check{display:flex;gap:.6rem;align-items:flex-start;margin-top:.7rem;padding:.6rem .7rem;border:1px solid var(--border-strong,#8b909a);border-radius:8px;font-size:.84rem;cursor:pointer}
+.ui-dlg-check input{margin-top:.15rem}
+.ui-dlg-lbl{display:block;margin-top:.8rem;font-size:.8rem;font-weight:600}
+.ui-dlg-list{margin:.4rem 0 0;padding-left:1.1rem;font-size:.84rem}
+.ui-dlg-list li{margin:.25rem 0}
 .btn.btn-danger-solid{background:var(--red);color:#fff}.btn.btn-danger-solid:hover{filter:brightness(.92)}
 @media(max-width:600px){.cfgp-grid{grid-template-columns:1fr}}
 
 /* Dynamic tab (D1) */
 .dyn-stack{display:flex;flex-direction:column;gap:1rem}
+.dynl{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1rem;align-items:start}
+@media(max-width:900px){.dynl{grid-template-columns:1fr}}
+.dynl-step{border:0;padding:0;margin:0 0 1.1rem;min-width:0}
+.dynl-step legend{display:flex;align-items:center;gap:.5rem;font-weight:700;margin-bottom:.6rem;padding:0}
+.dynl-n{display:inline-flex;align-items:center;justify-content:center;width:1.4rem;height:1.4rem;border-radius:50%;background:var(--accent);color:#fff;font-size:.75rem}
+.dynl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.6rem}
+.dynl-card{display:flex;gap:.6rem;align-items:flex-start;padding:.7rem .8rem;border:1px solid var(--border-strong,#8b909a);border-radius:10px;cursor:pointer;font-size:.88rem}
+.dynl-card:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:#f7f7ff}
+.dynl-card.is-off{opacity:.55;cursor:not-allowed}
+.dynl-card input{margin-top:.2rem}
+.dynl-sub{display:block;font-size:.76rem;color:var(--muted);margin-top:.2rem}
+.dynl-plan{position:sticky;top:1rem}
+.dynl-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.75rem 0}
+.dynl-dl dt{color:var(--muted)}
+.dynl-dl dd{margin:0;overflow-wrap:anywhere}
+.dynl-k{font-size:.8rem;font-weight:700;margin-top:.5rem}
+.dynl-bar{height:6px;border-radius:999px;background:#e5e7eb;margin:.4rem 0 .25rem;overflow:hidden}
+.dynl-bar span{display:block;height:100%;background:var(--accent)}
 .dyn-probes{display:flex;flex-direction:column;gap:.5rem;margin-top:.25rem}
 .dyn-probe{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;cursor:pointer}
 .dyn-probe input{margin-top:.2rem}
-.dyn-consent{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
 .dyn-table-wrap{overflow-x:auto}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -3719,6 +3743,8 @@ function cmBodyHtml(m) {
 
 // Promise-based replacements for confirm()/prompt()/alert(): resolves true/false (confirm), the trimmed
 // string or null (input), or undefined (alert). Esc/backdrop cancel; Enter confirms.
+// Optional: `html` (markup the caller already escaped) replaces the message; `checks` (labels as escaped markup)
+// are boxes that must all be ticked before OK is enabled; `input.label` names the text field.
 function uiDialog(o) {
   return new Promise(resolve => {
     const prev = document.activeElement;
@@ -3726,12 +3752,14 @@ function uiDialog(o) {
     const ov = document.createElement('div');
     ov.className = 'ae-overlay ui-dlg-ov';
     ov.innerHTML = `
-      <div class="cm-modal ui-dlg" role="alertdialog" aria-modal="true" aria-labelledby="${uid}-t" aria-describedby="${uid}-m">
+      <div class="cm-modal ui-dlg${o.wide ? ' ui-dlg-wide' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="${uid}-t" aria-describedby="${uid}-m">
         <div class="ui-dlg-body">
-          <div class="ui-dlg-ico${o.danger ? ' danger' : ''}">${ico(o.danger ? 'trash' : (o.alert ? 'alert' : 'info'))}</div>
+          <div class="ui-dlg-ico${o.danger ? ' danger' : ''}">${ico(o.icon || (o.danger ? 'trash' : (o.alert ? 'alert' : 'info')))}</div>
           <div class="ui-dlg-txt">
             <h3 id="${uid}-t">${esc(o.title || '')}</h3>
-            <p id="${uid}-m">${esc(o.message || '')}</p>
+            ${o.html ? `<div id="${uid}-m">${o.html}</div>` : `<p id="${uid}-m">${esc(o.message || '')}</p>`}
+            ${(o.checks || []).map((c, i) => `<label class="ui-dlg-check"><input type="checkbox" data-check="${i}"><span>${c}</span></label>`).join('')}
+            ${o.input?.label ? `<label class="ui-dlg-lbl" for="${uid}-i">${esc(o.input.label)}</label>` : ''}
             ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/><div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
           </div>
         </div>
@@ -3741,7 +3769,10 @@ function uiDialog(o) {
         </div>
       </div>`;
     document.body.appendChild(ov);
-    const inp = ov.querySelector('input');
+    const inp = ov.querySelector('#' + uid + '-i');
+    const okBtn = ov.querySelector('[data-r=ok]'), boxes = [...ov.querySelectorAll('[data-check]')];
+    const allTicked = () => boxes.every(b => b.checked);
+    if (boxes.length) { okBtn.disabled = true; boxes.forEach(b => b.addEventListener('change', () => { okBtn.disabled = !allTicked(); })); }
     const done = v => {
       document.removeEventListener('keydown', onKey, true);
       ov.remove();
@@ -3749,6 +3780,7 @@ function uiDialog(o) {
       resolve(v);
     };
     const accept = () => {
+      if (!allTicked()) return;
       if (!inp) return done(o.alert ? undefined : true);
       const v = inp.value.trim();
       if (!v && !o.input.allowEmpty) { document.getElementById(uid + '-e').textContent = 'This field cannot be empty.'; inp.focus(); return; }
@@ -3770,8 +3802,8 @@ function uiDialog(o) {
     ov.querySelector('[data-r=ok]').onclick = accept;
     const c = ov.querySelector('[data-r=cancel]'); if (c) c.onclick = cancel;
     // Destructive prompts start on Cancel so a stray Enter can't delete anything.
-    (inp || (o.danger && c) || ov.querySelector('[data-r=ok]')).focus();
-    if (inp) inp.select();
+    (boxes[0] || inp || (o.danger && c) || okBtn).focus();
+    if (inp && !boxes.length) inp.select();
   });
 }
 const uiConfirm = (message, o = {}) => uiDialog({title: 'Are you sure?', confirmLabel: 'Confirm', ...o, message});
@@ -4237,29 +4269,62 @@ async function tabDynamic(el, id, detail) {
     Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const [devices, probes, sessions] = await Promise.all([
-    api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`)]);
+  const [devices, probes, sessions, findings] = await Promise.all([
+    api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`),
+    api(`/scans/${id}/vulnerabilities`).catch(() => [])]);   // only feeds the plan; a scan without findings still launches
   dynView.probes = probes;
+  dynLaunch.package = detail.bundle_id || '';
+  dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
+    .map(f => dynBaseRule(f.rule_id)));
   const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
   dynView.prefill = null;
   el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre);
+  dynPlanUpdate(id);
   if (pre) {
     document.getElementById('dyn-launch')?.scrollIntoView({block: 'start'});
-    document.getElementById('dyn-device')?.focus();
+    document.querySelector('input[name="dyn-dev"]:checked, input[name="dyn-dev"]:not(:disabled)')?.focus();
   }
   if (dynView.sid) await dynOpenConsole(id, dynView.sid);
 }
 
+// Session launcher state for the scan on screen: its package and the rules of its open findings (for the plan).
+const dynLaunch = {package: '', openRules: new Set()};
+const DYN_PRESETS = [
+  ['findings', 'From static findings', "Picks the probes that can verify this scan's open findings."],
+  ['all', 'All probes', 'Every probe in the catalog.'],
+  ['custom', 'Custom', 'Your own choice in the list below.'],
+];
+function dynPresetProbes(key, probes) {
+  if (key === 'findings') return probes.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
+  if (key === 'all') return probes.map(p => p.id);
+  return null;   // custom: keep what is ticked
+}
+
 function dynHtml(id, devices, probes, sessions, detail, pre = null) {
-  const deviceOpts = devices.length
-    ? devices.map(d => `<option value="${escAttr(d.device_id)}"${d.busy_session_id ? ' disabled' : ''}>${esc(d.label)} (${esc(d.runner_label)})${d.busy_session_id ? ' · busy' : ''}</option>`).join('')
-    : '';
-  const probeRows = probes.map(p => `
-    <label class="dyn-probe">
-      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${!pre || pre.probes.includes(p.id) ? 'checked' : ''} onchange="dynFormCheck('${id}')">
-      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
-      <span class="muted"> · ${esc(p.intrusiveness)} · ${esc(p.phase)}</span></span>
+  const firstReady = devices.find(d => !d.busy_session_id)?.device_id;
+  const deviceCards = devices.map(d => `
+    <label class="dynl-card${d.busy_session_id ? ' is-off' : ''}">
+      <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === firstReady ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
+      <span><strong>${esc(d.label)}</strong> <span class="badge badge-queued">${esc(d.platform)}</span>
+        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
     </label>`).join('');
+  const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
+  const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
+  const presetCards = DYN_PRESETS.map(([k, label, desc]) => `
+    <label class="dynl-card">
+      <input type="radio" name="dyn-preset" value="${k}" ${k === preset ? 'checked' : ''} onchange="dynPreset('${id}', this.value)">
+      <span><strong>${esc(label)}</strong>${k === 'findings' ? ' <span class="badge badge-queued">Recommended</span>' : ''}
+        <span class="dynl-sub">${esc(desc)}</span></span>
+    </label>`).join('');
+  const probeRows = probes.map(p => {
+    const open = p.rules.filter(r => dynLaunch.openRules.has(r)).length;
+    return `
+    <label class="dyn-probe">
+      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${ticked.has(p.id) ? 'checked' : ''} onchange="dynProbeToggled('${id}')">
+      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
+      <span class="muted"> · ${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness${open ? ` · verifies ${open} open finding rule${open === 1 ? '' : 's'}` : ''}</span></span>
+    </label>`;
+  }).join('');
   const sessionRows = sessions.length
     ? sessions.map(s => `
       <tr class="dyn-row${s.session_id === dynView.sid ? ' sel' : ''}" data-sid="${escAttr(s.session_id)}" onclick="dynOpen('${id}','${s.session_id}')">
@@ -4279,32 +4344,26 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
     </div>` : '';
   return `
     <div class="dyn-stack">
-      <div class="card">
-        <h3>Devices</h3>
-        ${noRunner}
-        ${devices.length ? `<div class="muted">${devices.length} device(s) connected. Package: <span class="mono">${esc(detail.bundle_id || '')}</span></div>` : ''}
-      </div>
+      <div class="dynl">
       <div class="card" id="dyn-launch">
-        <h3>Start a session</h3>
-        ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .5rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
-        <p class="muted" style="margin:.25rem 0 .75rem">Runs the app on the device with passive probes. Probes observe, they do not change behavior. Nothing is sent to the app's network or changed on the device beyond installing this APK.</p>
-        <div class="field"><label>Device</label>
-          <select id="dyn-device" onchange="dynFormCheck('${id}')" ${devices.length ? '' : 'disabled'}>
-            <option value="">${devices.length ? 'Choose a device' : 'No device connected'}</option>${deviceOpts}
-          </select></div>
-        <div class="field"><label>Probes</label><div class="dyn-probes">${probeRows}</div></div>
-        <div class="field"><label>Network</label>
-          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynFormCheck('${id}')">
+        <h3>New dynamic session</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem">Run <span class="mono">${esc(detail.bundle_id || '')}</span> on a device, load probes, and verify static findings against real behavior. Probes observe; the app gets real answers.</p>
+        ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .75rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
+        <fieldset class="dynl-step"><legend><span class="dynl-n">1</span> Device</legend>
+          ${devices.length ? `<div class="dynl-cards">${deviceCards}</div>` : noRunner}
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probes</legend>
+          <div class="dynl-cards">${presetCards}</div>
+          <div class="dyn-probes" style="margin-top:.75rem">${probeRows}</div>
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Capture</legend>
+          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynPlanUpdate('${id}')">
             <span><strong>Capture HTTP(S) traffic</strong><span class="muted"> through a local proxy. This routes <em>all</em> traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.</span></span></label>
-          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled>
+          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')">
             <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
-        </div>
-        <label class="dyn-consent">
-          <input type="checkbox" id="dyn-consent" onchange="dynFormCheck('${id}')">
-          <span>I am authorized to test this app on this device. I understand the session installs the APK and records runtime behavior, and that events are stored for this scan. If traffic capture is on, I understand all of the device's HTTP(S) traffic goes through the proxy until the session ends.</span>
-        </label>
-        <div style="margin-top:.75rem"><button type="button" class="btn btn-primary" id="dyn-start" disabled onclick="dynStart('${id}')">Start session</button></div>
-        <div id="dyn-msg"></div>
+        </fieldset>
+      </div>
+      <aside class="card dynl-plan" id="dyn-plan" aria-live="polite"></aside>
       </div>
       <div class="card">
         <h3>Sessions</h3>
@@ -4347,25 +4406,89 @@ function dynConsoleShell(id) {
     </div>`;
 }
 
-function dynFormCheck(id) {
-  const btn = document.getElementById('dyn-start');
-  if (!btn) return;
-  const device = document.getElementById('dyn-device')?.value;
-  const consent = document.getElementById('dyn-consent')?.checked;
-  const probes = [...document.querySelectorAll('input[name="dyn-probe"]:checked')].length;
-  const sys = document.getElementById('dyn-sysca');
-  if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
-  btn.disabled = !(device && consent && probes);
+function dynChosen() {
+  const dev = document.querySelector('input[name="dyn-dev"]:checked');
+  const ids = new Set([...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => i.value));
+  return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
+          probes: (dynView.probes || []).filter(p => ids.has(p.id)),
+          traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked};
 }
 
-async function dynStart(id) {
+function dynPreset(id, key) {
+  const want = dynPresetProbes(key, dynView.probes || []);
+  if (want) document.querySelectorAll('input[name="dyn-probe"]').forEach(i => { i.checked = want.includes(i.value); });
+  dynPlanUpdate(id);
+}
+
+function dynProbeToggled(id) {   // a hand-picked list is a custom plan
+  const custom = document.querySelector('input[name="dyn-preset"][value="custom"]');
+  if (custom) custom.checked = true;
+  dynPlanUpdate(id);
+}
+
+function dynPlanUpdate(id) {
+  const plan = document.getElementById('dyn-plan');
+  if (!plan) return;
+  const sys = document.getElementById('dyn-sysca');
+  if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
+  const c = dynChosen(), open = dynLaunch.openRules;
+  const covered = new Set(c.probes.flatMap(p => p.rules).filter(r => open.has(r)));
+  const rank = {passive: 0, active: 1, bypass: 2};
+  const maxIntr = c.probes.reduce((m, p) => (rank[p.intrusiveness] > rank[m] ? p.intrusiveness : m), 'passive');
+  const preset = document.querySelector('input[name="dyn-preset"]:checked')?.value;
+  const pct = open.size ? Math.round(100 * covered.size / open.size) : 0;
+  plan.innerHTML = `
+    <h3 style="margin:0">Session plan</h3>
+    <dl class="dynl-dl">
+      <dt>App</dt><dd class="mono">${esc(dynLaunch.package)}</dd>
+      <dt>Device</dt><dd>${c.dev ? esc(c.devName) : '<span class="muted">none</span>'}</dd>
+      <dt>Preset</dt><dd>${esc((DYN_PRESETS.find(x => x[0] === preset) || [])[1] || '')}</dd>
+      <dt>Probes</dt><dd>${c.probes.length}</dd>
+      <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
+      <dt>Traffic</dt><dd>${c.traffic ? (c.sysca ? 'Intercepted, system CA' : 'Intercepted, user CA') : 'Not captured'}</dd>
+      <dt>Mode</dt><dd>Manual</dd>
+    </dl>
+    <div class="dynl-k">Static findings this plan can verify</div>
+    <div class="dynl-bar" role="img" aria-label="${covered.size} of ${open.size} open rules"><span style="width:${pct}%"></span></div>
+    <div class="dynl-sub">${open.size
+      ? `${covered.size} of ${open.size} open rule${open.size === 1 ? '' : 's'} can be verified.${open.size > covered.size ? ` The other ${open.size - covered.size} have no matching probe.` : ''}`
+      : 'This scan has no open findings.'}</div>
+    <button type="button" class="btn btn-primary" id="dyn-start" style="width:100%;margin-top:.9rem" ${c.dev && c.probes.length ? '' : 'disabled'} onclick="dynReview('${id}')">${ico('play')} Review &amp; start…</button>
+    <div class="dynl-sub" style="margin-top:.4rem">You confirm authorization on the next step. Nothing runs on the device before that.</div>
+    <div id="dyn-msg"></div>`;
+}
+
+// The consent step: says exactly what will happen, and Start stays disabled until every box is ticked.
+async function dynReview(id) {
+  const c = dynChosen();
+  if (!c.dev || !c.probes.length) return;
+  const pkg = dynLaunch.package;
+  const intrusive = c.probes.filter(p => p.intrusiveness !== 'passive');
+  const items = [
+    `Install and launch <strong class="mono">${esc(pkg)}</strong> on <strong>${esc(c.devName)}</strong>.`,
+    `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
+    c.traffic ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
+    `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
+  ].filter(Boolean);
+  const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
+  if (intrusive.length) checks.push(`<strong>I understand ${intrusive.length === 1 ? 'one probe changes' : intrusive.length + ' probes change'} app behavior</strong> (${intrusive.map(p => esc(p.title)).join(', ')}). It can trigger fraud or RASP alerts and change what the app does.`);
+  const note = await uiDialog({
+    title: 'Confirm you are authorized to test this app', icon: 'shield', confirmLabel: 'Start session', wide: true,
+    html: `<p style="margin:0">If you continue, Malimite will:</p><ul class="ui-dlg-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>`,
+    checks, input: {label: 'Engagement or ticket reference (optional)', placeholder: 'e.g. ENG-2291', allowEmpty: true},
+  });
+  if (note === null) return;   // cancelled
+  await dynStart(id, note);
+}
+
+async function dynStart(id, scopeNote = '') {
   const msg = document.getElementById('dyn-msg');
+  const c = dynChosen();
   const body = {
-    device_id: document.getElementById('dyn-device').value,
-    probes: [...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => ({id: i.value})),
-    options: {capture_traffic: !!document.getElementById('dyn-traffic')?.checked,
-              system_ca: !!document.getElementById('dyn-sysca')?.checked},
-    consent: {accepted: true, statement_version: '2026-11', scope_note: ''},
+    device_id: c.dev?.value,
+    probes: c.probes.map(p => ({id: p.id})),
+    options: {capture_traffic: c.traffic, system_ca: c.sysca},
+    consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
   };
   try {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
