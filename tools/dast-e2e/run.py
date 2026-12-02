@@ -45,6 +45,16 @@ COVERAGE_PROBE_VERSIONS = {"android.crypto.cipher-trace": "1.1.0", "android.stor
 COVERAGE_FILE_WRITES = {"export.txt": False, "activity.log": True, "page.html": False}  # basename -> append
 COVERAGE_APP_TEXT = ["export written to external storage", "log appended on external storage"]
 
+# Guided session (crypto + file-write probes, >= 65 s): rules ticked while running, and the verdicts expected.
+# --guided is the guided-mode branch before the merge (manifests without duration-only NOT_REPRODUCED rules);
+# --guided-merged is feat/dynamic-d2 after it (probe-coverage manifests: tick + probe event = coverage).
+GUIDED_PRE_MERGE = {"ticks": ["MASTG-TEST-0202"], "verdicts": {"MASTG-TEST-0202": "CONFIRMED"},
+                    "no_not_reproduced": True}
+GUIDED_MERGED = {"ticks": ["MASTG-TEST-0221", "MASTG-TEST-0232"],
+                 "verdicts": {"MASTG-TEST-0232": "CONFIRMED", "MASTG-TEST-0221": "NOT_REPRODUCED",
+                              "MASTG-TEST-0202": "CONFIRMED"},
+                 "no_not_reproduced": False}
+
 results: list[dict] = []
 _t0 = time.monotonic()
 
@@ -247,7 +257,9 @@ def main() -> int:
     ap.add_argument("--json-out", type=Path, help="also write the result JSON here")
     x = ap.add_argument_group("branch checks, on top of the baseline")
     x.add_argument("--probe-coverage", action="store_true", help="feat/dast-probe-coverage expectations")
-    x.add_argument("--guided", action="store_true", help="feat/dast-guided-mode: one extra guided session")
+    x.add_argument("--guided", action="store_true", help="feat/dast-guided-mode before the merge: one guided session")
+    x.add_argument("--guided-merged", action="store_true",
+                   help="merged feat/dynamic-d2: guided session expecting NOT_REPRODUCED from tick + probe event")
     x.add_argument("--onboarding", action="store_true",
                    help="feat/dast-device-onboarding: device info, foreign adb reverse kept, frida-server directory")
     x.add_argument("--ci-client", type=Path, metavar="MALIMITE_CI_PY",
@@ -358,7 +370,7 @@ def _run(a, repo: Path, work: Path) -> None:
     env = dict(os.environ, SCAN_DIR=str(scans), DYNAMIC_ENABLED="true", API_KEY="", CLI_JAR=str(jar),
                DYNAMIC_RUNNERS_PATH=str(work / "dynamic-runners.json"), DYNAMIC_PROBES_DIR=str(repo / "probes"),
                LLM_CONFIG_PATH=str(work / "llm-config.json"), SLACK_WEBHOOK_URL="", SCAN_RETENTION_DAYS="0",
-               PYTHONPATH=str(repo / "web"))
+               PYTHONPATH=str(repo / "web"), PYTHONDONTWRITEBYTECODE="1")
     if "GHIDRA_HOME" not in env and (Path.home() / ".malimite-native/tools/ghidra").is_dir():
         env["GHIDRA_HOME"] = str(Path.home() / ".malimite-native/tools/ghidra")
     web_log = work / "web.log"
@@ -388,7 +400,7 @@ def _run(a, repo: Path, work: Path) -> None:
     renv = {k: v for k, v in os.environ.items() if not k.startswith("MALIMITE_")}
     renv.update(MALIMITE_RUNNER_TOKEN=tok["token"], MALIMITE_WEB_URL=api.base, MALIMITE_RUNNER_LABEL="e2e",
                 MALIMITE_FRIDA_SERVER=frida_server, MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
-                PYTHONPATH=str(repo / "runner"))
+                PYTHONPATH=str(repo / "runner"), PYTHONDONTWRITEBYTECODE="1")
     runner_log = work / "runner.log"
     runner = spawn("runner", [a.runner_python, "-m", "malimite_runner", "-v"], repo / "runner", renv, runner_log)
     device_id = f"{tok['runner_id']}:{serial}"
@@ -491,8 +503,8 @@ def _run(a, repo: Path, work: Path) -> None:
     if a.probe_coverage:
         for rule in COVERAGE_ABSENT_VERDICTS:
             check(f"no verdict for {rule}", rule not in verdicts, verdicts.get(rule))
-    if a.guided:
-        guided_session(api, scan_id, device_id, serial)
+    if a.guided or a.guided_merged:
+        guided_session(api, scan_id, device_id, serial, GUIDED_MERGED if a.guided_merged else GUIDED_PRE_MERGE)
     if a.ci_client:
         ci_run(a, api, apk, serial, work)
 
@@ -516,35 +528,47 @@ def coverage_checks(serial: str, events: list[dict]) -> None:
           all(t in text for t in COVERAGE_APP_TEXT) and "failed" not in text, text or xml[-500:])
 
 
-def guided_session(api: Api, scan_id: str, device_id: str, serial: str) -> None:
+def guided_session(api: Api, scan_id: str, device_id: str, serial: str, want: dict) -> None:
     base = f"/api/v1/scans/{scan_id}/dynamic/sessions"
+    ticks = want["ticks"]
 
-    def tick(sid):
-        return api.call("PUT", f"{base}/{sid}/checklist/MASTG-TEST-0202", body={"done": True})
+    def tick(sid, rule):
+        return api.call("PUT", f"{base}/{sid}/checklist/{rule}", body={"done": True})
 
     def before(sid):
-        code, out = tick(sid)
+        code, out = tick(sid, ticks[0])
         check("guided: tick before running -> 409", code == 409, {"status": code, "body": out})
 
     def during(sid):
-        code, out = tick(sid)
-        check("guided: tick while running -> 200", code == 200, {"status": code, "body": out})
+        for rule in ticks:
+            code, out = tick(sid, rule)
+            check(f"guided: tick {rule} while running -> 200", code == 200, {"status": code, "body": out})
     sid, row, events = run_session(api, scan_id, device_id, serial, ["android.crypto.cipher-trace",
                                    "android.storage.file-write"], {}, 0, False, mode="guided", on_created=before,
                                    on_running=during, min_running=65)
     check("guided session ended done", row["state"] == "done", {"state": row["state"], "error": row.get("error")})
-    check("guided session row has mode guided and the tick",
-          row.get("mode") == "guided" and "MASTG-TEST-0202" in (row.get("checklist") or {}),
+    check("guided session row has mode guided and the ticks",
+          row.get("mode") == "guided" and set(ticks) <= set(row.get("checklist") or {}),
           {k: row.get(k) for k in ("mode", "checklist")})
-    code, out = tick(sid)
+    code, out = tick(sid, ticks[0])
     check("guided: tick after the end -> 409", code == 409, {"status": code, "body": out})
     api.ok("POST", f"{base}/{sid}/finalize", timeout=600)
     verdicts = api.ok("GET", f"{base}/{sid}/verdicts")
-    v202 = next((v for v in verdicts if v["rule_id"] == "MASTG-TEST-0202"), {})
-    check("guided: MASTG-TEST-0202 CONFIRMED", v202.get("verdict") == "CONFIRMED", v202 or verdicts)
+    by = {v["rule_id"]: v for v in verdicts}
+    for rule, verdict in want["verdicts"].items():
+        check(f"guided: {rule} {verdict}", (by.get(rule) or {}).get("verdict") == verdict, by.get(rule) or verdicts)
     nr = [v for v in verdicts if v["verdict"] == "NOT_REPRODUCED"]
-    check("guided: no NOT_REPRODUCED", not nr, nr)
-    print("       guided verdicts: " + ", ".join(f"{v['rule_id']}={v['verdict']}" for v in verdicts), flush=True)
+    if want["no_not_reproduced"]:
+        check("guided: no NOT_REPRODUCED", not nr, nr)
+    # A tick is half of coverage: an unticked rule never becomes NOT_REPRODUCED.
+    check("guided: NOT_REPRODUCED only on ticked rules", all(v["rule_id"] in ticks for v in nr), nr)
+    probes_seen = {base_id(e.get("probe_id")) for e in events}
+    unticked = [v for v in verdicts if v["rule_id"] not in ticks and v["verdict"] not in ("CONFIRMED", "REFUTED")]
+    check("guided: unticked, unconfirmed rules stay INCONCLUSIVE",
+          all(v["verdict"] == "INCONCLUSIVE" for v in unticked), unticked)
+    print("       guided verdicts: " + ", ".join(f"{v['rule_id']}={v['verdict']}" for v in verdicts)
+          + f"; probes with events: {sorted(p for p in probes_seen if p)}"
+          + f"; unticked non-CONFIRMED/REFUTED rules: {[v['rule_id'] for v in unticked] or 'none'}", flush=True)
 
 
 def ci_run(a, api: Api, apk: Path, serial: str, work: Path) -> None:
@@ -568,7 +592,7 @@ def ci_run(a, api: Api, apk: Path, serial: str, work: Path) -> None:
     th = threading.Thread(target=launcher, daemon=True)
     th.start()
     with open(log, "wb") as fh:
-        r = subprocess.run([sys.executable, str(a.ci_client), "--url", api.base, "--file", str(apk), "--fail-on", "NONE",
+        r = subprocess.run([sys.executable, "-B", str(a.ci_client), "--url", api.base, "--file", str(apk), "--fail-on", "NONE",
                             "--dynamic", "--consent-reference", "E2E-CI", "--device", "auto", "--probe-preset",
                             "findings", "--duration", "20", "--fail-on-confirmed", "HIGH", "--json-out", str(out_json)],
                            stdout=fh, stderr=subprocess.STDOUT, timeout=1800)

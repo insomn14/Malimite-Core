@@ -28,7 +28,7 @@ What it does:
 
 Output: one `PASS`/`FAIL` line per check with the elapsed time, and the evidence for each failure (verdict
 reasons, event kinds, log tails). `result.json` is written to the temp dir (and `--json-out`). The exit code is
-non-zero on any failure. The temp dir, with `web.log` and `runner.log`, is kept on failure or with `--keep`.
+non-zero on any failure. No `.pyc` files are written into `--repo`. The temp dir, with `web.log` and `runner.log`, is kept on failure or with `--keep`.
 
 A lab app already on the device is uninstalled first: every build signs it with a new throwaway key, so
 `adb install -r` would fail.
@@ -38,7 +38,8 @@ Branch checks, added on top of the baseline (which always runs in full):
 | Flag | Branch | Adds |
 |---|---|---|
 | `--probe-coverage` | feat/dast-probe-coverage | probe versions 1.1.0, no 0212 verdict, one `storage.file.write` per lab file with the right `append`, the app's own text reports no failed write |
-| `--guided` | feat/dast-guided-mode | a guided session: tick before running and after the end get 409, tick while running, 65 s, 0202 CONFIRMED, no NOT_REPRODUCED |
+| `--guided` | feat/dast-guided-mode before the merge | a guided session: tick before running and after the end get 409, tick 0202 while running, 65 s, 0202 CONFIRMED, no NOT_REPRODUCED |
+| `--guided-merged` | feat/dynamic-d2 after the merge | the same session, ticking 0221 and 0232: 0232 and 0202 CONFIRMED, 0221 NOT_REPRODUCED, NOT_REPRODUCED only on ticked rules, other unconfirmed rules INCONCLUSIVE |
 | `--onboarding` | feat/dast-device-onboarding | `MALIMITE_FRIDA_SERVER` as a directory, device info (abi, sdk, root, frida_client), a foreign `adb reverse` survives the runner's hello |
 | `--ci-client PATH` | feat/dast-ci-gate | runs that `malimite_ci.py --dynamic` against the harness, launches the app, expects exit 1 and 0232 CONFIRMED |
 
