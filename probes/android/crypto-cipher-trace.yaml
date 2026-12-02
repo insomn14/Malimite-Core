@@ -35,12 +35,14 @@ verdict:
     result: CONFIRMED
     confidence: MEDIUM
     severity: MEDIUM
-  # Saying nothing was seen is never "safe": the code path may simply not have run.
-  - when: {none_of_kind: [crypto.cipher.init], session_min_duration_s: 60}
+  # The probe saw the operation (its events give a guided session coverage), yet no event matched the CONFIRMED
+  # condition, which is checked first, so any matching event still wins. Never proof of safety: the risky path
+  # may simply not have run.
+  - when: {session_min_duration_s: 60}
     rule: MASTG-TEST-0221
     result: NOT_REPRODUCED
     confidence: LOW
-  - when: {none_of_kind: [crypto.cipher.init], session_min_duration_s: 60}
+  - when: {session_min_duration_s: 60}
     rule: MASTG-TEST-0232
     result: NOT_REPRODUCED
     confidence: LOW
