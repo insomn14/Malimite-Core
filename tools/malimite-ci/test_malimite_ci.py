@@ -10,7 +10,10 @@ Ghidra/JADX and a running service; see tools/malimite-ci/README.md.
 import io
 import json
 import os
+import signal
 import sys
+import threading
+import http.server
 import unittest
 import urllib.error
 from pathlib import Path
@@ -572,8 +575,11 @@ class FakeServer:
     """Routes urlopen calls by (method, path) for the dynamic flow. Records every request."""
 
     def __init__(self, vulns_before, vulns_after, verdicts, session_states=("preparing", "running", "done"),
-                 devices=None, create_error=None):
+                 devices=None, create_error=None, sessions_list=(), stop_failures=0, session_error=None):
         self.requests = []
+        self.sessions_list = list(sessions_list)
+        self.stop_failures = stop_failures
+        self.session_error = session_error
         self.vulns = [vulns_before, vulns_after]
         self.verdicts = verdicts
         self.states = list(session_states)
@@ -595,16 +601,28 @@ class FakeServer:
         if path == "/api/v1/dynamic/devices":
             return _http_response(self.devices)
         if path == "/api/v1/scans/s1/dynamic/sessions" and method == "POST":
+            if self.create_error == "timeout":
+                raise TimeoutError("timed out")
             if self.create_error:
                 code, detail = self.create_error
                 raise urllib.error.HTTPError(req.full_url, code, "err", {},
                                              io.BytesIO(json.dumps({"detail": detail}).encode()))
             return _http_response({"session_id": "d1", "state": "created"})
+        if path == "/api/v1/scans/s1/dynamic/sessions" and method == "GET":
+            return _http_response(self.sessions_list)
         if path == "/api/v1/scans/s1/dynamic/sessions/d1":
             state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
-            return _http_response({"session_id": "d1", "state": state, "error": None})
-        if path == "/api/v1/scans/s1/dynamic/sessions/d1/stop":
-            return _http_response({"session_id": "d1", "state": "stopping"})
+            if state == "POLL_FAIL":
+                raise urllib.error.URLError("connection reset")
+            if state == "SIGTERM":  # the CI runner cancels the job while the session is running
+                os.kill(os.getpid(), signal.SIGTERM)
+                state = "running"
+            return _http_response({"session_id": "d1", "state": state, "error": self.session_error})
+        if path.endswith("/stop"):
+            if self.stop_failures:
+                self.stop_failures -= 1
+                raise urllib.error.URLError("connection refused")
+            return _http_response({"session_id": path.split("/")[-2], "state": "stopping"})
         if path == "/api/v1/scans/s1/dynamic/sessions/d1/finalize":
             return _http_response({"session_id": "d1", "verdicts": self.verdicts,
                                    "verdict_counts": {"CONFIRMED": 1}})
@@ -732,6 +750,136 @@ class DynamicMainTests(unittest.TestCase):
         self.assertEqual(code, 5)
         self.assertIn("still 'preparing'", err)
         self.assertIn("/api/v1/scans/s1/dynamic/sessions/d1/stop", [p for _, p, _ in server.requests])
+
+    # ── review fixes ──
+
+    def _stops(self, server):
+        return [p for m, p, _ in server.requests if p.endswith("/stop")]
+
+    def test_session_error_state_is_finalized_but_exits_5(self):
+        import tempfile
+        server = self._server(session_states=("running", "error"), session_error="APK install failed")
+        with tempfile.TemporaryDirectory() as d:
+            out_path = str(Path(d) / "r.json")
+            code, _, err = self._run(server, [*self.BASE, "--fail-on-confirmed", "HIGH", "--json-out", out_path])
+            with open(out_path) as f:
+                summary = json.load(f)
+        self.assertEqual(code, 5)
+        self.assertIn("APK install failed", err)
+        self.assertIn("/api/v1/scans/s1/dynamic/sessions/d1/finalize", [p for _, p, _ in server.requests])
+        self.assertEqual(summary["dynamic"]["verdict"], "error")
+        self.assertEqual(summary["dynamic"]["state"], "error")
+        self.assertEqual(summary["overall_verdict"], "error")
+
+    def test_json_out_written_on_dynamic_failure_with_static_verdict(self):
+        import tempfile
+        server = self._server(create_error=(409, "busy"))
+        with tempfile.TemporaryDirectory() as d:
+            out_path = str(Path(d) / "r.json")
+            code, _, _ = self._run(server, ["--dynamic", "--consent-reference", "SEC-1", "--duration", "0",
+                                            "--poll-interval", "0.001", "--fail-on", "HIGH", "--json-out", out_path])
+            with open(out_path) as f:
+                summary = json.load(f)
+        self.assertEqual(code, 5)
+        self.assertEqual(summary["verdict"], "fail")          # the HIGH static finding, still visible
+        self.assertEqual(summary["overall_verdict"], "error")
+        self.assertEqual(summary["dynamic"]["verdict"], "error")
+        self.assertIn("409", summary["dynamic"]["error"])
+
+    def test_create_failure_stops_orphan_session_of_this_run(self):
+        import time as _t
+        now = int(_t.time())
+        mine = {"session_id": "orphan", "device_id": "r1:emu", "state": "preparing", "created_at": now,
+                "consent": {"scope_note": "SEC-123"}}
+        others = [dict(mine, session_id="other-device", device_id="r2:emu"),
+                  dict(mine, session_id="other-ref", consent={"scope_note": "SOMEONE-ELSE"}),
+                  dict(mine, session_id="finished", state="done"),
+                  dict(mine, session_id="old", created_at=now - 3600)]
+        server = self._server(create_error="timeout", sessions_list=[mine, *others])
+        code, _, err = self._run(server, self.BASE)
+        self.assertEqual(code, 5)
+        self.assertIn("network error", err)
+        self.assertEqual(self._stops(server), ["/api/v1/scans/s1/dynamic/sessions/orphan/stop"])
+
+    def test_sigterm_stops_the_session(self):
+        server = self._server(session_states=("SIGTERM", "running"))
+        old = signal.getsignal(signal.SIGTERM)
+        orig_sleep = malimite_ci.time.sleep
+        with patch.object(malimite_ci.time, "sleep", lambda s: orig_sleep(min(s, 0.01))):
+            code, _, err = self._run(server, [*self.BASE, "--duration", "30"])
+        self.assertEqual(code, 5)
+        self.assertIn("SIGTERM", err)
+        self.assertEqual(self._stops(server), ["/api/v1/scans/s1/dynamic/sessions/d1/stop"])
+        self.assertNotIn("/api/v1/scans/s1/dynamic/sessions/d1/finalize", [p for _, p, _ in server.requests])
+        self.assertIs(signal.getsignal(signal.SIGTERM), old)  # handler restored
+
+    def test_transient_poll_failures_and_device_lost_are_tolerated(self):
+        server = self._server(session_states=("POLL_FAIL", "POLL_FAIL", "device_lost", "running", "POLL_FAIL",
+                                              "done"))
+        code, _, _ = self._run(server, [*self.BASE, "--fail-on-confirmed", "HIGH"])
+        self.assertEqual(code, 1)
+
+    def test_three_poll_failures_in_a_row_give_up(self):
+        server = self._server(session_states=("POLL_FAIL",))
+        code, _, err = self._run(server, self.BASE)
+        self.assertEqual(code, 5)
+        self.assertIn("connection reset", err)
+
+    def test_stop_is_retried_after_failure(self):
+        server = self._server(session_states=("aborted",), stop_failures=2)
+        code, _, _ = self._run(server, self.BASE)
+        self.assertEqual(code, 5)
+        self.assertEqual(len(self._stops(server)), 3)
+
+    def test_non_list_vulnerabilities_after_finalize_exits_5(self):
+        server = self._server()
+        server.vulns = [[_finding("MASTG-TEST-0232")], {"detail": "odd"}]
+        code, _, err = self._run(server, [*self.BASE, "--fail-on-confirmed", "HIGH"])
+        self.assertEqual(code, 5)
+        self.assertIn("response shape", err)
+
+    def test_more_than_12_probes_refused_before_create(self):
+        server = self._server()
+        many = ",".join(f"p{i}" for i in range(13))
+        code, _, err = self._run(server, [*self.BASE, "--probes", many])
+        self.assertEqual(code, 5)
+        self.assertIn("at most 12", err)
+        self.assertFalse([p for m, p, _ in server.requests if m == "POST" and p.endswith("/dynamic/sessions")])
+
+
+class StallingServerTests(unittest.TestCase):
+    """A real local HTTP server that sends headers and then stalls: the read times out inside resp.read(),
+    which raised a bare TimeoutError before (traceback, exit 1 = "gate tripped")."""
+
+    def test_read_timeout_is_a_network_error(self):
+        release = threading.Event()
+
+        class Stall(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.flush()
+                release.wait(5)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stall)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/x"
+            with self.assertRaises(malimite_ci.MalimiteCiError) as cm:
+                malimite_ci._request(url, None, timeout=0.3)
+            self.assertEqual(cm.exception.exit_code, 3)
+            with self.assertRaises(malimite_ci.MalimiteCiError) as cm:
+                malimite_ci._dyn_request(url, None, timeout=0.3)
+            self.assertEqual(cm.exception.exit_code, 5)
+        finally:
+            release.set()
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -37,9 +37,11 @@ With --dynamic, exit 1 also covers a CONFIRMED dynamic verdict at/above --fail-o
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import mimetypes
 import os
+import signal
 import sys
 import time
 import urllib.error
@@ -85,6 +87,8 @@ def _request(url: str, api_key: Optional[str], method: str = "GET",
             f"{method} {url} -> HTTP {e.code}: {detail}", exit_code=3) from e
     except urllib.error.URLError as e:
         raise MalimiteCiError(f"{method} {url} -> could not connect: {e.reason}", exit_code=3) from e
+    except (OSError, http.client.HTTPException) as e:  # timeout/reset while reading the response
+        raise MalimiteCiError(f"{method} {url} -> network error: {e!r}", exit_code=3) from e
     if not body:
         return {}
     try:
@@ -325,6 +329,15 @@ SEVERITY_RANK = {"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 NOT_PROOF_NOTE = ("Only CONFIRMED fails the dynamic gate. REFUTED, NOT_REPRODUCED and INCONCLUSIVE are "
                   "not proof the app is safe: a session only sees the code paths it exercised.")
 DYNAMIC_EXIT = 5
+MAX_PROBES = 12            # SessionCreate.probes max_length on the server
+POLL_FAILURES_TOLERATED = 3
+STOP_ATTEMPTS = 3
+ACTIVE_STATES = {"created", "preparing", "running", "paused", "stopping", "device_lost"}
+CREATE_CLOCK_SKEW_S = 300  # how far the server's created_at may lag our clock when looking for an orphan
+
+
+class Cancelled(MalimiteCiError):
+    """SIGTERM during the dynamic phase. Never retried or re-wrapped."""
 
 
 def _dyn_request(*args, **kwargs):
@@ -332,6 +345,8 @@ def _dyn_request(*args, **kwargs):
     or offline runner apart from a failed scan or a finding that tripped a gate."""
     try:
         return _request(*args, **kwargs)
+    except Cancelled:
+        raise
     except MalimiteCiError as e:
         raise MalimiteCiError(f"dynamic session: {e}", exit_code=DYNAMIC_EXIT) from e
 
@@ -378,9 +393,22 @@ def confirmed_failures(vulnerabilities: list[dict], session_id: str, threshold: 
 
 def wait_session(api_key: Optional[str], url: str, session_id: str,
                  until: set, fail_states: set, poll_interval: float, timeout: float) -> dict:
+    """Poll until a state in `until`. device_lost is not final on the server (it can return to running), so it
+    is only fatal through the timeout. A few consecutive failed polls are tolerated."""
     deadline = time.monotonic() + timeout
+    failures = 0
     while True:
-        row = _dyn_request(url, api_key)
+        try:
+            row = _dyn_request(url, api_key)
+            failures = 0
+        except Cancelled:
+            raise
+        except MalimiteCiError:
+            failures += 1
+            if failures >= POLL_FAILURES_TOLERATED or time.monotonic() >= deadline:
+                raise
+            time.sleep(poll_interval)
+            continue
         state = row.get("state")
         if state in until:
             return row
@@ -395,22 +423,88 @@ def wait_session(api_key: Optional[str], url: str, session_id: str,
         time.sleep(poll_interval)
 
 
-def run_dynamic(args, base_url: str, scan_id: str, vulnerabilities: list[dict]) -> dict:
-    """create session -> running -> sleep --duration -> stop -> finished -> finalize -> verdicts + gate."""
+def stop_session(api_key: Optional[str], session_url: str, backoff: float) -> bool:
+    """Best effort, with retries: a session left running keeps the device busy for the next job."""
+    for attempt in range(STOP_ATTEMPTS):
+        try:
+            _request(f"{session_url}/stop", api_key, method="POST")
+            return True
+        except MalimiteCiError as e:
+            print(f"warning: stop attempt {attempt + 1} failed: {e}", file=sys.stderr)
+            if attempt + 1 < STOP_ATTEMPTS:
+                time.sleep(backoff * 2 ** attempt)
+    return False
+
+
+def stop_orphans(api_key: Optional[str], sessions_url: str, device_id: str, consent_ref: str,
+                 since: float, backoff: float) -> list[str]:
+    """The create POST failed client-side, but the server may have created the session anyway. Stop any
+    active session on our device, with our consent reference, created after we sent the request."""
+    try:
+        rows = _request(sessions_url, api_key)
+    except MalimiteCiError as e:
+        print(f"warning: could not list sessions to look for one this run created: {e}", file=sys.stderr)
+        return []
+    stopped = []
+    for r in rows if isinstance(rows, list) else []:
+        if (r.get("device_id") == device_id and r.get("state") in ACTIVE_STATES
+                and ((r.get("consent") or {}).get("scope_note") == consent_ref)
+                and (r.get("created_at") or 0) >= since - CREATE_CLOCK_SKEW_S):
+            print(f"Stopping session {r.get('session_id')} that the failed create request left behind",
+                  file=sys.stderr)
+            if stop_session(api_key, f"{sessions_url}/{r.get('session_id')}", backoff):
+                stopped.append(r.get("session_id"))
+    return stopped
+
+
+class _sigterm_raises:
+    """CI cancels a job with SIGTERM, which skips `finally`. Turn it into an exception for the dynamic phase so
+    the session is stopped. A second SIGTERM during clean-up is ignored; the runner will SIGKILL if it must."""
+
+    def __enter__(self):
+        self.old = None
+        try:
+            self.old = signal.signal(signal.SIGTERM, self._handler)
+        except ValueError:  # not the main thread: nothing to install
+            pass
+        return self
+
+    @staticmethod
+    def _handler(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise Cancelled("dynamic session: terminated by SIGTERM (job cancelled)", exit_code=DYNAMIC_EXIT)
+
+    def __exit__(self, *exc):
+        if self.old is not None:
+            signal.signal(signal.SIGTERM, self.old)
+        return False
+
+
+def run_dynamic(args, base_url: str, scan_id: str, vulnerabilities: list[dict], dyn: dict) -> dict:
+    """create session -> running -> sleep --duration -> stop -> finished -> finalize -> verdicts + gate.
+    Fills `dyn` as it goes, so a caller that catches a failure still has what is known for --json-out."""
     key = args.api_key
+    dyn.update({"consent_reference": args.consent_reference, "fail_on_confirmed": args.fail_on_confirmed,
+                "note": NOT_PROOF_NOTE})
     if args.probes:
         probe_ids = [p.strip() for p in args.probes.split(",") if p.strip()]
     else:
         catalog = _dyn_request(f"{base_url}/api/v1/dynamic/probes", key)
         probe_ids = select_probes(catalog, args.probe_preset, vulnerabilities)
+    dyn["probes"] = probe_ids
     if not probe_ids:
         raise MalimiteCiError(
             "dynamic session: no probe selected (--probe-preset findings matched no open finding; "
             "use --probe-preset all or --probes)", exit_code=DYNAMIC_EXIT)
+    if len(probe_ids) > MAX_PROBES:
+        raise MalimiteCiError(
+            f"dynamic session: {len(probe_ids)} probes selected but a session takes at most {MAX_PROBES}; "
+            f"pick them with --probes", exit_code=DYNAMIC_EXIT)
 
     device_id = args.device
     if device_id == "auto":
         device_id = pick_device(_dyn_request(f"{base_url}/api/v1/dynamic/devices", key))
+    dyn["device_id"] = device_id
     body = {
         "device_id": device_id,
         "probes": [{"id": p} for p in probe_ids],
@@ -420,18 +514,24 @@ def run_dynamic(args, base_url: str, scan_id: str, vulnerabilities: list[dict]) 
     }
     print(f"Starting dynamic session on device {device_id} with probes: {', '.join(probe_ids)}")
     sessions_url = f"{base_url}/api/v1/scans/{scan_id}/dynamic/sessions"
-    created = _dyn_request(sessions_url, key, method="POST", data=json.dumps(body).encode("utf-8"),
-                           headers={"Content-Type": "application/json"})
-    session_id = created.get("session_id")
-    if not session_id:
-        raise MalimiteCiError(f"dynamic session: no session_id in response: {created}", exit_code=DYNAMIC_EXIT)
+    sent_at = time.time()
+    try:
+        created = _dyn_request(sessions_url, key, method="POST", data=json.dumps(body).encode("utf-8"),
+                               headers={"Content-Type": "application/json"})
+        session_id = created.get("session_id")
+        if not session_id:
+            raise MalimiteCiError(f"dynamic session: no session_id in response: {created}", exit_code=DYNAMIC_EXIT)
+    except MalimiteCiError:
+        stop_orphans(key, sessions_url, device_id, args.consent_reference, sent_at, args.poll_interval)
+        raise
+    dyn["session_id"] = session_id
     print(f"session_id={session_id}")
     session_url = f"{sessions_url}/{session_id}"
 
     stopped = False
     try:
-        wait_session(key, session_url, session_id, {"running"},
-                     {"done", "error", "aborted", "device_lost"}, args.poll_interval, args.session_timeout)
+        wait_session(key, session_url, session_id, {"running"}, {"done", "error", "aborted"},
+                     args.poll_interval, args.session_timeout)
         print(f"Session running; observing for {args.duration:.0f}s ...")
         time.sleep(args.duration)
         _dyn_request(f"{session_url}/stop", key, method="POST")
@@ -440,33 +540,27 @@ def run_dynamic(args, base_url: str, scan_id: str, vulnerabilities: list[dict]) 
                              args.poll_interval, args.session_timeout)
     finally:
         if not stopped:  # free the device for the next job; the original error is the one reported
-            try:
-                _request(f"{session_url}/stop", key, method="POST")
-            except MalimiteCiError:
-                pass
-    if final.get("state") == "error":
-        print(f"warning: session ended in 'error' ({final.get('error')}); its verdicts are likely INCONCLUSIVE",
-              file=sys.stderr)
+            stop_session(key, session_url, args.poll_interval)
+    dyn["state"] = final.get("state")
 
+    # A session in 'error' is finalized too, so its record and verdicts are kept, but it never passes.
     fin = _dyn_request(f"{session_url}/finalize", key, method="POST", timeout=300.0)
-    verdicts = [{"rule_id": v.get("rule_id"), "verdict": v.get("verdict"), "confidence": v.get("confidence")}
-                for v in fin.get("verdicts") or []]
+    dyn["verdicts"] = [{"rule_id": v.get("rule_id"), "verdict": v.get("verdict"), "confidence": v.get("confidence")}
+                       for v in fin.get("verdicts") or []]
+    dyn["verdict_counts"] = fin.get("verdict_counts") or {}
+    if final.get("state") == "error":
+        raise MalimiteCiError(
+            f"dynamic session {session_id} ended in state 'error': {final.get('error') or 'no detail'}. "
+            f"Its verdicts cannot clear the gate", exit_code=DYNAMIC_EXIT)
     after = _dyn_request(f"{base_url}/api/v1/scans/{scan_id}/vulnerabilities", key, timeout=60.0)
-    failing = confirmed_failures(after if isinstance(after, list) else [], session_id, args.fail_on_confirmed)
-    return {
-        "session_id": session_id,
-        "device_id": device_id,
-        "probes": probe_ids,
-        "state": final.get("state"),
-        "consent_reference": args.consent_reference,
-        "verdicts": verdicts,
-        "verdict_counts": fin.get("verdict_counts") or {},
-        "fail_on_confirmed": args.fail_on_confirmed,
-        "confirmed_failing": [{"rule_id": v.get("rule_id"), "title": v.get("title"),
-                               "severity": v.get("effective_severity") or v.get("severity")} for v in failing],
-        "verdict": "fail" if failing else "pass",
-        "note": NOT_PROOF_NOTE,
-    }
+    if not isinstance(after, list):
+        raise MalimiteCiError(f"dynamic session: unexpected /vulnerabilities response shape: {type(after)}",
+                              exit_code=DYNAMIC_EXIT)
+    failing = confirmed_failures(after, session_id, args.fail_on_confirmed)
+    dyn["confirmed_failing"] = [{"rule_id": v.get("rule_id"), "title": v.get("title"),
+                                 "severity": v.get("effective_severity") or v.get("severity")} for v in failing]
+    dyn["verdict"] = "fail" if failing else "pass"
+    return dyn
 
 
 def print_dynamic_summary(dyn: dict) -> None:
@@ -479,7 +573,7 @@ def print_dynamic_summary(dyn: dict) -> None:
     else:
         for r in rows:
             print("  " + "  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
-    for v in dyn["confirmed_failing"]:
+    for v in dyn.get("confirmed_failing") or []:
         print(f"  CONFIRMED {v['severity']}: {v['rule_id']} {v.get('title') or ''}".rstrip())
     print(f"--fail-on-confirmed {dyn['fail_on_confirmed']}: {dyn['verdict'].upper()}")
     print(f"note: {dyn['note']}")
@@ -613,9 +707,18 @@ def main(argv: Optional[list[str]] = None) -> int:
             send_slack_notification(args.slack_webhook_url, payload)
 
         dyn = None
+        dyn_error = None
         if args.dynamic:
-            dyn = run_dynamic(args, base_url, scan_id, vulnerabilities)
-            print_dynamic_summary(dyn)
+            dyn = {}
+            try:
+                with _sigterm_raises():
+                    run_dynamic(args, base_url, scan_id, vulnerabilities, dyn)
+                print_dynamic_summary(dyn)
+            except MalimiteCiError as e:
+                dyn_error = e
+                dyn.update(verdict="error", error=str(e))
+                if dyn.get("verdicts"):
+                    print_dynamic_summary(dyn)
         dyn_fail = bool(dyn and dyn["verdict"] == "fail")
 
         if args.json_out:
@@ -627,7 +730,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "total_findings": len(vulnerabilities),
                 "active_findings": len(active),
                 "severity_counts": counts,
-                "overall_verdict": "fail" if (fail or dyn_fail) else "pass",
+                "overall_verdict": "error" if dyn_error else ("fail" if (fail or dyn_fail) else "pass"),
             }
             if dyn is not None:
                 summary["dynamic"] = dyn
@@ -635,6 +738,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 json.dump(summary, f, indent=2)
             print(f"Wrote summary to {args.json_out}")
 
+        if dyn_error:
+            raise dyn_error
         return 1 if (fail or dyn_fail) else 0
 
     except MalimiteCiError as e:

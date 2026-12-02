@@ -124,9 +124,9 @@ triage override (`effective_severity`) is honored over the original scanner-assi
 | `0` | Scan completed; no finding met `--fail-on` (or `--fail-on NONE`), and with `--dynamic` no CONFIRMED finding met `--fail-on-confirmed` |
 | `1` | A finding at/above `--fail-on` was found, or (with `--dynamic`) a finding this session CONFIRMED is at/above `--fail-on-confirmed` — **fail the build**. `--json-out` says which gate tripped |
 | `2` | Usage/configuration error (bad args, file not found, `--dynamic` without `--consent-reference`) |
-| `3` | Could not reach the server, or an HTTP/network error occurred (static phase) |
+| `3` | Could not reach the server, or an HTTP/network error (including a read timeout) occurred (static phase) |
 | `4` | The scan itself errored server-side, or exceeded `--timeout` while still running |
-| `5` | `--dynamic` phase failed: the session API refused (e.g. HTTP 409 device busy or runner offline, 400 unknown probe), `--device auto` found no ready device, no probe was selected, the session was aborted, or it did not reach `running` / finish within `--session-timeout`. Any HTTP error during the dynamic phase is 5, not 3 |
+| `5` | `--dynamic` phase failed: the session API refused (e.g. HTTP 409 device busy or runner offline, 400 unknown probe), `--device auto` found no ready device, no probe was selected or more than 12 were, the session was aborted, the session **ended in state `error`** (e.g. APK install failed; it is still finalized so the record is kept, but it never gives a green gate), it did not reach `running` / finish within `--session-timeout`, or the job got SIGTERM. Any HTTP/network error during the dynamic phase is 5, not 3 |
 
 ## Dynamic gate (`--dynamic`)
 
@@ -166,11 +166,22 @@ is proof the app is safe: a session only sees the code paths it exercised. The o
 With `--json-out`, the summary gets `overall_verdict` (both gates) and a `dynamic` object:
 `session_id`, `device_id`, `probes`, `state`, `consent_reference`, `verdicts` (`rule_id`, `verdict`,
 `confidence`), `verdict_counts`, `fail_on_confirmed`, `confirmed_failing`, `verdict`, `note`. The
-existing top-level `verdict` stays the static gate only. When the dynamic phase fails (exit 5) no
-summary is written.
+existing top-level `verdict` stays the static gate only. The summary is also written when the
+dynamic phase fails (exit 5): `overall_verdict` is then `error`, `dynamic.verdict` is `error`,
+`dynamic.error` holds the message, and `verdict` still shows the static gate.
 
-If the client fails after creating the session (timeout, abort), it sends a stop so the device is
-freed for the next job.
+Keeping the device free for the next job:
+- If the client fails after creating the session (timeout, abort, session error), it sends a stop,
+  retried up to 3 times with backoff.
+- SIGTERM (how CI cancels a job) during the dynamic phase is turned into that same clean-up path.
+- If the create request itself fails client-side (e.g. a timeout), the server may still have
+  created the session: the client lists the scan's sessions and stops any active one on the chosen
+  device with the same consent reference, created after the request was sent (300 s clock-skew
+  allowance).
+
+While waiting, up to 2 consecutive failed polls are tolerated, and `device_lost` is treated as
+transient (the server can move it back to `running`) until `--session-timeout`. A session takes at
+most 12 probes; `--probe-preset all` with a larger catalog is refused before the session is created.
 
 ## Example: Bitbucket Pipelines step
 
