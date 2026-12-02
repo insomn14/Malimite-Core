@@ -33,10 +33,17 @@ EXPECTED_VERDICTS = [
     ("MASTG-TEST-0202", "CONFIRMED", "static"),
     ("MASTG-TEST-0233", "CONFIRMED", "static"),
     ("MASTG-TEST-0252", "CONFIRMED", "static"),
-    ("MASTG-TEST-0324b", "REFUTED", "verdict"),
+    ("MASTG-TEST-0324b", "REFUTED", "static"),
 ]
 # Findings that finalize must create because no static row exists: rule id -> severity.
 EXPECTED_DYN_FINDINGS = {"DYN-MASTG-TEST-0324": "INFO"}
+
+# --probe-coverage (feat/dast-probe-coverage): checked on top of the baseline.
+COVERAGE_ABSENT_VERDICTS = ["MASTG-TEST-0212"]
+COVERAGE_PROBE_VERSIONS = {"android.crypto.cipher-trace": "1.1.0", "android.storage.file-write": "1.1.0",
+                           "android.storage.prefs-write": "1.1.0", "android.webview.load": "1.1.0"}
+COVERAGE_FILE_WRITES = {"export.txt": False, "activity.log": True, "page.html": False}  # basename -> append
+COVERAGE_APP_TEXT = ["export written to external storage", "log appended on external storage"]
 
 results: list[dict] = []
 _t0 = time.monotonic()
@@ -150,12 +157,22 @@ def adb(serial: str, *args: str, timeout: float = 60) -> tuple[int, str]:
 def device_state(serial: str) -> dict:
     _, proxy = adb(serial, "shell", "settings", "get", "global", "http_proxy")
     _, rev = adb(serial, "reverse", "--list")
+    _, fwd = adb(serial, "forward", "--list")
     rc, ca = adb(serial, "shell", "ls", "-d", "/data/local/tmp/malimite-ca")
-    return {"http_proxy": proxy, "reverse": rev, "ca_dir_present": rc == 0 and "No such file" not in ca}
+    return {"http_proxy": proxy, "reverse": rev, "forward": "\n".join(l for l in fwd.splitlines() if serial in l),
+            "ca_dir_present": rc == 0 and "No such file" not in ca}
+
+
+initial_state: dict = {}  # device state before this run: forwards or reverses someone else made are not ours
 
 
 def device_clean(st: dict) -> bool:
-    return st["http_proxy"] in ("null", "", ":0") and st["reverse"] == "" and not st["ca_dir_present"]
+    return st["http_proxy"] in ("null", "", ":0") and not st["ca_dir_present"] and \
+        st["reverse"] == initial_state.get("reverse", "") and st["forward"] == initial_state.get("forward", "")
+
+
+def base_id(probe_id) -> str:
+    return (probe_id or "").split("@")[0]
 
 
 # ── steps ──────────────────────────────────────────────────────────────────────
@@ -175,10 +192,15 @@ def session_row(api: Api, scan_id: str, sid: str) -> dict:
 
 
 def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: list[str], options: dict,
-                dwell: float, want_probe_events: bool) -> tuple[str, dict, list[dict]]:
+                dwell: float, want_probe_events: bool, mode: str | None = None, on_created=None, on_running=None,
+                min_running: float = 0) -> tuple[str, dict, list[dict]]:
     body = {"device_id": device_id, "package": PACKAGE, "probes": [{"id": p} for p in probes], "options": options,
             "consent": {"accepted": True, "statement_version": "1", "scope_note": "E2E"}}
+    if mode:
+        body["mode"] = mode
     sid = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions", body=body)["session_id"]
+    if on_created:
+        on_created(sid)
 
     def running():
         row = session_row(api, scan_id, sid)
@@ -187,17 +209,21 @@ def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: lis
         return row["state"] == "running"
     wait_for("session running", running, 180)
     check(f"session {sid[:8]} reached running", True)
+    t_running = time.monotonic()
+    if on_running:
+        on_running(sid)
     adb(serial, "shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     if want_probe_events:  # each probe has spoken, or the dwell runs out
         end = time.monotonic() + dwell
         while time.monotonic() < end:
-            seen = {e.get("probe_id") for e in events_of(api, scan_id, sid)}
+            seen = {base_id(e.get("probe_id")) for e in events_of(api, scan_id, sid)}
             if set(probes) <= seen:
                 break
             time.sleep(2)
         time.sleep(3)  # late events of the same launch
     else:
         time.sleep(dwell)
+    time.sleep(max(0.0, min_running - (time.monotonic() - t_running)))
     api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}/stop")
     row = wait_for("session terminal", lambda: (r := session_row(api, scan_id, sid))["state"] in
                    ("done", "error", "aborted") and r, 120)
@@ -210,7 +236,7 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=7185)
     ap.add_argument("--keep", action="store_true", help="keep the temp dir (it is also kept on failure)")
     ap.add_argument("--serial", default="emulator-5554")
-    ap.add_argument("--runner-python", default=os.environ.get("E2E_RUNNER_PYTHON", "/home/insomn14/anaconda3/bin/python"),
+    ap.add_argument("--runner-python", default=os.environ.get("E2E_RUNNER_PYTHON", "python3"),
                     help="Python with frida==16.5.1 and websockets")
     ap.add_argument("--frida-server", default=os.environ.get("MALIMITE_FRIDA_SERVER"),
                     help="frida-server 16.5.1 android-x86_64 binary (or MALIMITE_FRIDA_SERVER)")
@@ -218,6 +244,13 @@ def main() -> int:
     ap.add_argument("--boot-emulator", metavar="AVD", help="start this AVD if the device is absent, kill it at the end")
     ap.add_argument("--dwell", type=float, default=30, help="max seconds to wait for probe events after launch")
     ap.add_argument("--json-out", type=Path, help="also write the result JSON here")
+    x = ap.add_argument_group("branch checks, on top of the baseline")
+    x.add_argument("--probe-coverage", action="store_true", help="feat/dast-probe-coverage expectations")
+    x.add_argument("--guided", action="store_true", help="feat/dast-guided-mode: one extra guided session")
+    x.add_argument("--onboarding", action="store_true",
+                   help="feat/dast-device-onboarding: device info, foreign adb reverse kept, frida-server directory")
+    x.add_argument("--ci-client", type=Path, metavar="MALIMITE_CI_PY",
+                   help="feat/dast-ci-gate: run this malimite_ci.py --dynamic against the harness at the end")
     a = ap.parse_args()
 
     repo = a.repo.resolve()
@@ -239,7 +272,7 @@ def main() -> int:
         stop_all()
         st = device_state(a.serial) if _device_up(a.serial) else None
         if st is not None:
-            check("device clean after all processes stopped", device_clean(st), st)
+            check("device clean after all processes stopped", device_clean(st), {"now": st, "before": initial_state})
             if not a.keep:
                 adb(a.serial, "uninstall", PACKAGE)
         if emulator_started:
@@ -279,12 +312,21 @@ def _run(a, repo: Path, work: Path) -> None:
         wait_for("emulator boot", lambda: _device_up(serial) and
                  adb(serial, "shell", "getprop", "sys.boot_completed")[1] == "1", 300, 3)
     check("device connected", True)
+    r = subprocess.run([a.runner_python, "-c", "import frida, websockets; print(frida.__version__)"],
+                       capture_output=True, text=True)
+    if not check("runner python has frida 16.5.1", r.stdout.strip() == "16.5.1", (r.stdout + r.stderr)[-500:]):
+        raise Fatal(f"{a.runner_python} must have frida==16.5.1 and websockets (see README.md)")
     # Managed mode starts frida-server on device port 27042; a frida-server someone else started there makes the
     # session fail with "frida-server did not start". It is not ours to kill, so stop here and name it.
     _, listen = adb(serial, "shell", "netstat", "-tlnp")
     holder = [l for l in listen.splitlines() if ":27042 " in l and "LISTEN" in l and "malimite-frida" not in l]
     if not check("device port 27042 free or held by malimite-frida-server", not holder, holder):
         raise Fatal("stop the other frida-server on the device first (it is not started by Malimite)")
+    initial_state.update(device_state(serial))
+    # Every build signs the lab app with a fresh throwaway key, so a copy installed earlier blocks `adb install -r`.
+    if PACKAGE in adb(serial, "shell", "pm", "list", "packages", PACKAGE)[1]:
+        adb(serial, "uninstall", PACKAGE)
+        print(f"       uninstalled a previously installed {PACKAGE}", flush=True)
 
     jar = repo / "cli/target/malimite-cli.jar"
     if a.build_cli or not jar.is_file():
@@ -326,9 +368,16 @@ def _run(a, repo: Path, work: Path) -> None:
         raise Fatal("dynamic disabled")
 
     tok = api.ok("POST", "/api/v1/dynamic/runners/token", body={"label": "e2e"})
+    frida_server = str(Path(a.frida_server).resolve())
+    if a.onboarding:  # the runner picks frida-server-<ver>-android-<abi> from a directory
+        fdir = work / "frida-dir"
+        fdir.mkdir()
+        shutil.copy2(frida_server, fdir / "frida-server-16.5.1-android-x86_64")
+        frida_server = str(fdir)
+        adb(serial, "reverse", "tcp:39999", "tcp:39999")  # someone else's reverse: the runner must leave it
     renv = {k: v for k, v in os.environ.items() if not k.startswith("MALIMITE_")}
     renv.update(MALIMITE_RUNNER_TOKEN=tok["token"], MALIMITE_WEB_URL=api.base, MALIMITE_RUNNER_LABEL="e2e",
-                MALIMITE_FRIDA_SERVER=str(Path(a.frida_server).resolve()), MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
+                MALIMITE_FRIDA_SERVER=frida_server, MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
                 PYTHONPATH=str(repo / "runner"))
     runner_log = work / "runner.log"
     runner = spawn("runner", [a.runner_python, "-m", "malimite_runner", "-v"], repo / "runner", renv, runner_log)
@@ -340,6 +389,17 @@ def _run(a, repo: Path, work: Path) -> None:
         return any(d["device_id"] == device_id for d in api.ok("GET", "/api/v1/dynamic/devices"))
     wait_for("runner device", device_listed, 60)
     check("runner connected and lists the device", True)
+    if a.onboarding:
+        time.sleep(3)  # the runner reconciles leftovers right after its hello
+        _, rev = adb(serial, "reverse", "--list")
+        check("foreign adb reverse tcp:39999 kept after the runner's hello", "tcp:39999" in rev, rev or "empty")
+        adb(serial, "reverse", "--remove", "tcp:39999")
+        dev = next(d for d in api.ok("GET", "/api/v1/dynamic/devices") if d["device_id"] == device_id)
+        for key, ok in (("abi", dev.get("abi") == "x86_64"), ("sdk", str(dev.get("sdk")) == "33"),
+                        ("root", dev.get("root") in ("adb", "adb-available")),
+                        ("frida_client", dev.get("frida_client") == "16.5.1"),
+                        ("frida_server_binary", str(dev.get("frida_server_binary") or "").startswith(frida_server))):
+            check(f"device info {key}", ok, dev)
 
     scan = api.upload("/api/v1/scans", apk)
     scan_id = scan["scan_id"]
@@ -358,9 +418,11 @@ def _run(a, repo: Path, work: Path) -> None:
     kinds = sorted({e["kind"] for e in events})
     check("probe session ended done", row["state"] == "done",
           {"state": row["state"], "error": row.get("error"), "kinds": kinds, "runner_log": tail(runner_log)})
-    seen = {e.get("probe_id") for e in events}
+    seen = {base_id(e.get("probe_id")) for e in events}
     for p in PROBES:
         check(f"probe {p} emitted events", p in seen, {"kinds": kinds})
+    if a.probe_coverage:
+        coverage_checks(serial, events)
 
     fin = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}/finalize", timeout=600)
     check("finalize regenerated the report", fin.get("report_regenerated") and not fin.get("report_warning"),
@@ -394,7 +456,8 @@ def _run(a, repo: Path, work: Path) -> None:
     by_rule = {}
     for run in sarif.get("runs", []):
         for res in run.get("results", []):
-            by_rule.setdefault(res.get("ruleId"), []).append((res.get("properties") or {}).get("dynamicVerdict"))
+            rule = (res.get("message") or {}).get("text", "").split(":")[0]  # ruleId is MALIMITExxx; the text names the rule
+            by_rule.setdefault(rule, []).append((res.get("properties") or {}).get("dynamicVerdict"))
     for rule, want, where in EXPECTED_VERDICTS:
         if where == "static":
             check(f"SARIF {rule} dynamicVerdict = {want}", by_rule.get(rule) and set(by_rule[rule]) == {want},
@@ -414,6 +477,99 @@ def _run(a, repo: Path, work: Path) -> None:
     check("http_proxy is null after capture", st["http_proxy"] == "null", st)
     check("adb reverse --list empty after capture", st["reverse"] == "", st)
     check("/data/local/tmp/malimite-ca absent after capture", not st["ca_dir_present"], st)
+
+    if a.probe_coverage:
+        for rule in COVERAGE_ABSENT_VERDICTS:
+            check(f"no verdict for {rule}", rule not in verdicts, verdicts.get(rule))
+    if a.guided:
+        guided_session(api, scan_id, device_id, serial)
+    if a.ci_client:
+        ci_run(a, api, apk, serial, work)
+
+
+def coverage_checks(serial: str, events: list[dict]) -> None:
+    ids = {e.get("probe_id") for e in events if e.get("probe_id")}
+    for p, ver in COVERAGE_PROBE_VERSIONS.items():
+        check(f"probe {p} runs at {ver}", f"{p}@{ver}" in ids, sorted(ids))
+    writes = [e["data"] for e in events if e["kind"] == "storage.file.write"]
+    for name, append in COVERAGE_FILE_WRITES.items():
+        mine = [w for w in writes if str(w.get("path") or "").endswith("/" + name)]
+        check(f"one storage.file.write for {name} (append={append})",
+              len(mine) == 1 and mine[0].get("append") is append, mine or writes)
+    # The app's own result with the probes attached: its TextView reports each write, or "... failed: <exc>".
+    dump = "/data/local/tmp/malimite-e2e-ui.xml"
+    adb(serial, "shell", "uiautomator", "dump", dump)
+    _, xml = adb(serial, "shell", "cat", dump)
+    adb(serial, "shell", "rm", "-f", dump)
+    text = " ".join(part.split('"')[0] for part in xml.split(' text="')[1:])
+    check("lab app reports every write, none failed",
+          all(t in text for t in COVERAGE_APP_TEXT) and "failed" not in text, text or xml[-500:])
+
+
+def guided_session(api: Api, scan_id: str, device_id: str, serial: str) -> None:
+    base = f"/api/v1/scans/{scan_id}/dynamic/sessions"
+
+    def tick(sid):
+        return api.call("PUT", f"{base}/{sid}/checklist/MASTG-TEST-0202", body={"done": True})
+
+    def before(sid):
+        code, out = tick(sid)
+        check("guided: tick before running -> 409", code == 409, {"status": code, "body": out})
+
+    def during(sid):
+        code, out = tick(sid)
+        check("guided: tick while running -> 200", code == 200, {"status": code, "body": out})
+    sid, row, events = run_session(api, scan_id, device_id, serial, ["android.crypto.cipher-trace",
+                                   "android.storage.file-write"], {}, 0, False, mode="guided", on_created=before,
+                                   on_running=during, min_running=65)
+    check("guided session ended done", row["state"] == "done", {"state": row["state"], "error": row.get("error")})
+    check("guided session row has mode guided and the tick",
+          row.get("mode") == "guided" and "MASTG-TEST-0202" in (row.get("checklist") or {}),
+          {k: row.get(k) for k in ("mode", "checklist")})
+    code, out = tick(sid)
+    check("guided: tick after the end -> 409", code == 409, {"status": code, "body": out})
+    api.ok("POST", f"{base}/{sid}/finalize", timeout=600)
+    verdicts = api.ok("GET", f"{base}/{sid}/verdicts")
+    v202 = next((v for v in verdicts if v["rule_id"] == "MASTG-TEST-0202"), {})
+    check("guided: MASTG-TEST-0202 CONFIRMED", v202.get("verdict") == "CONFIRMED", v202 or verdicts)
+    nr = [v for v in verdicts if v["verdict"] == "NOT_REPRODUCED"]
+    check("guided: no NOT_REPRODUCED", not nr, nr)
+    print("       guided verdicts: " + ", ".join(f"{v['rule_id']}={v['verdict']}" for v in verdicts), flush=True)
+
+
+def ci_run(a, api: Api, apk: Path, serial: str, work: Path) -> None:
+    """malimite_ci.py --dynamic against this harness; launches the lab app once its session runs."""
+    import threading
+    before = {s["scan_id"] for s in api.ok("GET", "/api/v1/scans")}
+    out_json, log = work / "ci.json", work / "ci.log"
+    stop = threading.Event()
+
+    def launcher():
+        while not stop.is_set():
+            for s in api.ok("GET", "/api/v1/scans"):
+                if s["scan_id"] in before:
+                    continue
+                for sess in api.ok("GET", f"/api/v1/scans/{s['scan_id']}/dynamic/sessions"):
+                    if sess["state"] == "running":
+                        time.sleep(2)
+                        adb(serial, "shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+                        return
+            stop.wait(1)
+    th = threading.Thread(target=launcher, daemon=True)
+    th.start()
+    with open(log, "wb") as fh:
+        r = subprocess.run([sys.executable, str(a.ci_client), "--url", api.base, "--file", str(apk), "--fail-on", "NONE",
+                            "--dynamic", "--consent-reference", "E2E-CI", "--device", "auto", "--probe-preset",
+                            "findings", "--duration", "20", "--fail-on-confirmed", "HIGH", "--json-out", str(out_json)],
+                           stdout=fh, stderr=subprocess.STDOUT, timeout=1800)
+    stop.set()
+    data = json.loads(out_json.read_text()) if out_json.is_file() else {}
+    print(f"       ci exit {r.returncode}; json {out_json}\n       " + tail(log, 25).replace("\n", "\n       "),
+          flush=True)
+    check("ci: exit 1 (a HIGH finding CONFIRMED)", r.returncode == 1, tail(log))
+    text = json.dumps(data)
+    check("ci: json names MASTG-TEST-0232 CONFIRMED", "MASTG-TEST-0232" in text and "CONFIRMED" in text,
+          text[:3000])
 
 
 if __name__ == "__main__":
