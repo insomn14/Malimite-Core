@@ -117,16 +117,19 @@ class VerdictTests(unittest.TestCase):
 
 
 class ShippedProbeTests(unittest.TestCase):
-    def test_crypto_probe_manifest_confirms_ecb_and_des_and_bare_aes(self):
+    def test_crypto_probe_maps_algorithms_to_0221_and_modes_to_0232_like_the_static_catalog(self):
         from web.app.dynamic import probes
         m = probes.load_catalog(strict=True)["android.crypto.cipher-trace"].manifest
         p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
-        for alg, expected in [("AES/ECB/PKCS5Padding", "CONFIRMED"), ("DES/CBC/PKCS5Padding", "CONFIRMED"),
-                              ("DESede/CBC/PKCS5Padding", "CONFIRMED"), ("AES", "CONFIRMED"),
-                              ("AES/GCM/NoPadding", "INCONCLUSIVE"), ("AES/CBC/PKCS5Padding", "INCONCLUSIVE")]:
+        C, I = "CONFIRMED", "INCONCLUSIVE"
+        for alg, v0221, v0232 in [("AES/ECB/PKCS5Padding", I, C), ("AES", I, C),
+                                  ("DES/CBC/PKCS5Padding", C, I), ("DESede/CBC/PKCS5Padding", C, I),
+                                  ("RC4", C, I), ("DES/ECB/NoPadding", C, C),
+                                  ("AES/GCM/NoPadding", I, I), ("AES/CBC/PKCS5Padding", I, I)]:
             with self.subTest(alg=alg):
                 out = correlate.evaluate({"mode": "manual", "state": "done"}, [p], [ev(1, algorithm=alg)], 120)
-                self.assertEqual({v["rule_id"]: v["verdict"] for v in out}["MASTG-TEST-0221"], expected)
+                got = {v["rule_id"]: v["verdict"] for v in out}
+                self.assertEqual((got["MASTG-TEST-0221"], got["MASTG-TEST-0232"]), (v0221, v0232))
 
 
 if __name__ == "__main__":
