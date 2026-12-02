@@ -165,6 +165,9 @@ class FinalizeTests(base.DynamicSessionTestCase):
             self.assertEqual(summary["session"]["session_id"], sid)
             self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 2)  # DES is a broken algorithm, ECB a broken mode
             self.assertIn("not proof", summary["disclaimer"])
+            # The report's cover and Dynamic section show the static engine and the consent's reference.
+            self.assertEqual(summary["session"]["static_engine"], "jadx")
+            self.assertEqual(summary["session"]["consent"]["scope_note"], "lab build")
             self.assertTrue(summary["network"])
             self.assertNotIn("req_headers", json.dumps(summary))
             self.regen.assert_awaited()

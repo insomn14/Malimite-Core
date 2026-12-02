@@ -156,9 +156,11 @@ def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[s
                     "mode": session.get("mode"), "state": session.get("state"),
                     "started_at": session.get("started_at"), "finished_at": session.get("finished_at"),
                     "probes": [p.get("id") for p in session.get("probes") or []],
+                    "static_engine": session.get("static_engine"),
                     "consent": {"statement_version": (session.get("consent") or {}).get("statement_version"),
                                 "actor": (session.get("consent") or {}).get("actor"),
-                                "ts": (session.get("consent") or {}).get("ts")}},
+                                "ts": (session.get("consent") or {}).get("ts"),
+                                "scope_note": (session.get("consent") or {}).get("scope_note") or None}},
         "verdict_counts": counts,
         "verdicts": [{"rule_id": v["rule_id"], "verdict": v["verdict"], "confidence": v["confidence"],
                       "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"]}
