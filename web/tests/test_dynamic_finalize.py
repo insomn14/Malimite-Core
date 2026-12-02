@@ -18,7 +18,8 @@ def _vuln_db(path):
             Category TEXT, Severity TEXT, CvssScore REAL, Cwe TEXT, Description TEXT, AffectedType TEXT,
             AffectedName TEXT, Evidence TEXT, EvidenceLocation TEXT, PocSteps TEXT, Remediation TEXT,
             ReferenceUrl TEXT, ExecutableName TEXT, CreatedAt INTEGER)""")
-        for rule, title in (("MASTG-TEST-0221", "Weak cipher"), ("MASTG-TEST-9999", "Not covered by any probe")):
+        for rule, title in (("MASTG-TEST-0221", "Broken algorithm"), ("MASTG-TEST-0232", "Broken mode"),
+                            ("MASTG-TEST-9999", "Not covered by any probe")):
             c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Severity, ExecutableName, CreatedAt) VALUES (?,?,?,?,1)",
                       (rule, title, "HIGH", EXE))
         c.commit()
@@ -70,14 +71,14 @@ class FinalizeTests(base.DynamicSessionTestCase):
     def test_ecb_event_confirms_the_static_finding_and_leaves_triage_alone(self):
         with sqlite3.connect(self.db_path) as c:
             c.execute("ALTER TABLE Vulnerabilities ADD COLUMN Status TEXT DEFAULT 'open'")
-            c.execute("UPDATE Vulnerabilities SET Status='false_positive' WHERE RuleId='MASTG-TEST-0221'")
+            c.execute("UPDATE Vulnerabilities SET Status='false_positive' WHERE RuleId='MASTG-TEST-0232'")
         cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
         try:
             r = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
             self.assertEqual(r.status_code, 200, r.text)
             body = r.json()
             self.assertEqual(body["verdict_counts"]["CONFIRMED"], 1)
-            row = self._row("MASTG-TEST-0221")
+            row = self._row("MASTG-TEST-0232")
             self.assertEqual((row["DynVerdict"], row["DynSessionId"]), ("CONFIRMED", sid))
             self.assertEqual(json.loads(row["DynEvidenceRef"])["events"], [1])
             self.assertEqual(row["Status"], "false_positive")  # a verdict never changes triage
@@ -88,14 +89,14 @@ class FinalizeTests(base.DynamicSessionTestCase):
 
     def test_confirmed_verdict_without_a_static_row_becomes_a_dyn_finding_once(self):
         with sqlite3.connect(self.db_path) as c:
-            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0221'")
+            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
         cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES")])
         try:
             first = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
             self.assertEqual(first["verdict_findings"], {"inserted": 1, "refreshed": 0})
             again = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
             self.assertEqual(again["verdict_findings"], {"inserted": 0, "refreshed": 1})
-            row = self._row("DYN-MASTG-TEST-0221")
+            row = self._row("DYN-MASTG-TEST-0232")
             self.assertEqual((row["Source"], row["DynVerdict"], row["DynSessionId"], row["Severity"], row["Status"]),
                              ("dynamic", "CONFIRMED", sid, "MEDIUM", "open"))
             self.assertEqual(json.loads(row["DynEvidenceRef"])["events"], [1])
@@ -162,7 +163,7 @@ class FinalizeTests(base.DynamicSessionTestCase):
             summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
             self.assertEqual(summary["schema_version"], 1)
             self.assertEqual(summary["session"]["session_id"], sid)
-            self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 1)
+            self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 2)  # DES is a broken algorithm, ECB a broken mode
             self.assertIn("not proof", summary["disclaimer"])
             self.assertTrue(summary["network"])
             self.assertNotIn("req_headers", json.dumps(summary))

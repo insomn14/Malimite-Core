@@ -14,20 +14,30 @@ params:
 emits: [crypto.cipher.init]
 requires: {frida: ">=16"}
 verdict:
-  # Weak or unauthenticated-mode transformation requested explicitly.
-  - when: {kind: crypto.cipher.init, data.algorithm: {matches: '^(DES|DESede|RC4|ARC4)(/|$)|/ECB(/|$)'}}
+  # The rules follow the static catalog: 0221 is a broken algorithm, 0232 a broken mode.
+  # "DES/ECB/..." matches both, which is right: it has both problems.
+  - when: {kind: crypto.cipher.init, data.algorithm: {matches: '^(DES|DESede|TripleDES|RC4|ARC4|ARCFOUR|Blowfish|RC2)(/|$)'}}
     rule: MASTG-TEST-0221
+    result: CONFIRMED
+    confidence: HIGH
+    severity: HIGH
+  - when: {kind: crypto.cipher.init, data.algorithm: {matches: '/ECB(/|$)'}}
+    rule: MASTG-TEST-0232
     result: CONFIRMED
     confidence: HIGH
     severity: HIGH
   # A bare "AES" has no mode, and Android's default provider then uses ECB.
   - when: {kind: crypto.cipher.init, data.algorithm: {matches: '^AES$'}}
-    rule: MASTG-TEST-0221
+    rule: MASTG-TEST-0232
     result: CONFIRMED
     confidence: MEDIUM
     severity: MEDIUM
   # Saying nothing was seen is never "safe": the code path may simply not have run.
   - when: {none_of_kind: [crypto.cipher.init], session_min_duration_s: 60}
     rule: MASTG-TEST-0221
+    result: NOT_REPRODUCED
+    confidence: LOW
+  - when: {none_of_kind: [crypto.cipher.init], session_min_duration_s: 60}
+    rule: MASTG-TEST-0232
     result: NOT_REPRODUCED
     confidence: LOW
