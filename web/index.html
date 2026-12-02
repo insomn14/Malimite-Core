@@ -4183,6 +4183,9 @@ function dynVerdictChip(verdict) {
   const m = DYN_VERDICT[verdict] || DYN_VERDICT.INCONCLUSIVE;
   return `<span class="badge badge-dyn ${m.cls}" title="Dynamic verdict for this rule">${m.icon} ${esc(String(verdict).replace('_', ' '))}</span>`;
 }
+// Only the DYN- prefix is removed. A letter suffix is a separate catalog rule, sometimes the opposite of its base
+// (MASTG-TEST-0324b "Root Detection Absent" vs 0324 "References to Root Detection"), so a probe verifies it only
+// when its manifest names it.
 function dynBaseRule(ruleId) { return String(ruleId || '').replace(/^DYN-/, ''); }
 // Filled by tabVulnerabilities: whether dynamic sessions can run for this scan, and which probes cover each rule.
 const vulnDyn = { available: false, byRule: {} };
