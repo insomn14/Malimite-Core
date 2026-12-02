@@ -50,6 +50,9 @@ class AndroidBackend(Backend):
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
         self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
         self._info_locks: dict[str, threading.Lock] = {}  # hello and prepare run in different worker threads
+        # Last `su -c id` answer per device (True: uid 0). Kept until prepare(): on Magisk or KernelSU without a
+        # shell grant, every su call can show a prompt and block, so the listing does not repeat it.
+        self._su_ok: dict[str, bool] = {}
         # External mode: frida-server is started by the operator and reached through a port the
         # operator forwarded with `adb forward tcp:<port> tcp:<port>`. The runner then does not
         # push, start, or forward anything, and does not remove the forward on stop.
@@ -129,7 +132,7 @@ class AndroidBackend(Backend):
                     info["frida_server_binary_error"] = str(exc)
             if "uid=0" in adb("shell", "id")[1]:
                 info["root"] = "adb"
-            elif "uid=0" in adb("shell", "su", "-c", "id")[1]:
+            elif self._su_answer(serial, adb):
                 info["root"] = "su"
             elif props.get("ro.debuggable") == "1" and props.get("ro.build.type") != "user":
                 info["root"] = "adb-available"  # adbd is not root now, but `adb root` would work (emulator, userdebug)
@@ -141,6 +144,15 @@ class AndroidBackend(Backend):
         except (subprocess.SubprocessError, OSError):
             pass
         return info
+
+    def _su_answer(self, serial: str, adb: Callable[..., tuple[int, str]]) -> bool:
+        if serial not in self._su_ok:
+            self._su_ok[serial] = "uid=0" in adb("shell", "su", "-c", "id")[1]
+        return self._su_ok[serial]
+
+    def _forget_info(self, serial: str) -> None:
+        with self._info_locks.setdefault(serial, threading.Lock()):
+            self._info.pop(serial, None)
 
     @staticmethod
     def _running_frida_version(adb: Callable[..., tuple[int, str]], root: str) -> str:
@@ -164,8 +176,11 @@ class AndroidBackend(Backend):
 
     def prepare(self, serial: str, apk_path: str, package: str) -> None:
         self._root.pop(serial, None)  # the device may have rebooted since the last session; check root again
+        self._su_ok.pop(serial, None)
         if self._external_port is None:
-            self._dev(serial, "root")  # fails on production builds; frida-server then fails below with a clear error
+            # adb root, and wait while adbd restarts. Fails on production builds; frida-server then fails below
+            # with a clear error.
+            self._root_mode(serial)
             self._ensure_frida_server(serial)
             self._forward(serial)
         _, out = self._dev(serial, "install", "-r", "-t", apk_path, timeout=300)
@@ -198,8 +213,10 @@ class AndroidBackend(Backend):
                 if not self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
                     break
                 time.sleep(0.1)
-        self._info.pop(serial, None)  # the running frida-server changes; gather it again on the next listing
-        self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
+        self._forget_info(serial)  # the running frida-server changes; gather it again on the next listing
+        rc, out = self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
+        if rc != 0:
+            raise RuntimeError(f"could not push {binary.name} to the device: {out.strip()[-200:]}")
         self._dev(serial, "shell", f"chmod 755 {REMOTE_FRIDA}")
         self._dev(serial, "shell", f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{REMOTE_FRIDA_PORT} >/dev/null 2>&1 &)'")
         for _ in range(20):
@@ -248,9 +265,10 @@ class AndroidBackend(Backend):
         return notes
 
     def _root_mode(self, serial: str) -> str | None:
-        """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does."""
+        """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does.
+        Managed mode runs `adb root` first. External mode never does: restarting adbd drops the operator's forward."""
         if serial not in self._root:
-            _, out = self._dev(serial, "root")  # fails on production builds
+            out = self._dev(serial, "root")[1] if self._external_port is None else ""  # root fails on production builds
             if "restarting" in out:  # adbd restarts as root; wait for it, but not for an unplugged device
                 try:
                     self._dev(serial, "wait-for-device", timeout=ROOT_WAIT)
@@ -367,7 +385,7 @@ def frida_pids(ps_out: str) -> list[int]:
     pids = []
     for line in ps_out.splitlines()[1:]:
         parts = line.split(None, 1)
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].strip().startswith(FRIDA_NAMES):
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].strip().rsplit("/", 1)[-1].startswith(FRIDA_NAMES):
             pids.append(int(parts[0]))
     return pids
 

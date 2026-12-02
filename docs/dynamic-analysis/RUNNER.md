@@ -115,7 +115,9 @@ runs `adb root`, since restarting adbd drops every adb forward and reverse on th
 session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
 `hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
 check again. A check that fails or times out is reported as `unknown`, and the remaining checks on that
-device are skipped.
+device are skipped. `su -c id` is asked once per device and its answer kept until the next session starts,
+since a root manager without a shell grant may prompt on every call. In external mode the runner never
+runs `adb root`, also not for traffic capture: root steps there use adbd's own root or `su`.
 
 The Dynamic › Devices page shows these as columns, and a preflight list for the selected device with
 a mark per check (ok, warning, or unknown). The fake backend (`--fake`) reports the values of the

@@ -193,6 +193,7 @@ class ParserTests(unittest.TestCase):
     def test_frida_pids(self):
         self.assertEqual(frida_pids(PS), [812])
         self.assertEqual(frida_pids("  PID NAME\n  44 frida-server-16\n  45 re.frida.server\n"), [44, 45])
+        self.assertEqual(frida_pids("  PID NAME\n  46 /data/local/tmp/frida-server-16.5.1\n  47 /data/local/tmp/x\n"), [46])
         self.assertEqual(frida_pids(""), [])
         # Only frida-server names: other processes that mention frida are never run as root.
         self.assertEqual(frida_pids("  PID NAME\n  50 com.frida.game\n  51 myfrida\n  52 frida-inject\n"), [])
@@ -222,6 +223,80 @@ class RootModeTests(unittest.TestCase):
         b.prepare("emu-1", "/tmp/app.apk", "com.example")
         self.assertNotIn("emu-1", b._root)
         self.assertIsNone(b._root_mode("emu-1"))
+
+    def test_external_mode_root_shell_never_runs_adb_root(self):
+        b = _Adb({"root": (0, "restarting adbd as root"), "shell id": (0, "uid=2000(shell)"),
+                  "shell su -c id": (0, "uid=0(root)"), "shell su -c": (0, "")}, external_port=4321)
+        b._root_shell("emu-1", "cat /proc/net/tcp")
+        b.teardown_traffic("emu-1")
+        self.assertNotIn("root", b.calls)
+        self.assertNotIn("wait-for-device", b.calls)
+        self.assertIn("shell su -c 'cat /proc/net/tcp'", b.calls)
+
+    @patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+    def test_managed_prepare_waits_for_adbd_before_touching_frida_server(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / "frida-server"
+            binary.write_bytes(b"x")
+            b = _Adb({"root": (0, "restarting adbd as root"), "wait-for-device": (0, ""),
+                      "shell id": (0, "uid=0(root)"), "push": (0, "1 file pushed"), "shell pidof": (0, "")},
+                     frida_server=str(binary))
+            with patch("malimite_runner.backends.android.time.sleep"):
+                with self.assertRaises(RuntimeError):  # pidof never reports the started server here
+                    b.prepare("emu-1", "/tmp/app.apk", "com.example")
+        self.assertEqual(b.calls[:2], ["root", "wait-for-device"])
+        self.assertLess(b.calls.index("wait-for-device"), next(i for i, c in enumerate(b.calls) if c.startswith("push")))
+        self.assertEqual(b._root["emu-1"], "adb")
+
+    def test_failed_push_is_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / "frida-server"
+            binary.write_bytes(b"x")
+            b = _Adb({"push": (1, "adb: error: failed to copy: No space left on device"), "shell pidof": (0, "")},
+                     frida_server=str(binary))
+            with self.assertRaisesRegex(RuntimeError, "could not push frida-server to the device: .*No space left"):
+                b._ensure_frida_server("emu-1")
+        self.assertFalse(any("chmod" in c for c in b.calls))
+
+
+@patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+class ProbeCachingTests(unittest.TestCase):
+    def test_su_is_asked_once_until_prepare(self):
+        answers = {"shell getprop": (0, GETPROP), "shell id": (0, "uid=2000(shell)"), "shell su -c id": (1, "denied"),
+                   "shell ps -A": (0, PS), "install": (0, "Success"), "shell pm path": (0, "package:/x.apk")}
+        b = _Adb(answers, external_port=4321)
+        later = time.monotonic() + 31
+        b.device_info("emu-1")
+        with patch("malimite_runner.backends.android.time.monotonic", return_value=later):
+            b.device_info("emu-1")   # info probed again after the TTL, su not asked again
+        self.assertEqual(b.calls.count("shell su -c id"), 1)
+        self.assertEqual(b.calls.count("shell id"), 2)
+        b.prepare("emu-1", "/tmp/app.apk", "com.example")
+        n = b.calls.count("shell su -c id")
+        with patch("malimite_runner.backends.android.time.monotonic", return_value=later + 31):
+            b.device_info("emu-1")
+        self.assertEqual(b.calls.count("shell su -c id"), n + 1)
+
+    def test_two_threads_probe_one_device_once(self):
+        gate = threading.Event()
+
+        class _Slow(_Adb):
+            def _dev(self, serial, *args, timeout=60.0):
+                if args[:2] == ("shell", "getprop"):
+                    gate.wait(5)
+                return super()._dev(serial, *args, timeout=timeout)
+
+        b = _Slow(ROOTED)
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(b.device_info("emu-1"))) for _ in range(2)]
+        for t in threads:
+            t.start()
+        time.sleep(0.1)
+        gate.set()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(b.calls.count("shell getprop"), 1)
+        self.assertIs(results[0], results[1])
 
 
 class PickFridaServerTests(unittest.TestCase):
@@ -262,7 +337,7 @@ class PickFridaServerTests(unittest.TestCase):
     @patch("malimite_runner.backends.android.frida_client_version", lambda: "17.5.2")
     def test_ensure_frida_server_pushes_the_picked_binary(self):
         b = _Adb({"shell getprop": (0, GETPROP.replace("x86_64", "arm64-v8a")), "shell id": (0, "uid=0"),
-                  "shell pidof": (0, "")}, frida_server=str(self.dir))
+                  "shell pidof": (0, ""), "push": (0, "1 file pushed")}, frida_server=str(self.dir))
         with patch("malimite_runner.backends.android.time.sleep"):
             with self.assertRaises(RuntimeError):  # pidof never reports the new server here
                 b._ensure_frida_server("emu-1")
@@ -271,7 +346,7 @@ class PickFridaServerTests(unittest.TestCase):
 
     def test_single_file_does_not_probe_the_device_for_its_abi(self):
         f = self.dir / "frida-server-17.5.2-android-arm64"
-        b = _Adb({"shell pidof": (0, "")}, frida_server=str(f))
+        b = _Adb({"shell pidof": (0, ""), "push": (0, "1 file pushed")}, frida_server=str(f))
         with patch("malimite_runner.backends.android.time.sleep"):
             with self.assertRaises(RuntimeError):
                 b._ensure_frida_server("emu-1")
