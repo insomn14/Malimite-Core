@@ -102,6 +102,7 @@ app.include_router(dynamic_routes.router, dependencies=[Depends(_check_auth)])
 app.include_router(dynamic_routes.scan_router, dependencies=[Depends(_check_auth)])
 # The runner socket authenticates with its own token (dynamic/runners.py), not the API key.
 app.include_router(dynamic_routes.ws_router)
+app.include_router(dynamic_routes.agent_router)
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────
@@ -110,6 +111,14 @@ app.include_router(dynamic_routes.ws_router)
 async def index():
     html = (_WEB / "index.html").read_text()
     return HTMLResponse(html)
+
+
+# No API key: the phone opens this from the pairing QR code. The page holds no secret; the one-time code is in the
+# URL fragment, which the browser never sends.
+@app.get("/agent/pair", response_class=HTMLResponse, include_in_schema=False)
+async def agent_pair_page():
+    dynamic_routes._gate()
+    return HTMLResponse((_WEB / "agent-pair.html").read_text(), headers={"Referrer-Policy": "no-referrer"})
 
 
 # ── scan CRUD ─────────────────────────────────────────────────────────────────

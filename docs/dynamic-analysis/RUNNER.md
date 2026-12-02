@@ -19,6 +19,9 @@ Two ways to provide frida-server:
 - **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary,
   or to a directory of frida-server release files (see below). The runner runs `adb root`, pushes the
   binary, starts it on device port 27042, and manages the forward. This needs adbd running as root.
+- **Managed, from Malimite Agent:** leave both variables unset and install a Malimite Agent build that bundles
+  frida-server (see [Malimite Agent](#malimite-agent-per-app-traffic-no-root)). When the bundled version equals
+  the runner's `frida` module, the runner uses it as in managed mode. Nothing has to be downloaded.
 
 ### A directory of frida-server binaries
 
@@ -43,7 +46,7 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
 | `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
-| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). |
+| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). Unset: the frida-server bundled in Malimite Agent, when its version matches. |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
 ### Java bridge (Frida 17)
@@ -110,7 +113,9 @@ in total, up to four devices in parallel): Android version and SDK (`getprop`), 
 (`ro.product.cpu.abi`), root (`adb shell id` or `su -c id` giving uid 0; `adb-available` when neither
 does but the build is debuggable and not a `user` build), the version of a running frida-server
 (`/proc/<pid>/exe --version`, which needs root), and whether it equals the runner's `frida` module. In
-managed mode it also reports which frida-server file it would push, or why none fits. Listing never
+managed mode it also reports which frida-server file it would push, or why none fits; without
+`MALIMITE_FRIDA_SERVER` that is "frida-server 16.5.1 from Malimite Agent", or why the agent's copy cannot be used
+(no bundle, or a version that differs from the runner's `frida` module). Listing never
 runs `adb root`, since restarting adbd drops every adb forward and reverse on the device; a managed
 session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
 `hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
@@ -141,7 +146,8 @@ emulator profile above, so the page can be tried without a device.
 - The device must be rooted, as above. Root detection inside the app is observed, not bypassed.
   Apps that check for root and exit will end their session with `error: detached: process-terminated`.
   The events before the exit are kept.
-- The frida-server binary is not downloaded automatically. Put the right version on disk yourself.
+- The frida-server binary is not downloaded automatically. Put the right version on disk yourself, or use a
+  Malimite Agent build that bundles it.
 - Pause drops events on the runner and reports the count when the session resumes
   (`runner.dropped`, reason `paused`). The app itself keeps running.
 - Only `.apk` scans. XAPK bundles and iOS are not supported yet.
@@ -176,6 +182,48 @@ the system-CA mode. Neither is bundled or installed for you.
 | "system CA install failed" | neither `adb root` nor `su` gives uid 0, or the device image blocks bind mounts. Use a Google APIs (not Play) emulator image. |
 | A `runner.cleanup` event with `clean: false` | The device may still send traffic through the proxy. Run `adb shell settings put global http_proxy :0` and `adb reverse --remove-all`. The next runner start also tries this. |
 | No traffic from one app | It probably pins certificates. Look for `net.tls.pin` events. Absence of findings for its hosts is not evidence of safety. |
+
+## Malimite Agent (per-app traffic, no root)
+
+When the [Malimite Agent](https://github.com/insomn14/malimite-android) app (`io.malimite.agent`) is installed on
+the device, a session with traffic capture routes **only the app under test** to the proxy, through the agent's
+per-app VPN. The device-wide `http_proxy` setting is not touched. The runner sets the `ACTIVATE_VPN` app-op so no
+consent dialog blocks the session, starts the VPN with `am start` (the agent's control activity requires
+`android.permission.DUMP`, which only the adb shell holds), hands it the session's proxy CA, and waits for the agent
+to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left pointing at `127.0.0.1` is stopped.
+The `runner.traffic` event says which path was used.
+
+Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. The phone's camera opens
+`<server>/agent/pair#<code>`, a page with an **Open in Malimite Agent** button that hands the `malimite://pair`
+link to the app; the code stays in the URL fragment, out of server logs. A paired agent reports its VPN and CA
+state, every 30 seconds while a capture runs, listed under **Paired agents**. Unpairing in the app removes it there
+too.
+
+**Tunnel mode.** By default the agent only sets the system proxy for the app, so apps that ignore it (Flutter, some
+native stacks) are not captured. Tick **Capture all of the app's traffic** in the session launcher (offered when the
+device's agent reports tunnel support), or set `MALIMITE_TRAFFIC_MODE=tunnel` on the runner as the default for
+sessions that do not choose, to capture them too: mitmdump then
+also listens as a SOCKS5 proxy (a second port, also `adb reverse`d), and the agent (0.2.0+) routes all of the app's
+IPv4 and IPv6 traffic into a packet tunnel that hands each TCP connection to that SOCKS5 port. DNS is answered
+inside the tunnel with placeholder addresses, so the proxy receives the host name and resolves it on the runner
+host. Other UDP (QUIC) is dropped, so apps fall back to TCP. Proxy-aware stacks keep using the HTTP proxy listener.
+An agent that cannot tunnel (older than 0.2.0) falls back to proxy mode and the `runner.traffic` notes say so.
+Flows from the SOCKS5 listener are marked `app_owned: true`: only the app under test is on the agent's VPN.
+
+### frida-server from the agent
+
+A Malimite Agent build made with `-PfridaServerDir=<dir>` carries frida-server for each ABI in `<dir>` and reports
+it in its status line as `frida: {abi, version, path}`. When `MALIMITE_FRIDA_SERVER` and `MALIMITE_FRIDA_PORT` are
+unset and that version equals the runner's `frida` module, prepare copies the binary from the agent's install
+directory (`<dir of pm path>/lib/<arch>/libfrida-server.so`; the path in the status line is not used, since any app
+can write to logcat) to `/data/local/tmp/malimite-frida-server` as root and starts it there, with the same SHA-256
+check and replacement as a pushed binary. It is copied rather than run in place so the process keeps the name the
+runner looks for and kills. Otherwise the runner logs why and behaves as before: it expects a frida-server already
+listening on device port 27042.
+
+On a rooted phone the agent can also start that copy itself with `su` (a Start button on its screen, or
+`am start -n io.malimite.agent/.ControlActivity --es cmd frida-start`). It uses the same file and port, so the runner
+keeps a copy the app started.
 
 ## Which traffic belongs to the app
 

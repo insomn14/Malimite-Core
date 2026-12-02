@@ -1,10 +1,12 @@
 """Android backend: adb for device control, Frida for instrumentation.
 
-Requirements on the device: adbd running as root (adb root works on emulators and userdebug builds),
-and a frida-server binary whose version matches the Frida Python client. The binary is pushed once
-per device and replaced when its SHA-256 changes. Probes run as separate Frida scripts; each one
+Requirements on the device: adbd running as root (adb root works on emulators and userdebug builds) or a working su,
+and a frida-server binary whose version matches the Frida Python client: pushed from MALIMITE_FRIDA_SERVER, or
+copied from the Malimite Agent app when its build bundles that version. The binary is copied once per device and
+replaced when its SHA-256 changes. Probes run as separate Frida scripts; each one
 receives the probe's own source, and the source is hashed and compared before it is loaded.
 """
+import base64
 import json
 import logging
 import re
@@ -27,6 +29,14 @@ REMOTE_FRIDA_PORT = 27042
 TRAFFIC_DIR = "/data/local/tmp/malimite-ca"      # holds the CA store copy used for the system-CA overlay
 USER_CA_FILE = "/sdcard/Download/malimite-mitm-ca.crt"
 PROXY_PREFIX = "127.0.0.1:"
+# Malimite Agent (github.com/insomn14/malimite-android): when installed, only the app under test is routed to the
+# proxy, through the agent's per-app VPN, instead of the device-wide http_proxy setting.
+AGENT_PACKAGE = "io.malimite.agent"
+AGENT_CONTROL = f"{AGENT_PACKAGE}/.ControlActivity"
+AGENT_WAIT = 6.0
+# A frida-server the user downloaded in the agent (official, or a third-party build). A fixed path in the app's private
+# storage, read as root: never a path from the agent's status line, which any app can forge in logcat.
+AGENT_FRIDA_DOWNLOADED = f"/data/data/{AGENT_PACKAGE}/files/frida/frida-server"
 CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
 UNKNOWN = "unknown"
 PROBE_TIMEOUT = 5.0     # per adb call while gathering device info; a device that does not answer is reported unknown
@@ -45,7 +55,11 @@ class AndroidBackend(Backend):
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
-        self._traffic_ports: dict[str, int] = {}
+        self._traffic_ports: dict[str, list[int]] = {}
+        # http_proxy before setup_traffic changed it, restored by teardown_traffic (None: it was not set).
+        self._orig_proxy: dict[str, str | None] = {}
+        self._frida_port: dict[str, int] = {}  # the port Malimite Agent's frida-server is set to, per serial
+        self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
         self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
@@ -105,7 +119,8 @@ class AndroidBackend(Backend):
         client = frida_client_version()
         info: dict[str, Any] = {"adb_ok": False, "android_version": UNKNOWN, "sdk": UNKNOWN, "abi": UNKNOWN,
                                 "root": UNKNOWN, "frida_server": UNKNOWN, "frida_client": client or "none",
-                                "frida_match": None, "frida_server_binary": None, "frida_server_binary_error": None}
+                                "frida_match": None, "frida_server_binary": None, "frida_server_binary_error": None,
+                                "agent_version": None, "agent_modes": None}
         deadline = time.monotonic() + PROBE_DEADLINE
 
         def adb(*args: str) -> tuple[int, str]:
@@ -138,6 +153,17 @@ class AndroidBackend(Backend):
                 info["root"] = "adb-available"  # adbd is not root now, but `adb root` would work (emulator, userdebug)
             else:
                 info["root"] = "none"
+            # Malimite Agent: what it can do for a session. One status read serves the frida-server check too.
+            probe = self._agent_probe(serial, adb)
+            if probe is not None:
+                status = probe[1]
+                info["agent_version"] = str(status.get("agent_version") or UNKNOWN)[:20]
+                modes = status.get("modes")
+                info["agent_modes"] = [m for m in ("proxy", "tunnel") if m in modes] if isinstance(modes, list) \
+                    else ["proxy"]  # 0.1.0 reports no modes and only knows the proxy mode
+            if self._frida_server is None and self._external_port is None:
+                path, note = self._agent_frida(serial, adb, probe)
+                info["frida_server_binary" if path else "frida_server_binary_error"] = note
             info["frida_server"] = self._running_frida_version(adb, info["root"])
             if client and info["frida_server"] not in (UNKNOWN, "none"):
                 info["frida_match"] = info["frida_server"] == client
@@ -192,33 +218,59 @@ class AndroidBackend(Backend):
 
     def _ensure_frida_server(self, serial: str) -> None:
         if self._frida_server is None:
-            return  # external mode: a frida-server the user started already listens on the device; attach fails clearly if not
-        abi = None
-        if not self._frida_server.is_file():  # a directory: the device ABI picks the file
-            if serial not in self._props:  # the listing could not read it; try once more
-                self.device_info(serial, fresh=True)
-            abi = self._props.get(serial, {}).get("ro.product.cpu.abi")
-        binary = pick_frida_server(self._frida_server, frida_client_version(), abi)
-        import hashlib
-        local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
+            agent_path, note = self._agent_frida(serial)
+            if agent_path is None:
+                # Neither MALIMITE_FRIDA_SERVER nor a matching agent: a frida-server the user started must listen on
+                # the device already; attach fails clearly if not.
+                log.info("frida-server is not managed on %s: %s", serial, note or "MALIMITE_FRIDA_SERVER is not set "
+                         "and Malimite Agent is not installed")
+                return
+            log.info("frida-server on %s: %s", serial, note)
+            if agent_path == AGENT_FRIDA_DOWNLOADED:
+                # The status line that named this version can be forged: ask the binary itself, as root.
+                _, real = self._root_shell(serial, f"{agent_path} --version", timeout=30)
+                real, client = real.strip().splitlines()[-1:] or [""], frida_client_version()
+                if real[0] != client:
+                    raise RuntimeError(f"the frida-server downloaded in Malimite Agent reports version "
+                                       f"{real[0][:40] or 'nothing'}, but the runner's frida module is {client}")
+            # As root: a downloaded file is in the app's private storage.
+            _, out = self._root_shell(serial, f"sha256sum {shlex.quote(agent_path)}")
+            local_sha = out.split()[0] if re.match(r"[0-9a-f]{64}\s", out) else "?"
+        else:
+            abi = None
+            if not self._frida_server.is_file():  # a directory: the device ABI picks the file
+                if serial not in self._props:  # the listing could not read it; try once more
+                    self.device_info(serial, fresh=True)
+                abi = self._props.get(serial, {}).get("ro.product.cpu.abi")
+            binary = pick_frida_server(self._frida_server, frida_client_version(), abi)
+            import hashlib
+            local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
         _, remote = self._dev(serial, "shell", f"sha256sum {REMOTE_FRIDA} 2>/dev/null")
         running = self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip()
-        if remote.split()[:1] == [local_sha] and running:
+        port = self._frida_port.get(serial, REMOTE_FRIDA_PORT)
+        if remote.split()[:1] == [local_sha] and running and self._listening(serial, port):
             return
         if running:
             # Every copy, and with SIGKILL: a copy left from another version keeps running (it ignored SIGTERM on
             # an emulator) next to the new one.
-            self._dev(serial, "shell", "kill -9 " + " ".join(running.split()))
+            self._root_shell(serial, "kill -9 " + " ".join(running.split()))
             for _ in range(20):
                 if not self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
                     break
                 time.sleep(0.1)
         self._forget_info(serial)  # the running frida-server changes; gather it again on the next listing
-        rc, out = self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
+        if self._frida_server is None:
+            # Copied rather than run in place, so the process keeps the name the runner looks for and kills, and its
+            # path does not change when the agent is updated. As root: a copy the app started with su is root's.
+            rc, out = self._root_shell(serial, f"cp {shlex.quote(agent_path)} {REMOTE_FRIDA}", timeout=120)
+            what = "copy the Malimite Agent frida-server"
+        else:
+            rc, out = self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
+            what = f"push {binary.name}"
         if rc != 0:
-            raise RuntimeError(f"could not push {binary.name} to the device: {out.strip()[-200:]}")
+            raise RuntimeError(f"could not {what} to the device: {out.strip()[-200:]}")
         self._dev(serial, "shell", f"chmod 755 {REMOTE_FRIDA}")
-        self._dev(serial, "shell", f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{REMOTE_FRIDA_PORT} >/dev/null 2>&1 &)'")
+        self._root_shell(serial, f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{port} >/dev/null 2>&1 &)'")
         for _ in range(20):
             time.sleep(0.25)
             if self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
@@ -229,8 +281,14 @@ class AndroidBackend(Backend):
         if serial not in self._ports:
             self._ports[serial] = 27200 + len(self._ports)
         port = self._ports[serial]
-        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{REMOTE_FRIDA_PORT}")
+        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{self._frida_port.get(serial, REMOTE_FRIDA_PORT)}")
         return port
+
+    def _listening(self, serial: str, port: int) -> bool:
+        """Something listens on 127.0.0.1:port (or any address) on the device: state 0A in /proc/net/tcp*."""
+        rc, out = self._root_shell(serial, "cat /proc/net/tcp /proc/net/tcp6", timeout=10)
+        return rc == 0 and any(len(f) > 3 and f[1].endswith(f":{port:04X}") and f[3] == "0A"
+                               for f in (line.split() for line in out.splitlines()))
 
     def _unforward(self, serial: str) -> None:
         if self._external_port is not None:
@@ -241,16 +299,34 @@ class AndroidBackend(Backend):
 
     # ── traffic capture (D2) ───────────────────────────────────────────────────
 
-    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool) -> list[str]:
+    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool,
+                      package: str | None = None, socks_port: int | None = None) -> list[str]:
         notes: list[str] = []
         try:
-            rc, out = self._dev(serial, "reverse", f"tcp:{port}", f"tcp:{port}")
-            if rc != 0:
-                raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
-            self._traffic_ports[serial] = port
-            rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
-            if rc != 0:
-                raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
+            self._traffic_ports[serial] = []
+            for p in (port, socks_port):
+                if p:
+                    rc, out = self._dev(serial, "reverse", f"tcp:{p}", f"tcp:{p}")
+                    if rc != 0:
+                        raise RuntimeError(f"adb reverse failed: {out.strip()[-200:]}")
+                    self._traffic_ports[serial].append(p)
+            if package and self._agent_installed(serial):
+                if socks_port and "tunnel" not in ((self._agent_status(serial) or {}).get("modes") or []):
+                    notes.append("this Malimite Agent cannot tunnel all traffic; update it. Only apps that use "
+                                 "the system proxy are captured")
+                    socks_port = None
+                self._agent_start(serial, port, package, ca_pem, socks_port)
+                notes.append(f"all of {package}'s TCP traffic is tunnelled to the proxy by the Malimite Agent VPN"
+                             if socks_port else
+                             f"only {package} is routed to the proxy, through the Malimite Agent VPN; "
+                             "the device-wide proxy setting is not touched")
+            else:
+                rc, out = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
+                out = out.strip()
+                self._orig_proxy[serial] = out if rc == 0 and out and out != "null" else None
+                rc, out = self._dev(serial, "shell", "settings", "put", "global", "http_proxy", f"{PROXY_PREFIX}{port}")
+                if rc != 0:
+                    raise RuntimeError(f"could not set the device proxy: {out.strip()[-200:]}")
             if system_ca:
                 self._install_system_ca(serial, ca_pem)
                 notes.append("proxy CA installed as a system CA until the session ends")
@@ -263,6 +339,92 @@ class AndroidBackend(Backend):
             self.teardown_traffic(serial)  # never leave a half-configured device behind
             raise
         return notes
+
+    # ── Malimite Agent ─────────────────────────────────────────────────────────
+
+    def _agent_installed(self, serial: str) -> bool:
+        rc, out = self._dev(serial, "shell", "pm", "path", AGENT_PACKAGE, timeout=15)
+        return rc == 0 and "package:" in out
+
+    def _agent_status(self, serial: str) -> dict[str, Any] | None:
+        """The agent's last MALIMITE_AGENT status line, after asking it for a fresh one."""
+        self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status", timeout=15)
+        # No -t: it counts lines before the tag filter, so on a busy device the agent's lines fall outside it.
+        _, out = self._dev(serial, "logcat", "-d", "-s", "MalimiteAgent:I", timeout=15)
+        return agent_status_from_log(out)
+
+    def _agent_probe(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None
+                     ) -> tuple[str, dict[str, Any]] | None:
+        """(the agent's install dir, its status) when Malimite Agent is installed, else None."""
+        adb = adb or (lambda *a: self._dev(serial, *a, timeout=15))
+        rc, out = adb("shell", "pm", "path", AGENT_PACKAGE)
+        apk = next((line[len("package:"):].strip() for line in out.splitlines() if line.startswith("package:")), "")
+        if rc != 0 or not apk.endswith("/base.apk"):
+            return None
+        adb("shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status")
+        return apk[:-len("/base.apk")], agent_status_from_log(adb("logcat", "-d", "-s", "MalimiteAgent:I")[1]) or {}
+
+    def _agent_frida(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None,
+                     probe: tuple[str, dict[str, Any]] | None | bool = False) -> tuple[str | None, str | None]:
+        """The device path of Malimite Agent's frida-server when its version equals the runner's frida module, and a
+        note for preflight: the source, or why it cannot be used (None: the agent is not installed). A frida-server
+        the user downloaded in the agent wins over one bundled in the APK. The path is fixed or built from `pm path`,
+        never taken from the status line, which any app could write to logcat; _ensure_frida_server checks the
+        downloaded file's real version as root before running it."""
+        if probe is False:
+            probe = self._agent_probe(serial, adb)
+        if probe is None:
+            return None, None
+        apk_dir, status = probe
+        frida = status.get("frida")
+        if not isinstance(frida, dict) or not frida.get("version"):
+            return None, "Malimite Agent has no frida-server yet; get one in the app (Frida server › Get)"
+        version, client = str(frida["version"])[:20], frida_client_version()
+        if version != client:
+            return None, (f"Malimite Agent has frida-server {version} but the runner's frida module is "
+                          f"{client or 'not installed'}; pick {client} in the app, set MALIMITE_FRIDA_SERVER, "
+                          f"or install frida=={version}")
+        # The user picks the port in the app. Only a number in range is taken from the (forgeable) status line: a
+        # wrong one makes attach fail, nothing worse.
+        port = frida.get("port")
+        self._frida_port[serial] = port if isinstance(port, int) and not isinstance(port, bool) and \
+            1024 <= port <= 65535 else REMOTE_FRIDA_PORT
+        on = "" if self._frida_port[serial] == REMOTE_FRIDA_PORT else f" on port {self._frida_port[serial]}"
+        if frida.get("downloaded") is True:
+            source = re.sub(r"[^\w .()/-]", "", str(frida.get("source") or "a release"))[:40]
+            return AGENT_FRIDA_DOWNLOADED, f"frida-server {version} from Malimite Agent ({source}){on}"
+        arch = FRIDA_ARCH.get(str(frida.get("abi")))  # the ABI the package manager installed; also names the lib dir
+        if arch is None:
+            return None, "Malimite Agent reported no known ABI for its frida-server"
+        return f"{apk_dir}/lib/{arch}/libfrida-server.so", f"frida-server {version} from Malimite Agent{on}"
+
+    def _agent_start(self, serial: str, port: int, package: str, ca_pem: Path, socks_port: int | None = None) -> None:
+        self._agent_vpn.add(serial)  # before starting, so a half-started VPN is still stopped by teardown
+        # A test device must not wait for a human to accept the VPN dialog; the session's consent covers this.
+        self._dev(serial, "shell", "appops", "set", AGENT_PACKAGE, "ACTIVATE_VPN", "allow")
+        ca_b64 = base64.b64encode(ca_der(ca_pem)).decode()
+        mode = ["--es", "mode", "tunnel", "--es", "socks", f"{PROXY_PREFIX}{socks_port}"] if socks_port else []
+        rc, out = self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "start",
+                            "--es", "proxy", f"{PROXY_PREFIX}{port}", "--es", "package", package, *mode,
+                            "--es", "ca", ca_b64, timeout=20)
+        if rc != 0 or "Error" in out:
+            raise RuntimeError(f"Malimite Agent did not accept the start command: {out.strip()[-200:]}")
+        deadline = time.monotonic() + AGENT_WAIT
+        status = None
+        while time.monotonic() < deadline:
+            status = self._agent_status(serial)
+            vpn = (status or {}).get("vpn") or {}
+            if vpn.get("active") and vpn.get("package") == package and vpn.get("proxy") == f"{PROXY_PREFIX}{port}" \
+                    and vpn.get("mode", "proxy") == ("tunnel" if socks_port else "proxy"):
+                return
+            if vpn.get("error"):
+                break
+            time.sleep(0.5)
+        err = ((status or {}).get("vpn") or {}).get("error") or "no confirmation from the app"
+        raise RuntimeError(f"Malimite Agent VPN did not start: {err}")
+
+    def _agent_stop(self, serial: str) -> tuple[int, str]:
+        return self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "stop", timeout=20)
 
     def _root_mode(self, serial: str) -> str | None:
         """'adb' when adbd runs as root, 'su' when a su binary grants uid 0, None when neither does.
@@ -314,10 +476,20 @@ class AndroidBackend(Backend):
 
     def teardown_traffic(self, serial: str) -> list[str]:
         failed: list[str] = []
-        steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", ":0"))]
-        port = self._traffic_ports.pop(serial, None)
-        steps.append(("remove the adb reverse", ("reverse", "--remove", f"tcp:{port}") if port
-                      else ("reverse", "--remove-all")))
+        ports = self._traffic_ports.pop(serial, None)
+        # A session that went through the agent never touched http_proxy. Without a session (reconcile) the runner
+        # cannot know the original value, so it clears the setting.
+        touched = serial in self._orig_proxy or ports is None
+        orig = self._orig_proxy.pop(serial, None)
+        steps = [("clear the device proxy", ("shell", "settings", "put", "global", "http_proxy", orig or ":0"))
+                 ] if touched else []
+        if ports is None:
+            steps.append(("remove the adb reverse", ("reverse", "--remove-all")))
+        steps += [("remove the adb reverse", ("reverse", "--remove", f"tcp:{p}")) for p in ports or ()]
+        if serial in self._agent_vpn:
+            self._agent_vpn.discard(serial)
+            steps.append(("stop the Malimite Agent VPN", ("shell", "am", "start", "-W", "-n", AGENT_CONTROL,
+                                                          "--es", "cmd", "stop")))
         steps.append(("remove the system CA overlay", None))
         steps.append(("remove the user CA file", ("shell", f"rm -f {USER_CA_FILE}")))
         for label, args in steps:
@@ -331,13 +503,20 @@ class AndroidBackend(Backend):
                 continue
             if rc != 0:
                 failed.append(f"{label}: {out.strip()[-120:]}")
-        self._dev(serial, "shell", "settings", "delete", "global", "http_proxy")
+        if touched and orig is None:
+            self._dev(serial, "shell", "settings", "delete", "global", "http_proxy")
         return failed
 
     def reconcile_traffic(self, serial: str) -> bool:
         _, proxy = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
         _, leftover = self._dev(serial, "shell", f"[ -d {TRAFFIC_DIR} ] && echo yes")
-        if proxy.strip().startswith(PROXY_PREFIX) or "yes" in leftover:
+        agent_left = False
+        if self._agent_installed(serial):
+            vpn = (self._agent_status(serial) or {}).get("vpn") or {}
+            if vpn.get("active") and str(vpn.get("proxy") or "").startswith(PROXY_PREFIX):
+                self._agent_vpn.add(serial)
+                agent_left = True
+        if proxy.strip().startswith(PROXY_PREFIX) or "yes" in leftover or agent_left:
             self.teardown_traffic(serial)
             return True
         return False
@@ -409,6 +588,24 @@ def pick_frida_server(path: Path, version: str | None, abi: str | None) -> Path:
     have = sorted(p.name for p in path.glob("frida-server-*"))
     raise RuntimeError(f"{want.name} is missing in {path} (MALIMITE_FRIDA_SERVER); it has: "
                        + (", ".join(have) or "no frida-server-* files"))
+
+
+def ca_der(ca_pem: Path) -> bytes:
+    """The DER bytes of the first certificate in a PEM file."""
+    text = ca_pem.read_text(encoding="ascii")
+    body = text.split("-----BEGIN CERTIFICATE-----", 1)[1].split("-----END CERTIFICATE-----", 1)[0]
+    return base64.b64decode("".join(body.split()))
+
+
+def agent_status_from_log(logcat: str) -> dict[str, Any] | None:
+    """The JSON of the last "MALIMITE_AGENT {...}" line, or None."""
+    for line in reversed(logcat.splitlines()):
+        if "MALIMITE_AGENT " in line:
+            try:
+                return json.loads(line.split("MALIMITE_AGENT ", 1)[1])
+            except json.JSONDecodeError:
+                return None
+    return None
 
 
 def ca_file_name(ca_pem: Path) -> str:

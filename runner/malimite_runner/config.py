@@ -18,6 +18,7 @@ class Config:
     workdir: Path = Path.home() / ".malimite-runner"
     heartbeat_s: float = 15.0
     mitmdump: str = "mitmdump"   # traffic capture (D2); not bundled
+    traffic_mode: str = "proxy"  # "tunnel": all of the app's TCP through Malimite Agent's packet tunnel
 
     @property
     def ws_url(self) -> str:
@@ -41,6 +42,13 @@ def _port(raw: str) -> int | None:
     return port
 
 
+def _traffic_mode(raw: str) -> str:
+    mode = raw.strip().lower() or "proxy"
+    if mode not in ("proxy", "tunnel"):
+        raise SystemExit(f"MALIMITE_TRAFFIC_MODE must be proxy or tunnel, got {raw!r}")
+    return mode
+
+
 def from_env(env: dict[str, str] | None = None) -> Config:
     env = dict(os.environ if env is None else env)
     token = env.get("MALIMITE_RUNNER_TOKEN", "")
@@ -59,4 +67,5 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         adb_connect=connect,
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
         mitmdump=env.get("MALIMITE_MITMDUMP", "mitmdump"),
+        traffic_mode=_traffic_mode(env.get("MALIMITE_TRAFFIC_MODE", "")),
     )

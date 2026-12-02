@@ -47,7 +47,8 @@ class _Session:
 class SessionManager:
     def __init__(self, backend: Backend, cfg: Config, outbox: Callable[[dict[str, Any]], None],
                  loop: asyncio.AbstractEventLoop, proxy_factory: Callable[[Path], Any] | None = None):
-        self._proxy_factory = proxy_factory or (lambda confdir: MitmProxy(confdir, mitmdump=cfg.mitmdump))
+        self._proxy_factory = proxy_factory or (lambda confdir, socks=cfg.traffic_mode == "tunnel": MitmProxy(
+            confdir, mitmdump=cfg.mitmdump, socks=socks))
         self._backend = backend
         self._cfg = cfg
         self._outbox = outbox   # thread-safe enqueue of an outgoing message
@@ -113,7 +114,7 @@ class SessionManager:
             traffic = cmd.get("traffic") or {}
             if traffic.get("enabled"):
                 await asyncio.to_thread(self._start_traffic, sess, serial, package,
-                                       bool(traffic.get("system_ca")))
+                                       bool(traffic.get("system_ca")), traffic.get("mode"))
             sess.handle = await asyncio.to_thread(
                 self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
@@ -126,15 +127,20 @@ class SessionManager:
         if sess.state == "preparing":
             self._state(sess, "running")
 
-    def _start_traffic(self, sess: _Session, serial: str, package: str, system_ca: bool) -> None:
+    def _start_traffic(self, sess: _Session, serial: str, package: str, system_ca: bool,
+                       mode: str | None = None) -> None:
         """Start the proxy first, then point the device at it, so the app's first request is captured.
         Anything that fails here leaves cleanup to _end (it also runs for sessions that never got further)."""
         sid = sess.session_id
-        proxy = self._proxy_factory((sess.workdir or self._cfg.workdir / sid) / "mitm")
+        confdir = (sess.workdir or self._cfg.workdir / sid) / "mitm"
+        # The session's choice wins; without one (an older web service), MALIMITE_TRAFFIC_MODE decides.
+        proxy = self._proxy_factory(confdir, socks=mode == "tunnel") if mode in ("proxy", "tunnel") \
+            else self._proxy_factory(confdir)
         sess.proxy = proxy
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
-        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca)
+        notes = self._backend.setup_traffic(serial, proxy.port, proxy.ca_pem, system_ca, package,
+                                            socks_port=proxy.socks_port)
         try:
             app_uid = self._backend.app_uid(serial, package)
         except Exception:
@@ -253,7 +259,8 @@ class SessionManager:
             return
         if sess.tracker is not None and raw.get("source") == "mitm" and raw.get("kind") in ("net.http", "net.tls.pin"):
             owner = sess.tracker.owner()
-            if owner is not None:
+            # A flow from the tunnel already says it is the app's (only the app is on the agent's VPN).
+            if owner is not None and "app_owned" not in raw.get("data", {}):
                 raw.setdefault("data", {})["app_owned"] = owner
         dropped = int(raw.pop("dropped_before", 0) or 0)
         if dropped:

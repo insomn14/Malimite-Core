@@ -60,8 +60,11 @@ class Backend(ABC):
 
     # ── traffic capture (D2). Defaults do nothing, so a backend without a proxy path still works. ──
 
-    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool) -> list[str]:
+    def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool,
+                      package: str | None = None, socks_port: int | None = None) -> list[str]:
         """Route the device's HTTP(S) traffic to 127.0.0.1:port on the runner host and trust the proxy CA.
+        `package` is the app under test, for a backend that can route that app alone.
+        `socks_port` is the proxy's SOCKS5 listener, for a backend that can tunnel all of that app's TCP.
         Returns notes for the user (e.g. that the CA still needs a manual install). Raises RuntimeError."""
         return []
 

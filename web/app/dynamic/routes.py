@@ -13,12 +13,15 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import flows, probes, runners, sessions
-from .models import (ChecklistTick, DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
+from . import agents, flows, probes, qr, runners, sessions
+from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, ProbeOut,
+                     RunnerTokenIn, RunnerTokenOut, SessionCreate)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
 ws_router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
+# The Android agent authenticates with a pairing code, then with its own token; not with the API key.
+agent_router = APIRouter(prefix="/api/v1/dynamic/agents", tags=["dynamic"])
 
 
 _background: set[asyncio.Task] = set()
@@ -39,7 +42,8 @@ def _raise(exc: sessions.SessionError) -> None:
     raise HTTPException(status_code=exc.status, detail=str(exc))
 
 
-_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary")
+_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary",
+             "agent_version")
 _INFO_BOOL = ("adb_ok", "frida_match")
 
 
@@ -55,6 +59,8 @@ def _device_info(d: dict[str, Any]) -> dict[str, Any]:
     out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
     if isinstance(d.get("frida_server_binary_error"), str):
         out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
+    if isinstance(d.get("agent_modes"), list):
+        out["agent_modes"] = [m for m in ("proxy", "tunnel") if m in d["agent_modes"]]
     return out
 
 
@@ -357,3 +363,59 @@ async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     return [{"rule_id": r["rule_id"], "verdict": r["verdict"], "reason": r["reason"], "confidence": r["confidence"],
              "evidence": json.loads(r["evidence_refs_json"] or "[]"),
              "occurrences": json.loads(r["occurrences_json"]) if r["occurrences_json"] else None} for r in rows]
+
+
+# ── Malimite Agent (Android app) ───────────────────────────────────────────────
+
+@router.post("/agents/pairing", status_code=201)
+async def create_agent_pairing(body: AgentPairingIn) -> dict[str, Any]:
+    """A one-time pairing code as a malimite://pair link, the /agent/pair page URL and a QR code of that page (SVG).
+    Valid for 10 minutes."""
+    _gate()
+    out = agents.create_pairing(body.urls)
+    try:
+        return dict(out, qr_svg=qr.svg(out["page_url"]))
+    except ValueError:  # a version 10 QR code holds a server address of up to 179 characters
+        raise HTTPException(status_code=422, detail="The server address is too long for a pairing QR code.")
+
+
+@router.get("/agents")
+async def list_agents() -> list[dict[str, Any]]:
+    _gate()
+    return agents.list_agents()
+
+
+@router.delete("/agents/{agent_id}", status_code=204)
+async def delete_agent(agent_id: str) -> None:
+    _gate()
+    if not agents.remove(agent_id):
+        raise HTTPException(status_code=404, detail="agent not found")
+
+
+@agent_router.post("/pair")
+async def agent_pair(body: AgentPairIn) -> dict[str, str]:
+    _gate()
+    got = agents.redeem(body.code, body.device.model_dump())
+    if got is None:
+        raise HTTPException(status_code=403, detail="This pairing code is unknown, used or expired. Show a new QR code.")
+    return {"agent_id": got[0], "token": got[1]}
+
+
+@agent_router.post("/heartbeat")
+async def agent_heartbeat(body: AgentStatusIn, authorization: str = Header("")) -> dict[str, bool]:
+    _gate()
+    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
+    if agent_id is None:
+        raise HTTPException(status_code=401, detail="unknown agent token")
+    agents.heartbeat(agent_id, body.model_dump())
+    return {"ok": True}
+
+
+@agent_router.post("/unpair", status_code=204)
+async def agent_unpair(authorization: str = Header("")) -> None:
+    """The app forgets its pairing and tells the server, so the device leaves Paired agents too."""
+    _gate()
+    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
+    if agent_id is None:
+        raise HTTPException(status_code=401, detail="unknown agent token")
+    agents.remove(agent_id)

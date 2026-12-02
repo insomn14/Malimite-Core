@@ -223,6 +223,9 @@ class SessionOptions(BaseModel):
 
     capture_traffic: bool = False
     system_ca: bool = False   # install the proxy CA as a system CA (rootable emulator only)
+    # Malimite Agent on the device: "proxy" routes the app through the system proxy setting, "tunnel" sends all of its
+    # TCP through the agent's packet tunnel. None leaves it to the runner (MALIMITE_TRAFFIC_MODE).
+    traffic_mode: Literal["proxy", "tunnel"] | None = None
 
 
 class SessionCreate(BaseModel):
@@ -257,6 +260,71 @@ class RunnerTokenOut(BaseModel):
     token: str  # shown once; only its SHA-256 is stored
 
 
+class AgentPairingIn(BaseModel):
+    """Server URLs the app should try, in order (the page's own origin first)."""
+    model_config = ConfigDict(extra="forbid")
+
+    urls: list[Annotated[str, Field(max_length=200, pattern=r"^https?://[^\s/?#]+$")]] = Field(min_length=1, max_length=4)
+
+
+class AgentDevice(BaseModel):
+    model_config = ConfigDict(extra="ignore")  # a newer app may report more; only these are kept
+
+    model: str = Field(default="", max_length=80)
+    android: str = Field(default="", max_length=20)
+    sdk: int = 0
+    abi: str = Field(default="", max_length=32)
+    agent_version: str = Field(default="", max_length=32)
+
+
+class AgentPairIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=64)
+    device: AgentDevice = Field(default_factory=AgentDevice)
+
+
+class AgentVpn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    active: bool = False
+    package: str | None = Field(default=None, max_length=200)
+    proxy: str | None = Field(default=None, max_length=80)
+    mode: Literal["proxy", "tunnel"] | None = None
+    error: str | None = Field(default=None, max_length=300)
+
+
+class AgentFrida(BaseModel):
+    """The frida-server the agent holds: downloaded from a release, or bundled in the APK."""
+    model_config = ConfigDict(extra="ignore")
+
+    version: str = Field(default="", max_length=20)
+    abi: str = Field(default="", max_length=32)
+    source: str = Field(default="", max_length=60)
+    port: int = Field(default=27042, ge=1, le=65535)
+    downloaded: bool = False
+    running: bool = False
+    error: str | None = Field(default=None, max_length=300)
+
+
+class AgentCa(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    present: bool = False
+    trust: Literal["system", "user"] | None = None
+
+
+class AgentStatusIn(BaseModel):
+    """The app's heartbeat. Its pairing block is ignored: the token already says which agent this is."""
+    model_config = ConfigDict(extra="ignore")
+
+    vpn: AgentVpn = Field(default_factory=AgentVpn)
+    ca: AgentCa = Field(default_factory=AgentCa)
+    frida: AgentFrida | None = None
+    modes: list[Literal["proxy", "tunnel"]] = Field(default_factory=lambda: ["proxy"], max_length=4)
+    agent_version: str = Field(default="", max_length=32)
+
+
 class DeviceOut(BaseModel):
     device_id: str
     runner_id: str
@@ -277,6 +345,8 @@ class DeviceOut(BaseModel):
     frida_match: bool | None = None
     frida_server_binary: str | None = None  # managed mode: the binary the runner would push
     frida_server_binary_error: str | None = None
+    agent_version: str | None = None        # Malimite Agent installed on the device, or None
+    agent_modes: list[str] | None = None    # capture modes it supports: proxy, tunnel
 
 
 class ProbeOut(BaseModel):
