@@ -10,7 +10,10 @@ import sys
 from malimite_runner import traffic
 
 
-def _emit(event: dict) -> None:
+def _emit(event: dict, client=None) -> None:
+    # The SOCKS5 listener only serves Malimite Agent's tunnel, and only the app under test is on that VPN.
+    if getattr(getattr(client, "proxy_mode", None), "type_name", None) == "socks5":
+        event.setdefault("data", {})["app_owned"] = True
     sys.stdout.write(traffic.encode_line(event) + "\n")
     sys.stdout.flush()
 
@@ -25,18 +28,18 @@ class MalimiteAddon:
             "req_headers": list(req.headers.items()),
             "resp_headers": list(resp.headers.items()) if resp is not None else [],
             "req_content": req.raw_content, "resp_content": resp.raw_content if resp is not None else None,
-        }))
+        }), getattr(flow, "client_conn", None))
 
     def tls_failed_client(self, data) -> None:
         server = getattr(data.context, "server", None)
         address = getattr(server, "address", None) or ("unknown", 0)
         _emit(traffic.tls_failure_event(str(address[0]), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
-                                        "client"))
+                                        "client"), data.conn)
 
     def tls_failed_server(self, data) -> None:
         address = getattr(data.conn, "address", None) or ("unknown", 0)
         _emit(traffic.tls_failure_event(str(address[0]), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
-                                        "server"))
+                                        "server"), getattr(getattr(data, "context", None), "client", None))
 
 
 addons = [MalimiteAddon()]
