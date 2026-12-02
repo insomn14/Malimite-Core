@@ -28,6 +28,7 @@ log = logging.getLogger("malimite")
 
 TERMINAL = frozenset({"done", "error", "aborted"})
 ACTIVE = frozenset({"created", "preparing", "running", "paused", "stopping", "device_lost"})
+TICKABLE = ("running", "paused", "stopping")  # guided checklist ticks: only while the app runs under the probes
 _ALLOWED = {
     "created": {"preparing", "aborted", "error"},
     "preparing": {"running", "error", "device_lost", "stopping", "aborted"},
@@ -110,6 +111,7 @@ def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
         "package", "static_engine", "created_at", "started_at", "finished_at", "error")}
     out["probes"] = json.loads(row["probes_json"] or "[]")
     out["consent"] = json.loads(row["consent_json"] or "null")
+    out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
     return out
 
@@ -245,8 +247,8 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
             """INSERT INTO dyn_sessions (session_id, scan_id, runner_id, device_id, device_label, platform,
                  state, mode, package, build_sha256, static_engine, probes_json, options_json, consent_json,
                  created_at)
-               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, ?, ?, ?)""",
-            (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, bundle,
+               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, body.mode, bundle,
              _sha256_file(apk), str(meta.get("decompiler") or "jadx"), json.dumps(probe_rows),
              json.dumps(body.options.model_dump()), json.dumps(consent), created))
         await db.commit()
@@ -297,6 +299,37 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
     await conn.send({"type": "command", "op": op, "session_id": session_id})
     row = await _set_state(scan_dir, session_id, target)
     return _row_out(row, 0)
+
+
+async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool) -> dict[str, Any]:
+    """Tick or untick the guided checklist step for one rule. Only while the app runs under the probes (running,
+    paused, stopping): a tick says the tester exercised the feature during the session, so it cannot be added
+    before the app is instrumented or after the session ended."""
+    scan_dir = settings.scan_dir / scan_id
+    row = await _fetch_row(scan_dir, session_id) if dynamic_db_path(scan_dir).exists() else None
+    if row is None or row["scan_id"] != scan_id:
+        raise NotFound("session not found")
+    if row["mode"] != "guided":
+        raise Conflict("Only a guided session has a checklist.")
+    catalog = probes.load_catalog()
+    rules = {r for p in json.loads(row["probes_json"] or "[]") if p["id"] in catalog
+             for r in catalog[p["id"]].manifest.tests.rules}
+    if rule_id not in rules:
+        raise NotFound("this session's probes do not cover that rule")
+    path = '$."' + rule_id + '"'  # rule_id is one of the catalog's own rule ids, so it is safe in a JSON path
+    sql = ("UPDATE dyn_sessions SET checklist_json = json_set(COALESCE(checklist_json, '{}'), ?, ?)" if done
+           else "UPDATE dyn_sessions SET checklist_json = json_remove(COALESCE(checklist_json, '{}'), ?)")
+    args = [path, int(time.time())] if done else [path]
+    async with _connect(scan_dir) as db:
+        cur = await db.execute(sql + f" WHERE session_id = ? AND state IN ({','.join('?' for _ in TICKABLE)})",
+                               (*args, session_id, *TICKABLE))
+        changed = cur.rowcount
+        await db.commit()
+    if not changed:
+        if row["state"] in TERMINAL:
+            raise Conflict("The session has ended; its checklist can no longer change.")
+        raise Conflict("The checklist opens once the app is running under the probes.")
+    return _row_out(await _fetch_row(scan_dir, session_id) or row, await count_events(scan_dir, session_id))
 
 
 # ── runner messages ────────────────────────────────────────────────────────────

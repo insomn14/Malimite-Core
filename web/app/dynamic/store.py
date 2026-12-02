@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 3
+DYNAMIC_SCHEMA_VERSION = 4
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS dyn_sessions (
   probes_json TEXT,
   options_json TEXT,
   consent_json TEXT,
+  checklist_json TEXT,
   created_at INTEGER,
   started_at INTEGER,
   finished_at INTEGER,
@@ -139,6 +140,10 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
         for column in ("query", "flags_json"):
             if column not in have:
                 await db.execute(f"ALTER TABLE dyn_flows ADD COLUMN {column} TEXT")
+        # Version 3 scans have no guided-mode checklist on dyn_sessions.
+        async with db.execute("PRAGMA table_info(dyn_sessions)") as cur:
+            if "checklist_json" not in {row[1] for row in await cur.fetchall()}:
+                await db.execute("ALTER TABLE dyn_sessions ADD COLUMN checklist_json TEXT")
         await _allow_refuted(db)
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()

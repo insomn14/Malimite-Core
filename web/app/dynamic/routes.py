@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from ..config import settings
 from . import finalize as finalize_mod
 from . import flows, probes, runners, sessions
-from .models import (DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
+from .models import (ChecklistTick, DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -222,6 +222,16 @@ async def pause_session(scan_id: str, session_id: str) -> dict[str, Any]:
 @scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/resume")
 async def resume_session(scan_id: str, session_id: str) -> dict[str, Any]:
     return await _control(scan_id, session_id, "resume")
+
+
+@scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/checklist/{rule_id}")
+async def tick_checklist(scan_id: str, session_id: str, rule_id: str, body: ChecklistTick) -> dict[str, Any]:
+    """Guided mode: tick (done=true) or untick the step for one rule. Coverage also needs a probe event."""
+    _gate()
+    try:
+        return await sessions.set_checklist(scan_id, session_id, rule_id, body.done)
+    except sessions.SessionError as exc:
+        _raise(exc)
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/events")

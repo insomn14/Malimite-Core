@@ -7,8 +7,10 @@ So this module is deliberately asymmetric:
   REFUTED         an event showed the opposite of what the finding states, for a finding that claims an absence
                   (MASTG-TEST-0324b "Root Detection Absent" against a runtime root check). Positive evidence
                   only, like CONFIRMED: silence never refutes. If one rule has both, the verdict is INCONCLUSIVE.
-  NOT_REPRODUCED  only when a rule says so AND the session established coverage, which needs a guided or
-                  automated session. A manual session can never produce it.
+  NOT_REPRODUCED  only when a rule says so AND the session established coverage for that rule: a guided session
+                  in which the tester ticked the rule's checklist step AND a probe covering the rule emitted at
+                  least one event. A tick alone, or probe silence alone, is never coverage. A manual session can
+                  never produce it, and neither can an automated one until it records coverage the same way.
   INCONCLUSIVE    the probe ran but nothing decided the rule, the app detected Frida, or the probe failed.
   NOT_TESTED      no probe was selected for the rule. Not stored here: absence of a row means this.
 
@@ -99,6 +101,8 @@ def evaluate(session: dict[str, Any], probes: list[dict[str, Any]], events: list
     """`probes`: [{id, rules: [...], verdict: [{when, rule, result, confidence}]}] for the probes the session ran.
     Returns one verdict per rule that at least one selected probe maps to."""
     mode = session.get("mode") or "manual"
+    ticked = set(session.get("checklist") or {})
+    emitted = {str(e.get("probe_id") or "").split("@")[0] for e in events} - {""}
     errored = session.get("state") == "error"
     instrumentation_seen = [e for e in events if any(_kind_matches(k, str(e.get("kind", ""))) for k in ANTI_INSTRUMENTATION_KINDS)]
     runtime_errors = [e for e in events if e.get("kind") == "runtime.error"]
@@ -134,14 +138,29 @@ def evaluate(session: dict[str, Any], probes: list[dict[str, Any]], events: list
         else:
             decided = next(iter(best.values()), None)
         if decided is None:
-            decided = _undecided(rule_id, by_rule[rule_id], events, duration_s, mode, errored,
+            coverage = _coverage(mode, rule_id in ticked, any(p["id"] in emitted for p in by_rule[rule_id]))
+            decided = _undecided(rule_id, by_rule[rule_id], events, duration_s, coverage, errored,
                                  instrumentation_seen, runtime_errors)
         decided["rule_id"] = rule_id
         out.append(decided)
     return out
 
 
-def _undecided(rule_id, probes, events, duration_s, mode, errored, instrumentation, runtime_errors) -> dict[str, Any]:
+def _coverage(mode: str, ticked: bool, emitted: bool) -> str | None:
+    """None when the session proved coverage for the rule, otherwise why it did not."""
+    if mode != "guided":
+        return f"Nothing was observed, but a {mode} session does not establish coverage, so this cannot be reported " \
+               "as not reproduced."
+    if not ticked:
+        return "Nothing was observed, but the tester did not tick this rule's checklist step, so coverage is not " \
+               "established."
+    if not emitted:
+        return "The checklist step was ticked, but no probe covering this rule emitted an event, so there is no " \
+               "evidence the feature ran under the probe."
+    return None
+
+
+def _undecided(rule_id, probes, events, duration_s, coverage, errored, instrumentation, runtime_errors) -> dict[str, Any]:
     probe_id = probes[0]["id"]
     if errored:
         return _inc(probe_id, "The session ended in an error, so the probe's silence means nothing.")
@@ -158,12 +177,11 @@ def _undecided(rule_id, probes, events, duration_s, mode, errored, instrumentati
             if not session_conditions_hold(vr["when"], events, duration_s):
                 continue
             if vr["result"] == "NOT_REPRODUCED":
-                if mode in ("guided", "automated"):
+                if coverage is None:
                     return {"verdict": "NOT_REPRODUCED", "confidence": vr["confidence"], "probe_id": probe["id"],
                             "evidence": [], "reason": "Not reproduced in this session. This is not proof that the "
                                                       "app is safe."}
-                return _inc(probe["id"], "Nothing was observed, but a manual session does not establish coverage, "
-                                         "so this cannot be reported as not reproduced.")
+                return _inc(probe["id"], coverage)
             return {"verdict": "INCONCLUSIVE", "confidence": vr["confidence"], "probe_id": probe["id"],
                     "evidence": [], "reason": "The probe observed nothing that decides this rule."}
     return _inc(probe_id, "The probe ran, but no verdict rule matched or applied.")

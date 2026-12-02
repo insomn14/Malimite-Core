@@ -170,9 +170,10 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id` and the preflight fields from section 4 (`null` when the runner did not report one). |
 | `GET /api/v1/dynamic/probes` | Catalog, filterable by `platform` and `intrusiveness`. |
 | `GET /api/v1/dynamic/probes/{id}` | One probe, including its pinned `sha256`. |
-| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |
+| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |
 | `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count`. |
-| `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session. |
+| `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session, with `mode` and `checklist` (`{rule_id: unix time of the tick}`). |
+| `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session, before the session is `running` (created, preparing), or once it has ended (the checklist is frozen then); ticks are accepted while `running`, `paused` or `stopping`. |
 | `POST .../{sid}/stop`, `.../pause`, `.../resume` | Control. |
 | `GET .../{sid}/events?after_seq=&limit=&kind=` | History, keyset pagination by `seq`. `kind` filters by prefix. |
 | `GET /api/v1/dynamic/apk/{token}` | The runner's APK download. |
@@ -230,7 +231,7 @@ re-renders the report. `GET /verdicts` lists the stored verdicts.
 |---|---|
 | `CONFIRMED` | an event matched a probe condition; evidence is the event numbers |
 | `REFUTED` | an event contradicted a finding that claims an absence (ADR-014); evidence is the event numbers |
-| `NOT_REPRODUCED` | only from a guided or automated session with coverage; never proof of safety |
+| `NOT_REPRODUCED` | only from a guided session with coverage for the rule (its checklist step ticked AND an event from a probe covering it) and a manifest rule that says so; never proof of safety |
 | `INCONCLUSIVE` | probe ran but nothing decided the rule, the app detected Frida, a probe errored, or the session errored |
 | (none) | `NOT_TESTED`: no probe was selected for the rule |
 
