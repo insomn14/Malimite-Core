@@ -262,16 +262,23 @@ class ShippedProbeTests(unittest.TestCase):
                  ev(1, "webview.load", scheme="https", host="api.example.com", path="/", has_query=False))]:
             m = cat[pid].manifest
             p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
-            for mode, duration, expected in [("guided", 120, "NOT_REPRODUCED"), ("manual", 120, "INCONCLUSIVE"),
-                                             ("guided", 30, "INCONCLUSIVE")]:
-                with self.subTest(rule=rule, mode=mode, duration=duration):
-                    out = correlate.evaluate({"mode": mode, "state": "done"}, [p], [event], duration)
+            event = dict(event, probe_id=f"{m.id}@{m.version}")   # coverage counts this probe's own events only
+            # Guided coverage needs the tester's tick and the probe's event (ADR-013); without the tick it is INCONCLUSIVE.
+            for mode, ticks, duration, expected in [("guided", {rule: 1}, 120, "NOT_REPRODUCED"),
+                                                    ("guided", {}, 120, "INCONCLUSIVE"),
+                                                    ("manual", {rule: 1}, 120, "INCONCLUSIVE"),
+                                                    ("guided", {rule: 1}, 30, "INCONCLUSIVE")]:
+                with self.subTest(rule=rule, mode=mode, ticked=bool(ticks), duration=duration):
+                    out = correlate.evaluate({"mode": mode, "state": "done", "checklist": ticks}, [p], [event], duration)
                     self.assertEqual({v["rule_id"]: v["verdict"] for v in out}[rule], expected)
         # A matching event among them still wins over NOT_REPRODUCED.
         m = cat["android.crypto.cipher-trace"].manifest
         p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
-        out = correlate.evaluate({"mode": "guided", "state": "done"}, [p],
-                                 [ev(1, algorithm="AES/GCM/NoPadding"), ev(2, algorithm="AES")], 120)
+        pid = f"{m.id}@{m.version}"
+        out = correlate.evaluate({"mode": "guided", "state": "done",
+                                  "checklist": {"MASTG-TEST-0221": 1, "MASTG-TEST-0232": 1}}, [p],
+                                 [dict(ev(1, algorithm="AES/GCM/NoPadding"), probe_id=pid),
+                                  dict(ev(2, algorithm="AES"), probe_id=pid)], 120)
         self.assertEqual({v["rule_id"]: v["verdict"] for v in out},
                          {"MASTG-TEST-0221": "NOT_REPRODUCED", "MASTG-TEST-0232": "CONFIRMED"})
 
