@@ -153,6 +153,9 @@ ol,ul{margin:0;padding-left:20px}
 .affected{display:flex;flex-wrap:wrap;gap:6px}
 .affected span{font-family:"IBM Plex Mono",monospace;font-size:11.5px;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
 .note{font-size:12px;padding:8px 12px;border-radius:8px;background:var(--med-bg);color:var(--med);margin-top:12px}
+.cov-note{font-size:12px;padding:8px 12px;border:1px solid;border-left-width:4px;border-radius:4px;margin-top:12px}
+.cov-note.dyn{border-color:var(--low);color:var(--ink);background:var(--low-bg)}
+.cov-note.consent{border-color:var(--med);color:var(--ink);background:var(--med-bg)}
 .sign td{height:56px}
 footer{text-align:center;font-size:11px;color:var(--faint);margin-top:8px}
 /* appendix: code surface */
@@ -249,7 +252,7 @@ const L = {
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
   dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -326,6 +329,9 @@ const cover = `
     <div class="kv"><span class="k">${t("preparedBy")}</span><span class="v">${list(M.prepared_by)}</span></div>
     <div class="kv"><span class="k">${t("tool")}</span><span class="v">${esc(M.tool_version||"Malimite")}</span></div>
   </div>
+  ${D.dynamic&&D.dynamic.session ? (s => `
+  <div class="cov-note dyn"><b>${bi("Verifikasi dinamis","Dynamic verification")}:</b> ${t("dynSession")} <span class="mono">${esc(String(s.session_id||"").slice(0,8))}</span> · ${esc(s.device||"—")} · ${esc(s.mode||"manual")} · ${(s.probes||[]).length} probe${s.static_engine?` · ${t("staticEngine")}: ${esc(s.static_engine)}`:""}</div>
+  ${s.consent&&s.consent.actor?`<div class="cov-note consent"><b>${t("consentL")}:</b> ${esc(s.consent.actor)}${s.consent.ts?` · ${esc(new Date(s.consent.ts*1000).toISOString().slice(0,16).replace("T"," "))} UTC`:""}${s.consent.statement_version?` · v${esc(s.consent.statement_version)}`:""}${s.consent.scope_note?` · ${esc(s.consent.scope_note)}`:""}</div>`:""}`)(D.dynamic.session) : ""}
   <div class="badge-class">${M.classification && M.classification!=="CONFIDENTIAL" ? esc(M.classification) : t("confidential")}</div>
   ${(M.history&&M.history.length)?`<h3>${t("history")}</h3><div class="tw"><table><thead><tr><th>${t("version")}</th><th>${t("date")}</th><th>${t("author")}</th><th>${t("change")}</th></tr></thead><tbody>
   ${M.history.map(h=>`<tr><td>${esc(h.version)}</td><td>${esc(h.date)}</td><td>${esc(h.author)}</td><td>${tx(h.change)}</td></tr>`).join("")}</tbody></table></div>`:""}
@@ -340,6 +346,9 @@ const exec = `
     `Malimite melakukan analisis statis${bySrc.LLM?" dan analisis berbantuan LLM":""} terhadap aplikasi <b>${esc(A.app_name||A.package_name)}</b> (${esc(A.platform||"Android")}) dan menemukan <b>${F.length} isu unik</b> dengan <b>${occ} kemunculan</b>.`,
     `Malimite performed static${bySrc.LLM?" and LLM-assisted":""} analysis of <b>${esc(A.app_name||A.package_name)}</b> (${esc(A.platform||"Android")}) and identified <b>${F.length} unique issues</b> across <b>${occ} occurrences</b>.`)}</p>
   ${D.summary?.executive_note?`<p>${tx(D.summary.executive_note)}</p>`:""}
+  ${D.dynamic&&D.dynamic.verdict_counts ? (c => `<p>${bi(
+    `Satu sesi dinamis memeriksa temuan saat aplikasi berjalan: <b>${c.CONFIRMED||0}</b> terkonfirmasi, <b>${c.REFUTED||0}</b> terbantah, <b>${(c.INCONCLUSIVE||0)+(c.NOT_REPRODUCED||0)}</b> belum dapat diputuskan.`,
+    `A dynamic session checked findings while the app ran: <b>${c.CONFIRMED||0}</b> confirmed, <b>${c.REFUTED||0}</b> refuted, <b>${(c.INCONCLUSIVE||0)+(c.NOT_REPRODUCED||0)}</b> not decided.`)}</p>`)(D.dynamic.verdict_counts) : ""}
   <div class="posture"><div><div class="small muted">${t("posture")}</div><div class="r">${sev(postureKey)}</div></div><div>${bi(postureTxt[0],postureTxt[1])}</div></div>
   <div class="stats">
     ${SEV.map(s=>`<div class="stat ${s}"><div class="n">${cnt[s]}</div><div class="t">${pair(SEVL,s)}</div></div>`).join("")}
@@ -467,7 +476,9 @@ const dynamicSec = DY ? `
     ${kvRow(t("dynSession"), `<span class="mono small">${esc(DY.session.session_id)}</span>`)}
     ${kvRow("Device", esc(DY.session.device))}${kvRow("Mode", esc(DY.session.mode))}
     ${kvRow("Probes", esc((DY.session.probes||[]).join(", ")))}
+    ${kvRow(t("staticEngine"), DY.session.static_engine ? esc(DY.session.static_engine) : "")}
     ${kvRow("Consent", esc(((DY.session.consent||{}).actor||"") + (((DY.session.consent||{}).statement_version) ? " · v" + DY.session.consent.statement_version : "")))}
+    ${kvRow(t("reference"), (DY.session.consent||{}).scope_note ? esc(DY.session.consent.scope_note) : "")}
   </tbody></table></div>` : ""}
   ${(DY.verdicts||[]).length ? `<div class="tw"><table><thead><tr><th>${t("rule")}</th><th>${t("verdict")}</th><th>${t("reasonL")}</th></tr></thead><tbody>
   ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}</td></tr>`).join("")}

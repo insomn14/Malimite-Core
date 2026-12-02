@@ -107,7 +107,7 @@ async def _locate(session_id: str) -> Path | None:
 def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
     out = {k: row[k] for k in (
         "session_id", "scan_id", "runner_id", "device_id", "device_label", "platform", "state", "mode",
-        "package", "created_at", "started_at", "finished_at", "error")}
+        "package", "static_engine", "created_at", "started_at", "finished_at", "error")}
     out["probes"] = json.loads(row["probes_json"] or "[]")
     out["consent"] = json.loads(row["consent_json"] or "null")
     out["event_count"] = event_count
