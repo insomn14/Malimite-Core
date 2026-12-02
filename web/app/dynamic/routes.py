@@ -364,10 +364,14 @@ async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
 
 @router.post("/agents/pairing", status_code=201)
 async def create_agent_pairing(body: AgentPairingIn) -> dict[str, Any]:
-    """A one-time pairing code as a malimite://pair link and its QR code (SVG). Valid for 10 minutes."""
+    """A one-time pairing code as a malimite://pair link, the /agent/pair page URL and a QR code of that page (SVG).
+    Valid for 10 minutes."""
     _gate()
     out = agents.create_pairing(body.urls)
-    return dict(out, qr_svg=qr.svg(out["link"]))
+    try:
+        return dict(out, qr_svg=qr.svg(out["page_url"]))
+    except ValueError:  # a version 10 QR code holds a server address of up to 179 characters
+        raise HTTPException(status_code=422, detail="The server address is too long for a pairing QR code.")
 
 
 @router.get("/agents")
@@ -400,3 +404,13 @@ async def agent_heartbeat(body: AgentStatusIn, authorization: str = Header("")) 
         raise HTTPException(status_code=401, detail="unknown agent token")
     agents.heartbeat(agent_id, body.model_dump())
     return {"ok": True}
+
+
+@agent_router.post("/unpair", status_code=204)
+async def agent_unpair(authorization: str = Header("")) -> None:
+    """The app forgets its pairing and tells the server, so the device leaves Paired agents too."""
+    _gate()
+    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
+    if agent_id is None:
+        raise HTTPException(status_code=401, detail="unknown agent token")
+    agents.remove(agent_id)

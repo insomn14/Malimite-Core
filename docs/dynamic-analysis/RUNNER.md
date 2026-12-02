@@ -187,8 +187,11 @@ consent dialog blocks the session, starts the VPN with `am start` (the agent's c
 to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left pointing at `127.0.0.1` is stopped.
 The `runner.traffic` event says which path was used.
 
-Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. A paired agent reports its VPN and CA state,
-listed under **Paired agents**. Apps that ignore the system proxy (Flutter, some native stacks) are not captured
+Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. The phone's camera opens
+`<server>/agent/pair#<code>`, a page with an **Open in Malimite Agent** button that hands the `malimite://pair`
+link to the app; the code stays in the URL fragment, out of server logs. A paired agent reports its VPN and CA
+state, every 30 seconds while a capture runs, listed under **Paired agents**. Unpairing in the app removes it there
+too. Apps that ignore the system proxy (Flutter, some native stacks) are not captured
 through the agent yet.
 
 ## Which traffic belongs to the app

@@ -78,6 +78,34 @@ class AgentPairingTests(unittest.TestCase):
     def test_disabled_dynamic_hides_the_agent_routes(self):
         with patch.object(settings, "dynamic_enabled", False):
             self.assertEqual(self.client.post("/api/v1/dynamic/agents/pair", json={"code": "x"}).status_code, 404)
+            self.assertEqual(self.client.get("/agent/pair").status_code, 404)
+
+    def test_qr_opens_the_pair_page_with_the_code_in_the_fragment(self):
+        p = self._pairing()
+        self.assertEqual(p["page_url"], f"http://127.0.0.1:7070/agent/pair#{p['code']}")
+        self.assertTrue(p["link"].startswith("malimite://pair?d="))
+        page = self.client.get("/agent/pair")  # no API key: the phone's browser has none
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("intent://pair?d=", page.text)
+        self.assertIn("package=io.malimite.agent", page.text)
+        self.assertEqual(page.headers["referrer-policy"], "no-referrer")
+
+    def test_longest_origin_still_fits_in_the_qr_and_longer_is_refused(self):
+        origin = "https://" + "a" * 171  # 179 characters
+        r = self.client.post("/api/v1/dynamic/agents/pairing", json={"urls": [origin]}, headers=KEY)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(len(qr.matrix(r.json()["page_url"])), 17 + 4 * 10)
+        r = self.client.post("/api/v1/dynamic/agents/pairing", json={"urls": [origin + "a"]}, headers=KEY)
+        self.assertEqual(r.status_code, 422)
+
+    def test_the_app_unpairs_itself_with_its_token(self):
+        token = self.client.post("/api/v1/dynamic/agents/pair", json={"code": self._pairing()["code"],
+                                                                      "device": DEVICE}).json()["token"]
+        auth = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.post("/api/v1/dynamic/agents/unpair").status_code, 401)
+        self.assertEqual(self.client.post("/api/v1/dynamic/agents/unpair", headers=auth).status_code, 204)
+        self.assertEqual(self.client.get("/api/v1/dynamic/agents", headers=KEY).json(), [])
+        self.assertEqual(self.client.post("/api/v1/dynamic/agents/unpair", headers=auth).status_code, 401)
 
 
 @unittest.skipUnless(shutil.which("zbarimg"), "zbarimg not installed")

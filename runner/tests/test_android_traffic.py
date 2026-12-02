@@ -83,6 +83,7 @@ class AndroidTrafficTests(unittest.TestCase):
     def test_teardown_tries_every_step_and_reports_failures(self):
         b = RecordingBackend(fail_on=("settings put global http_proxy :0",))
         b._traffic_ports["emu"] = 18080
+        b._orig_proxy["emu"] = None
         failed = b.teardown_traffic("emu")
         flat = b.flat()
         self.assertEqual(len(failed), 1)
@@ -90,6 +91,17 @@ class AndroidTrafficTests(unittest.TestCase):
         self.assertIn("reverse --remove tcp:18080", flat)                   # later steps still ran
         self.assertTrue(any(android.TRAFFIC_DIR in c and "umount" in c for c in flat))
         self.assertTrue(any(c.startswith("shell rm -f /sdcard/Download/") for c in flat))
+
+    def test_teardown_restores_the_original_proxy_value(self):
+        for before, restored, deleted in ((":0\n", ":0", False), ("10.0.0.1:3128\n", "10.0.0.1:3128", False),
+                                          ("null\n", ":0", True), ("", ":0", True)):
+            b = RecordingBackend(proxy=before)
+            b.setup_traffic("emu", 18080, Path("/tmp/ca.pem"), system_ca=False)
+            b.calls.clear()
+            b.teardown_traffic("emu")
+            puts = [c for c in b.flat() if c.startswith("shell settings put global http_proxy")]
+            self.assertEqual(puts, [f"shell settings put global http_proxy {restored}"], before)
+            self.assertEqual("shell settings delete global http_proxy" in b.flat(), deleted, before)
 
     def test_teardown_without_setup_removes_all_reverses(self):
         b = RecordingBackend()
@@ -193,6 +205,7 @@ class AgentTrafficTests(unittest.TestCase):
         self.assertIn("only io.app", notes[0])
         b.teardown_traffic("emu")
         self.assertTrue(any("cmd stop" in c for c in b.flat()))
+        self.assertFalse(any("http_proxy" in c for c in b.flat()))  # the agent path never touches it
         self.assertFalse(b.vpn["active"])
 
     def test_agent_that_reports_an_error_fails_setup_and_is_stopped(self):
