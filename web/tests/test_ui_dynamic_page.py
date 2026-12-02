@@ -1,5 +1,5 @@
-"""The global Dynamic page (#/dynamic/<sub>) as headless Chrome renders it, against the real web service.
-Skipped when no Chrome or Chromium is installed (see test_ui_vulnerabilities)."""
+"""The global Dynamic page (#/dynamic/<sub>) and a scan's session launcher, as headless Chrome renders them against
+the real web service. Skipped when no Chrome or Chromium is installed (see test_ui_vulnerabilities)."""
 import re
 import subprocess
 import tempfile
@@ -13,13 +13,13 @@ import uvicorn
 
 from web.app import main
 from web.app.config import settings
-from web.tests.test_ui_vulnerabilities import BROWSER, _free_port
+from web.tests.test_ui_vulnerabilities import BROWSER, SCAN, _free_port, _scan
 
 
 def _render(port: int, profile: Path, path: str) -> str:
     done = subprocess.run([BROWSER, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
                            f"--user-data-dir={profile}", "--virtual-time-budget=10000", "--dump-dom",
-                           f"http://127.0.0.1:{port}/#/dynamic/{path}"], capture_output=True, text=True, timeout=120)
+                           f"http://127.0.0.1:{port}/#/{path}"], capture_output=True, text=True, timeout=120)
     return re.sub(r"<script\b.*?</script>", "", done.stdout, flags=re.S)
 
 
@@ -29,7 +29,7 @@ class DynamicPageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         root = Path(cls.tmp.name)
-        (root / "scans").mkdir()
+        _scan(root / "scans")   # a finished .apk scan with open findings, for the launcher
         cls.patches = [patch.object(settings, "dynamic_enabled", True),
                        patch.object(settings, "scan_dir", root / "scans"),
                        patch.object(settings, "dynamic_runners_path", str(root / "runners.json")),
@@ -44,8 +44,9 @@ class DynamicPageTests(unittest.TestCase):
         deadline = time.time() + 10
         while not cls.server.started and time.time() < deadline:
             time.sleep(0.05)
-        cls.probes = _render(port, root / "chrome-probes", "probes")
-        cls.devices = _render(port, root / "chrome-devices", "devices")
+        cls.probes = _render(port, root / "chrome-probes", "dynamic/probes")
+        cls.devices = _render(port, root / "chrome-devices", "dynamic/devices")
+        cls.launcher = _render(port, root / "chrome-launcher", f"scan/{SCAN}/dynamic")
 
     @classmethod
     def tearDownClass(cls):
@@ -70,6 +71,21 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
         self.assertIn("No device is connected", self.devices)
         self.assertIn("Create runner token", self.devices)
+
+    def test_launcher_preselects_the_probes_that_verify_open_findings(self):
+        checked = re.search(r'<input type="radio" name="dyn-preset" value="([a-z]+)" checked', self.launcher)
+        self.assertEqual(checked.group(1), "findings")
+        ticked = set(re.findall(r'<input type="checkbox" name="dyn-probe" value="([^"]+)" checked', self.launcher))
+        # The fixture's open rules (0232, 0221, 0212, 0324b, ...) are covered by the crypto and root probes only.
+        self.assertEqual(ticked, {"android.crypto.cipher-trace", "android.detect.root-frida"})
+
+    def test_launcher_plan_counts_verifiable_rules_and_waits_for_a_device(self):
+        plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.launcher, re.S).group(0)
+        self.assertIn("Session plan", plan)
+        self.assertRegex(plan, r"\d+ of \d+ open rules? can be verified")
+        start = re.search(r'<button [^>]*id="dyn-start"[^>]*>', plan).group(0)
+        self.assertIn("disabled", start)   # no runner is connected in this test
+        self.assertIn("Create runner token", self.launcher)
 
 
 if __name__ == "__main__":
