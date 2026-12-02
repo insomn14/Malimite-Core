@@ -13,3 +13,11 @@ params:
   max_events_per_sec: {type: int, default: 50}
 emits: [detect.root, detect.frida]
 requires: {frida: ">=16"}
+verdict:
+  # The app (or a library in it) looked for root artifacts at runtime: its root detection is real, not only a
+  # string in the code. MEDIUM, since a third-party SDK can make the same check. LOW severity: it is a control.
+  - when: {kind: detect.root}
+    rule: MASTG-TEST-0324
+    result: CONFIRMED
+    confidence: MEDIUM
+    severity: LOW

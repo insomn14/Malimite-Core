@@ -117,6 +117,19 @@ class VerdictTests(unittest.TestCase):
 
 
 class ShippedProbeTests(unittest.TestCase):
+    def test_root_probe_confirms_root_detection_only_from_a_root_check(self):
+        from web.app.dynamic import probes
+        m = probes.load_catalog(strict=True)["android.detect.root-frida"].manifest
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        for kind, expected in [("detect.root", "CONFIRMED"), ("detect.frida", "INCONCLUSIVE")]:
+            with self.subTest(kind=kind):
+                out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                         [{"seq": 4, "kind": kind, "data": {"path": "/system/xbin/su"}}], 120)
+                got = {v["rule_id"]: v for v in out}["MASTG-TEST-0324"]
+                self.assertEqual(got["verdict"], expected)
+                if expected == "CONFIRMED":
+                    self.assertEqual((got["confidence"], got["severity"], got["evidence"]), ("MEDIUM", "LOW", [4]))
+
     def test_crypto_probe_maps_algorithms_to_0221_and_modes_to_0232_like_the_static_catalog(self):
         from web.app.dynamic import probes
         m = probes.load_catalog(strict=True)["android.crypto.cipher-trace"].manifest
