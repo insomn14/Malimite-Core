@@ -13,3 +13,16 @@ params:
   max_events_per_sec: {type: int, default: 50}
 emits: [storage.file.write]
 requires: {frida: ">=16"}
+verdict:
+  # A file opened for writing on external storage (shared or app-specific), which other apps or a user with
+  # the device can read. Writes inside the app's private data directory do not count.
+  - when: {kind: storage.file.write, data.path: {matches: '^/(sdcard|storage|mnt/sdcard|mnt/media_rw)/'}}
+    rule: MASTG-TEST-0202
+    result: CONFIRMED
+    confidence: HIGH
+    severity: MEDIUM
+  # Saying nothing was seen is never "safe": the code path may simply not have run.
+  - when: {none_of_kind: [storage.file.write], session_min_duration_s: 60}
+    rule: MASTG-TEST-0202
+    result: NOT_REPRODUCED
+    confidence: LOW
