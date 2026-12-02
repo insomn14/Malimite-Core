@@ -177,11 +177,62 @@ class ShippedProbeTests(unittest.TestCase):
                                ("/sdcard/Download/export.csv", "CONFIRMED"),
                                ("/data/user/0/x/files/a.txt", "INCONCLUSIVE"),
                                ("/data/data/x/cache/storage/a.txt", "INCONCLUSIVE")]:
-            with self.subTest(path=path):
-                out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
-                                         [{"seq": 6, "kind": "storage.file.write",
-                                           "data": {"path": path, "via": "FileOutputStream"}}], 120)
-                self.assertEqual(out[0]["verdict"], expected)
+            for append in (False, True):  # the append overloads report the same path, so the same verdict
+                with self.subTest(path=path, append=append):
+                    out = correlate.evaluate({"mode": "manual", "state": "done"}, [p],
+                                             [{"seq": 6, "kind": "storage.file.write",
+                                               "data": {"path": path, "append": append, "via": "FileOutputStream"}}],
+                                             120)
+                    self.assertEqual(out[0]["verdict"], expected)
+
+    def test_no_shipped_not_reproduced_rule_requires_the_probes_silence(self):
+        # Guided coverage needs an event from the probe; a rule that also needs no event could never apply.
+        from web.app.dynamic import probes
+        rules = [(pid, v) for pid, d in probes.load_catalog(strict=True).items()
+                 for v in d.manifest.verdict if v.result == "NOT_REPRODUCED"]
+        self.assertTrue(rules)
+        for pid, v in rules:
+            with self.subTest(probe=pid, rule=v.rule):
+                self.assertNotIn("none_of_kind", v.when)
+                self.assertEqual(v.when.get("session_min_duration_s"), 60)
+
+    def test_a_guided_session_with_only_non_matching_events_is_not_reproduced(self):
+        from web.app.dynamic import probes
+        cat = probes.load_catalog(strict=True)
+        for pid, rule, event in [
+                ("android.crypto.cipher-trace", "MASTG-TEST-0221", ev(1, algorithm="AES/GCM/NoPadding")),
+                ("android.crypto.cipher-trace", "MASTG-TEST-0232", ev(1, algorithm="AES/GCM/NoPadding")),
+                ("android.storage.file-write", "MASTG-TEST-0202",
+                 ev(1, "storage.file.write", path="/data/user/0/x/files/a.txt", append=False, via="FileOutputStream")),
+                ("android.storage.prefs-write", "MASTG-TEST-0287",
+                 ev(1, "storage.prefs.write", pref_name="theme", value_info={"len": 4}, type="string")),
+                ("android.webview.load", "MASTG-TEST-0233",
+                 ev(1, "webview.load", scheme="https", host="api.example.com", path="/", has_query=False)),
+                ("android.webview.load", "MASTG-TEST-0252",
+                 ev(1, "webview.load", scheme="https", host="api.example.com", path="/", has_query=False))]:
+            m = cat[pid].manifest
+            p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+            for mode, duration, expected in [("guided", 120, "NOT_REPRODUCED"), ("manual", 120, "INCONCLUSIVE"),
+                                             ("guided", 30, "INCONCLUSIVE")]:
+                with self.subTest(rule=rule, mode=mode, duration=duration):
+                    out = correlate.evaluate({"mode": mode, "state": "done"}, [p], [event], duration)
+                    self.assertEqual({v["rule_id"]: v["verdict"] for v in out}[rule], expected)
+        # A matching event among them still wins over NOT_REPRODUCED.
+        m = cat["android.crypto.cipher-trace"].manifest
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        out = correlate.evaluate({"mode": "guided", "state": "done"}, [p],
+                                 [ev(1, algorithm="AES/GCM/NoPadding"), ev(2, algorithm="AES")], 120)
+        self.assertEqual({v["rule_id"]: v["verdict"] for v in out},
+                         {"MASTG-TEST-0221": "NOT_REPRODUCED", "MASTG-TEST-0232": "CONFIRMED"})
+
+    def test_crypto_probe_claims_no_hardcoded_key_rule(self):
+        # A constant key and a derived one reach the same APIs with the same kind of bytes; nothing decides 0212.
+        from web.app.dynamic import probes
+        m = probes.load_catalog(strict=True)["android.crypto.cipher-trace"].manifest
+        self.assertNotIn("MASTG-TEST-0212", m.tests.rules)
+        p = {"id": m.id, "rules": m.tests.rules, "verdict": [v.model_dump() for v in m.verdict]}
+        out = correlate.evaluate({"mode": "manual", "state": "done"}, [p], [ev(1, algorithm="AES/ECB/PKCS5Padding")], 120)
+        self.assertNotIn("MASTG-TEST-0212", {v["rule_id"] for v in out})
 
     def test_prefs_probe_confirms_0287_only_for_credential_like_keys(self):
         from web.app.dynamic import probes

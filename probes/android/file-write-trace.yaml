@@ -1,5 +1,5 @@
 id: android.storage.file-write
-version: 1.0.0
+version: 1.1.0
 platform: android
 title: Trace files opened for writing
 category: STORAGE
@@ -21,8 +21,10 @@ verdict:
     result: CONFIRMED
     confidence: HIGH
     severity: MEDIUM
-  # Saying nothing was seen is never "safe": the code path may simply not have run.
-  - when: {none_of_kind: [storage.file.write], session_min_duration_s: 60}
+  # The probe saw the operation (its events give a guided session coverage), yet no event matched the CONFIRMED
+  # condition, which is checked first, so any matching event still wins. Never proof of safety: the risky path
+  # may simply not have run.
+  - when: {session_min_duration_s: 60}
     rule: MASTG-TEST-0202
     result: NOT_REPRODUCED
     confidence: LOW
