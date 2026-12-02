@@ -53,9 +53,11 @@ def _scan(root: Path) -> None:
             ExecutableName TEXT, CreatedAt INTEGER, DynVerdict TEXT, DynSessionId TEXT, DynEvidenceRef TEXT)""")
         rows = [("MASTG-TEST-0232", "Broken mode", "CONFIRMED", "abcd1234ffff", ref),   # verdict from a session
                 ("MASTG-TEST-0221", "Broken algorithm", None, None, None),              # a probe covers it: NOT_TESTED
-                ("MASTG-TEST-0212", "Hardcoded key", "INCONCLUSIVE", "abcd1234ffff", None),
+                ("MASTG-TEST-0324", "References to Root Detection", "INCONCLUSIVE", "abcd1234ffff", None),
                 ("MASTG-TEST-9999", "No probe covers this", None, None, None),          # no dynamic state at all
-                # 0212 is covered by the crypto probe; 0212b (API keys in strings) is a different rule no probe names.
+                # No probe can decide hardcoded keys at runtime, so 0212 has no panel, like 0212b (API keys in
+                # strings), a different rule that no probe names either.
+                ("MASTG-TEST-0212", "Hardcoded key", None, None, None),
                 ("MASTG-TEST-0212b", "Hardcoded API Keys in Strings", None, None, None),
                 # The root probe names 0324b and refutes it when the app checks for root at runtime.
                 ("MASTG-TEST-0324b", "Root Detection Absent", "REFUTED", "abcd1234ffff", refuted)]
@@ -125,8 +127,8 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
     def test_every_finding_is_rendered_with_its_dynamic_state(self):
         states = {rule: re.search(r'data-dyn="([^"]*)"', html).group(1) for rule, html in self.cards.items()}
         self.assertEqual(states, {"MASTG-TEST-0232": "CONFIRMED", "MASTG-TEST-0221": "NOT_TESTED",
-                                  "MASTG-TEST-0212": "INCONCLUSIVE", "MASTG-TEST-9999": "",
-                                  "MASTG-TEST-0212b": "", "MASTG-TEST-0324b": "REFUTED"})
+                                  "MASTG-TEST-0324": "INCONCLUSIVE", "MASTG-TEST-9999": "",
+                                  "MASTG-TEST-0212": "", "MASTG-TEST-0212b": "", "MASTG-TEST-0324b": "REFUTED"})
 
     def test_confirmed_panel_shows_the_session_and_offers_reverify(self):
         card = self.cards["MASTG-TEST-0232"]
@@ -141,10 +143,11 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         self.assertNotIn("Re-verify", card)
 
     def test_inconclusive_is_never_presented_as_safe(self):
-        self.assertIn("Not proof that the behavior cannot occur", self.cards["MASTG-TEST-0212"])
+        self.assertIn("Not proof that the behavior cannot occur", self.cards["MASTG-TEST-0324"])
 
     def test_a_rule_no_probe_covers_has_no_panel(self):
         self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-9999"])
+        self.assertNotIn("Dynamic verification", self.cards["MASTG-TEST-0212"])  # hardcoded keys: no runtime signal
 
     def test_a_suffixed_rule_is_not_verified_by_its_base_rules_probe(self):
         # A letter suffix is a different rule, sometimes the opposite of its base (0324b "Root Detection Absent"

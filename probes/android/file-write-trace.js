@@ -9,12 +9,15 @@ Java.perform(function () {
     ov.implementation = function () {
       var tid = Process.getCurrentThreadId();
       if (!depth[tid]) {
-        var target = arguments[0];
-        Malimite.emit('storage.file.write', {
-          path: target === null ? null : pathOf(target),
-          append: types.length === 2 ? Boolean(arguments[1]) : false,
-          via: 'FileOutputStream'
-        });
+        // Observe only: a failure here must never stop the app's real constructor from running.
+        try {
+          var target = arguments[0];
+          Malimite.emit('storage.file.write', {
+            path: target === null ? null : pathOf(target),
+            append: types.length === 2 ? Boolean(arguments[1]) : false,
+            via: 'FileOutputStream'
+          });
+        } catch (e) {}
       }
       depth[tid] = (depth[tid] || 0) + 1;
       try {

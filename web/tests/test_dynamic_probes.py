@@ -79,19 +79,29 @@ class ProbeLintTests(unittest.TestCase):
 # A fake Frida/ART for one class: java.io.FileOutputStream with Android libcore's constructor delegation
 # (String -> File,boolean; String,boolean -> File,boolean; File -> File,boolean). Calling an overload from its own
 # implementation runs the original, as in Frida; every Java-level call goes through the hook, as in ART.
+# The real (File, boolean) throws for a null file and for "/boom"; getAbsolutePath throws for "/badpath", which
+# stands in for any probe-side failure.
 FAKE_FOS_RUNTIME = r"""
 var sent = [];
 function send(m) { sent.push(m.event); }
 var Process = { getCurrentThreadId: function () { return 1; } };
 function File(p) { this.p = p; }
-File.prototype.getAbsolutePath = function () { return this.p; };
+File.prototype.getAbsolutePath = function () {
+  if (this.p === '/badpath') { throw new Error('probe-side failure'); }
+  return this.p;
+};
 var ovs = {};
 function call(sig, self, args) { var o = ovs[sig]; return (o.implementation || o.orig).apply(self, args); }
 function ov(sig, orig) { ovs[sig] = { orig: orig, implementation: null, apply: function (s, a) { return orig.apply(s, a); } }; }
-ov('java.lang.String', function (n) { return call('java.io.File,boolean', this, [new File(n), false]); });
-ov('java.lang.String,boolean', function (n, a) { return call('java.io.File,boolean', this, [new File(n), a]); });
+function file(n) { return n !== null ? new File(n) : null; }
+ov('java.lang.String', function (n) { return call('java.io.File,boolean', this, [file(n), false]); });
+ov('java.lang.String,boolean', function (n, a) { return call('java.io.File,boolean', this, [file(n), a]); });
 ov('java.io.File', function (f) { return call('java.io.File,boolean', this, [f, false]); });
-ov('java.io.File,boolean', function (f, a) { this.opened = f.p; });
+ov('java.io.File,boolean', function (f, a) {
+  if (f === null) { throw new Error('NullPointerException'); }
+  if (f.p === '/boom') { throw new Error('FileNotFoundException'); }
+  this.opened = f.p;
+});
 var Java = {
   perform: function (fn) { fn(); },
   use: function (c) {
@@ -101,38 +111,63 @@ var Java = {
 };
 """
 
-FOS_CALLS = r"""
+# Each case is a list of [overload, args] calls made by app code on one thread. Per call the run reports the
+# events' data, the error the app saw (or null) and the path the original constructor opened (or null).
+FOS_CASES = {
+    "overloads": "[['java.lang.String', ['/sdcard/a.txt']], ['java.lang.String,boolean', ['/sdcard/b.log', true]],"
+                 " ['java.io.File', [new File('/data/user/0/x/files/c')]],"
+                 " ['java.io.File,boolean', [new File('/sdcard/d.log'), true]]]",
+    "original_throws": "[['java.lang.String', ['/boom']], ['java.lang.String', ['/sdcard/after.txt']]]",
+    "null_path": "[['java.lang.String', [null]]]",
+    "probe_fails": "[['java.io.File', [new File('/badpath')]]]",
+}
+FOS_RUN = r"""
 var out = [];
-[['java.lang.String', ['/sdcard/a.txt']], ['java.lang.String,boolean', ['/sdcard/b.log', true]],
- ['java.io.File', [new File('/data/user/0/x/files/c')]], ['java.io.File,boolean', [new File('/sdcard/d.log', 0), true]]
-].forEach(function (c) {
-  var before = sent.length;
-  call(c[0], {}, c[1]);
-  out.push(sent.slice(before).map(function (e) { return e.data; }));
+CASES.forEach(function (c) {
+  var before = sent.length, self = {}, error = null;
+  try { call(c[0], self, c[1]); } catch (e) { error = e.message; }
+  out.push({events: sent.slice(before).map(function (e) { return e.data; }), error: error,
+            opened: self.opened || null});
 });
 console.log(JSON.stringify(out));
 """
+FOS = {"via": "FileOutputStream"}
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
 class FileWriteScriptTests(unittest.TestCase):
-    def test_every_overload_emits_exactly_once_with_its_append_mode(self):
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node not installed")
+    def run_case(self, name):
         import json
         defn = probes.load_catalog(PROBES, strict=True)["android.storage.file-write"]
         script = (FAKE_FOS_RUNTIME + defn.lib + "\n(function () {\nvar Malimite = makeMalimite('t', {});\n"
-                  + defn.body + "\n})();\n" + FOS_CALLS)
+                  + defn.body + "\n})();\n" + FOS_RUN.replace("CASES", FOS_CASES[name]))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fos.js"
             path.write_text(script, encoding="utf-8")
-            done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=60)
+            done = subprocess.run([shutil.which("node"), str(path)], capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
-        fos = {"via": "FileOutputStream"}
-        self.assertEqual(json.loads(done.stdout), [[{"path": "/sdcard/a.txt", "append": False, **fos}],
-                                                   [{"path": "/sdcard/b.log", "append": True, **fos}],
-                                                   [{"path": "/data/user/0/x/files/c", "append": False, **fos}],
-                                                   [{"path": "/sdcard/d.log", "append": True, **fos}]])
+        return json.loads(done.stdout)
+
+    def test_every_overload_emits_exactly_once_with_its_append_mode(self):
+        self.assertEqual([c["events"] for c in self.run_case("overloads")],
+                         [[{"path": "/sdcard/a.txt", "append": False, **FOS}],
+                          [{"path": "/sdcard/b.log", "append": True, **FOS}],
+                          [{"path": "/data/user/0/x/files/c", "append": False, **FOS}],
+                          [{"path": "/sdcard/d.log", "append": True, **FOS}]])
+
+    def test_a_throwing_constructor_still_emits_once_propagates_and_resets_the_guard(self):
+        boom, after = self.run_case("original_throws")
+        self.assertEqual(boom, {"events": [{"path": "/boom", "append": False, **FOS}],
+                                "error": "FileNotFoundException", "opened": None})
+        self.assertEqual(after["events"], [{"path": "/sdcard/after.txt", "append": False, **FOS}])
+
+    def test_a_null_path_is_reported_as_null_and_the_apps_error_propagates(self):
+        self.assertEqual(self.run_case("null_path"),
+                         [{"events": [{"path": None, "append": False, **FOS}], "error": "NullPointerException",
+                           "opened": None}])
+
+    def test_a_probe_side_failure_never_stops_the_original_constructor(self):
+        self.assertEqual(self.run_case("probe_fails"), [{"events": [], "error": None, "opened": "/badpath"}])
 
 
 if __name__ == "__main__":
