@@ -211,6 +211,12 @@ class GuidedModeTests(DynamicSessionTestCase):
         cm, ws = self._connect(token)
         try:
             sid = self._create(ws, runner_id, mode="guided").json()["session_id"]
+            # preparing: the app is not instrumented yet, so a tick cannot claim the feature ran under the probes
+            early = self._tick(sid, self.RULE)
+            self.assertEqual(early.status_code, 409)
+            self.assertIn("running", early.json()["detail"])
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            self._wait_state(sid, "running")
             r = self._tick(sid, self.RULE)
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(list(r.json()["checklist"]), [self.RULE])
@@ -226,7 +232,26 @@ class GuidedModeTests(DynamicSessionTestCase):
             ws.receive_json()
             ws.send_json({"type": "session_state", "session_id": sid, "state": "done"})
             self._wait_state(sid, "done")
-            self.assertEqual(self._tick(sid, self.RULE).status_code, 409)
+            ended = self._tick(sid, self.RULE)
+            self.assertEqual(ended.status_code, 409)
+            self.assertIn("ended", ended.json()["detail"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_ticks_are_accepted_while_paused_and_stopping(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id, mode="guided").json()["session_id"]
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            self._wait_state(sid, "running")
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/pause")
+            ws.receive_json()
+            self.assertEqual(self._tick(sid, self.RULE).status_code, 200)
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/stop")
+            ws.receive_json()
+            self.assertEqual(self._wait_state(sid, "stopping")["state"], "stopping")
+            self.assertEqual(self._tick(sid, "MASTG-TEST-0221").status_code, 200)
         finally:
             cm.__exit__(None, None, None)
 

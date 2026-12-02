@@ -4226,7 +4226,8 @@ const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
                   session: null, verdicts: null, recTimer: null, focusOff: false,
                   error: null, filter: '', ctl: null, probes: null,
-                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null };
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null,
+                  tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
 const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'device_lost'];
@@ -4317,7 +4318,7 @@ const DYN_PRESETS = [
 // probe covering it emitted an event; only then can a quiet probe give NOT_REPRODUCED (ADR-013).
 const DYN_MODES = [
   ['manual', 'Manual', 'Use the app freely. Silence stays inconclusive; nothing is reported as not reproduced.'],
-  ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. Ticked rules with probe events can be reported as not reproduced.'],
+  ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. A rule can be reported as not reproduced only when its step is ticked, its probe recorded an event and the session ran long enough. That is still not proof of safety.'],
 ];
 function dynPresetProbes(key, probes) {
   if (key === 'findings') return probes.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
@@ -4513,9 +4514,9 @@ function dynRenderSide() {
     || '<p class="muted">No probe.</p>';
   if (!rBox) return;
   const rules = [...new Set(probes.flatMap(p => p.rules))].sort();
-  const guided = s.mode === 'guided', live = DYN_ACTIVE.includes(dynView.state), ticks = s.checklist || {};
+  const guided = s.mode === 'guided', live = ['running', 'paused', 'stopping'].includes(dynView.state), ticks = s.checklist || {};
   const note = (dynView.verdicts ? '' : '<p class="dynlc-sub" style="margin:0 0 .4rem">Verdicts are computed when you Finalize; until then this shows activity, not results.</p>')
-    + (guided ? `<p class="dynlc-sub" style="margin:0 0 .4rem">Guided checklist: tick a step after you exercised that feature. A rule counts as covered only when it is ticked <em>and</em> its probe recorded an event.${live ? '' : ' The session has ended, so the checklist is frozen.'}</p>` : '');
+    + (guided ? `<p class="dynlc-sub" style="margin:0 0 .4rem">Guided checklist: tick a step after you exercised that feature. A rule counts as covered only when it is ticked <em>and</em> its probe recorded an event.${live ? '' : DYN_ACTIVE.includes(dynView.state) ? ' The checklist opens once the app is running under the probes.' : ' The session has ended, so the checklist is frozen.'}</p>` : '');
   rBox.innerHTML = note + (rules.map(r => {
     const title = dynLaunch.titles.get(r);
     const v = dynView.verdicts?.get(r);
@@ -4524,24 +4525,36 @@ function dynRenderSide() {
     const status = v ? dynVerdictChip(v.verdict)
       : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`;
     const step = guided ? `<label class="dyn-opt" style="margin-top:.3rem;font-size:.8rem"><input type="checkbox" data-rule="${escAttr(r)}"
-        ${ticks[r] ? 'checked' : ''} ${live ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
+        ${ticks[r] ? 'checked' : ''} ${live && !dynView.tickPending.has(r) ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
     return `<div class="dynlc-item"><span class="mono" style="font-size:.74rem">${esc(r)}</span>
       <span class="dynlc-sub">${title ? esc(title) : 'No static finding in this scan'}</span>${status}${step}</div>`;
   }).join('') || '<p class="muted">These probes verify no rule; their events are observations.</p>');
 }
 
 // Guided checklist: the tick is stored with the session; the server refuses it once the session has ended.
+// The box stays disabled while its request is in flight, and the PUT's checklist is the one kept: a session row
+// fetched meanwhile (dynOpenConsole) does not overwrite it.
 async function dynTick(box) {
-  const id = dynView.scanId, rule = box.dataset.rule;
-  box.disabled = true;
+  const id = dynView.scanId, sid = dynView.sid, rule = box.dataset.rule, done = box.checked, s = dynView.session;
+  if (!s || dynView.tickPending.has(rule)) return;
+  const before = {...(s.checklist || {})};
+  s.checklist = {...before};
+  if (done) s.checklist[rule] = Math.floor(Date.now() / 1000); else delete s.checklist[rule];
+  dynView.tickPending.add(rule);
+  dynView.tickGen++;
   try {
-    dynView.session = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/checklist/${encodeURIComponent(rule)}`,
-      {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({done: box.checked})});
+    dynRenderSide();
+    const row = await api(`/scans/${id}/dynamic/sessions/${sid}/checklist/${encodeURIComponent(rule)}`,
+      {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({done})});
+    if (dynView.session?.session_id === sid) dynView.session.checklist = row.checklist || {};
   } catch (e) {
-    box.checked = !box.checked;
-    document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+    if (dynView.session?.session_id === sid) dynView.session.checklist = before;
+    const err = document.getElementById('dyn-error');
+    if (err) err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  } finally {
+    dynView.tickPending.delete(rule);
+    dynRenderSide();
   }
-  dynRenderSide();
 }
 
 // Stop & detach asks first; Alt+Shift+X is the kill switch and does not.
@@ -4625,7 +4638,7 @@ async function dynReview(id) {
     `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
     c.traffic ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
     `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
-    c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule whose step is ticked and whose probe recorded activity can be reported as <em>not reproduced</em>, which is still not proof that the app is safe.` : '',
+    c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
   ].filter(Boolean);
   const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
   if (intrusive.length) checks.push(`<strong>I understand ${intrusive.length === 1 ? 'one probe changes' : intrusive.length + ' probes change'} app behavior</strong> (${intrusive.map(p => esc(p.title)).join(', ')}). It can trigger fraud or RASP alerts and change what the app does.`);
@@ -5002,7 +5015,12 @@ async function dynOpenConsole(id, sid) {
       if (page.length < 500) break;
     }
   }
+  const gen = dynView.tickGen;
   const row = await api(base);
+  // A tick sent while this row was on its way is newer than the row's checklist: keep the local one.
+  if ((dynView.tickPending.size || gen !== dynView.tickGen) && dynView.session?.session_id === row.session_id) {
+    row.checklist = dynView.session.checklist;
+  }
   dynView.session = row;
   dynView.verdicts = null;
   if (row.state === 'done' || row.state === 'error') {

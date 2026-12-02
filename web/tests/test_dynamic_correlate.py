@@ -159,8 +159,9 @@ class GuidedCoverageTests(unittest.TestCase):
         self.assertEqual(self.run_eval([self.safe(), ev(2, "runtime.error")])["verdict"], "INCONCLUSIVE")
 
     def test_a_none_of_kind_condition_on_the_probes_own_kind_cannot_be_covered(self):
-        # The shipped manifests say NOT_REPRODUCED only when none of the probe's own kind was seen, while coverage
-        # needs one of them: such a rule stays INCONCLUSIVE in every session. Changing that is the manifests' job.
+        # A self-built probe whose NOT_REPRODUCED rule says none_of_kind on the probe's own kind. Coverage needs an
+        # event of that kind, so the two can never hold together: such a rule stays INCONCLUSIVE in every session.
+        # This is why NOT_REPRODUCED rules must be duration-only (ADR-013).
         self.assertEqual(self.run_eval([self.safe()], probes=[probe()])["verdict"], "INCONCLUSIVE")
         self.assertEqual(self.run_eval([], probes=[probe()])["verdict"], "INCONCLUSIVE")
 

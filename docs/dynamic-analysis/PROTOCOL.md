@@ -151,7 +151,7 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |
 | `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count`. |
 | `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session, with `mode` and `checklist` (`{rule_id: unix time of the tick}`). |
-| `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session or one that has ended (the checklist is frozen then). |
+| `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session, before the session is `running` (created, preparing), or once it has ended (the checklist is frozen then); ticks are accepted while `running`, `paused` or `stopping`. |
 | `POST .../{sid}/stop`, `.../pause`, `.../resume` | Control. |
 | `GET .../{sid}/events?after_seq=&limit=&kind=` | History, keyset pagination by `seq`. `kind` filters by prefix. |
 | `GET /api/v1/dynamic/apk/{token}` | The runner's APK download. |

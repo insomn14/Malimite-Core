@@ -133,8 +133,9 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
-    def test_guided_checklist_reaches_the_correlator(self):
-        # A duration-only NOT_REPRODUCED rule: the shipped manifests also say none_of_kind, which coverage can't meet.
+    def test_guided_tick_through_the_api_and_a_probe_event_give_not_reproduced(self):
+        # End to end: the tick is stored by PUT .../checklist (not patched); only the probe inputs are patched, to a
+        # duration-only NOT_REPRODUCED rule, so the test does not depend on the shipped manifests' wording.
         nr = {"when": {"session_min_duration_s": 60}, "result": "NOT_REPRODUCED", "confidence": "LOW"}
         usable = [{"id": "android.crypto.cipher-trace", "rules": ["MASTG-TEST-0221", "MASTG-TEST-0232"],
                    "verdict": [dict(nr, rule="MASTG-TEST-0221"), dict(nr, rule="MASTG-TEST-0232")]}]
@@ -147,6 +148,7 @@ class FinalizeTests(base.DynamicSessionTestCase):
             ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
             ws.send_json({"type": "event", "event": _crypto_event(sid, 1, "AES/GCM/NoPadding")})
             ws.receive_json()
+            self._wait_state(sid, "running")
             tick = self.client.put(f"{BUNDLE_SESSIONS}/{sid}/checklist/MASTG-TEST-0232", json={"done": True})
             self.assertEqual(tick.status_code, 200, tick.text)
             self.client.post(f"{BUNDLE_SESSIONS}/{sid}/stop")

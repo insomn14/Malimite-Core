@@ -169,18 +169,18 @@ Not done in D3: guided mode (so `NOT_REPRODUCED` cannot occur yet), "Verify dyna
 
 Update (guided mode): a session can be created with `mode: guided`. Its console shows a checklist, one step per
 rule the session's probes cover, and the tester ticks a step after exercising that feature
-(`PUT .../checklist/{rule_id}`, only while the session is live). Coverage for a rule needs both: the step was
-ticked AND a probe covering the rule emitted at least one event in the session. A tick alone is a claim, not
-evidence, and silence is never proof. Only with coverage, and only when the probe's manifest has a
-`NOT_REPRODUCED` rule whose session conditions hold, is the verdict `NOT_REPRODUCED`; otherwise it stays
-`INCONCLUSIVE` with the missing piece as the reason. Manual sessions never give it, and `automated` sessions
-neither until they record coverage the same way. The checklist is stored as `dyn_sessions.checklist_json`
-(store schema version 4 adds the column to older scans).
+(`PUT .../checklist/{rule_id}`, only while the app runs under the probes: `running`, `paused` or `stopping`).
+Coverage for a rule needs both: the step was ticked AND a probe covering the rule emitted at least one event in the
+session. A tick alone is a claim, not evidence, and silence is never proof. Only with coverage, and only when the
+probe's manifest has a `NOT_REPRODUCED` rule whose session conditions hold (the minimum duration), is the verdict
+`NOT_REPRODUCED`; otherwise it stays `INCONCLUSIVE` with the missing piece as the reason. Manual sessions never give
+it, and `automated` sessions neither until they record coverage the same way. The checklist is stored as
+`dyn_sessions.checklist_json` (store schema version 4 adds the column to older scans).
 
-Consequence for manifests: a `NOT_REPRODUCED` rule with `none_of_kind` naming the probe's own event kind can never
-be met together with coverage (the covering event is of that kind), so such a rule stays `INCONCLUSIVE`. The
-shipped probes are written that way; they need a duration-only condition before guided mode can produce
-`NOT_REPRODUCED` with them.
+Rule for manifests: a `NOT_REPRODUCED` rule must not use `none_of_kind` on the probe's own event kind. Coverage needs
+an event of that kind, so such a rule could never hold together with coverage and would stay `INCONCLUSIVE`. The
+shipped probes use duration-only rules (`session_min_duration_s: 60`); a confirming event still wins over them,
+because CONFIRMED and REFUTED are decided first.
 
 ## ADR-014: REFUTED, for findings that claim an absence
 

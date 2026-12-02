@@ -28,6 +28,7 @@ log = logging.getLogger("malimite")
 
 TERMINAL = frozenset({"done", "error", "aborted"})
 ACTIVE = frozenset({"created", "preparing", "running", "paused", "stopping", "device_lost"})
+TICKABLE = ("running", "paused", "stopping")  # guided checklist ticks: only while the app runs under the probes
 _ALLOWED = {
     "created": {"preparing", "aborted", "error"},
     "preparing": {"running", "error", "device_lost", "stopping", "aborted"},
@@ -301,8 +302,9 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
 
 
 async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool) -> dict[str, Any]:
-    """Tick or untick the guided checklist step for one rule. Only while the session is live: a tick says the
-    tester exercised the feature during the session, so it cannot be added after the fact."""
+    """Tick or untick the guided checklist step for one rule. Only while the app runs under the probes (running,
+    paused, stopping): a tick says the tester exercised the feature during the session, so it cannot be added
+    before the app is instrumented or after the session ended."""
     scan_dir = settings.scan_dir / scan_id
     row = await _fetch_row(scan_dir, session_id) if dynamic_db_path(scan_dir).exists() else None
     if row is None or row["scan_id"] != scan_id:
@@ -319,12 +321,14 @@ async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool)
            else "UPDATE dyn_sessions SET checklist_json = json_remove(COALESCE(checklist_json, '{}'), ?)")
     args = [path, int(time.time())] if done else [path]
     async with _connect(scan_dir) as db:
-        cur = await db.execute(sql + f" WHERE session_id = ? AND state IN ({','.join('?' for _ in ACTIVE)})",
-                               (*args, session_id, *ACTIVE))
+        cur = await db.execute(sql + f" WHERE session_id = ? AND state IN ({','.join('?' for _ in TICKABLE)})",
+                               (*args, session_id, *TICKABLE))
         changed = cur.rowcount
         await db.commit()
     if not changed:
-        raise Conflict("The session has ended; its checklist can no longer change.")
+        if row["state"] in TERMINAL:
+            raise Conflict("The session has ended; its checklist can no longer change.")
+        raise Conflict("The checklist opens once the app is running under the probes.")
     return _row_out(await _fetch_row(scan_dir, session_id) or row, await count_events(scan_dir, session_id))
 
 
