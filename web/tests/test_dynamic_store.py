@@ -70,6 +70,25 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(rows, [("s1", "manual", None)])
             self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
 
+    async def test_version_5_store_gains_the_overrides_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store.dynamic_db_path(Path(tmp))
+            old_ddl = store._DDL[:store._DDL.index("-- A reviewer's verdict")]
+            with sqlite3.connect(path) as conn:
+                conn.executescript(old_ddl)
+                conn.execute("PRAGMA user_version=5")
+            conn.close()
+            await store.ensure_dynamic_store(Path(tmp))
+            with sqlite3.connect(path) as conn:
+                conn.execute("INSERT INTO dyn_verdict_overrides (rule_id, verdict, reason, actor, created_at) "
+                             "VALUES ('MASTG-TEST-0232', NULL, 'cleared by hand', 'api-key', 1)")
+                with self.assertRaises(sqlite3.IntegrityError):
+                    conn.execute("INSERT INTO dyn_verdict_overrides (rule_id, verdict, reason, actor, created_at) "
+                                 "VALUES ('r', 'NOT_TESTED', 'not a reviewer verdict', 'api-key', 1)")
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            conn.close()
+            self.assertEqual(version, 6)
+
     async def test_event_seq_is_unique_per_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = await store.ensure_dynamic_store(Path(tmp))

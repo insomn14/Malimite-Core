@@ -44,7 +44,7 @@ public final class HtmlReporter {
      * stale reports and re-render via {@link ReportRenderer}. Keep in sync with
      * {@code web/app/main.py}'s {@code _HTML_REPORT_TEMPLATE_VERSION}.
      */
-    public static final String TEMPLATE_VERSION = "13";
+    public static final String TEMPLATE_VERSION = "14";
 
     private static final String IOS_TEMPLATE_RESOURCE = "/report-template/va-report-ios.html";
     private static final String ANDROID_TEMPLATE_RESOURCE = "/report-template/va-report-android.html";
@@ -265,7 +265,11 @@ public final class HtmlReporter {
             f.put("status", templateStatus(v.status()));
             // Dynamic verification. A DYN- finding exists only because a session observed it, so it is
             // CONFIRMED by construction. A static rule gets a verdict only when a finalized session covered it.
-            if (DynamicSummary.isDynamicRule(v.ruleId())) {
+            // A reviewer's override replaces that, and shows next to the session's own verdict.
+            JSONObject overridden = dynamic != null ? dynamic.overrideForDynamicRule(v.ruleId()) : null;
+            if (overridden != null) {
+                f.put("dynamic", overridden);
+            } else if (DynamicSummary.isDynamicRule(v.ruleId())) {
                 JSONObject d = new JSONObject();
                 d.put("verdict", "CONFIRMED");
                 d.put("confidence", "HIGH");

@@ -248,6 +248,43 @@ class ChecklistTick(BaseModel):
     done: Annotated[bool, Strict()]
 
 
+# The first character is upper case; later ones may not be: the catalogs have rules like MASTG-TEST-0324b.
+_RULE_ID_RE = re.compile(r"^[A-Z][A-Za-z0-9-]{2,63}$")
+OverrideVerdict = Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
+
+
+class VerdictOverrideIn(BaseModel):
+    """A reviewer sets (verdict) or clears (verdict null) the dynamic verdict of one rule. Triage is not touched."""
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    verdict: OverrideVerdict | None
+    reason: str = Field(min_length=10, max_length=500)
+
+    @field_validator("rule_id")
+    @classmethod
+    def _rule_shape(cls, v: str) -> str:
+        return validate_rule_id(v)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _reason_trimmed(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            # Typed by a reviewer, then shown in the UI, the report and SARIF: line breaks yes, control codes no.
+            if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
+                raise ValueError("reason must not contain control characters")
+        return v
+
+
+def validate_rule_id(v: str) -> str:
+    """The static rule id; a DYN- prefix (the dynamic finding's own id) is stripped."""
+    v = v.removeprefix("DYN-")
+    if not _RULE_ID_RE.match(v):
+        raise ValueError("rule_id must look like MASTG-TEST-0232")
+    return v
+
+
 class RunnerTokenIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

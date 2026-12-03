@@ -11,7 +11,7 @@ import aiosqlite
 
 from .. import scanner
 from ..config import settings
-from . import correlate, dyn_findings, flows, occurrences, probes, sessions
+from . import correlate, dyn_findings, flows, occurrences, overrides, probes, sessions
 from .store import ensure_dynamic_store
 
 
@@ -67,6 +67,11 @@ async def _attribute(db_path: str, verdicts: list[dict[str, Any]], usable: list[
 
 
 async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
+    async with overrides.scan_lock(scan_id):
+        return await _finalize_locked(scan_id, session_id)
+
+
+async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
     scan_dir = settings.scan_dir / scan_id
     row = await sessions.get_session(scan_id, session_id)
     if row is None:
@@ -100,14 +105,18 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
                  json.dumps(dict(v["occurrences"], by_vuln=by_vuln[v["rule_id"]])) if "occurrences" in v else None))
         await db.commit()
 
-    updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
-    net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
-                                                     candidates, all_flows)
-    catalog = probes.load_catalog()
-    titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
-    own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
-                                                     row.get("package") or "", verdicts, titles)
-    dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+    try:
+        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
+        net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
+                                                         candidates, all_flows)
+        catalog = probes.load_catalog()
+        titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
+        own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
+                                                         row.get("package") or "", verdicts, titles)
+        dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+    finally:
+        # apply_verdicts took the overrides off the rows; they must go back even if a later step failed.
+        await overrides.reapply(scan_dir, detail.db_path)
     report_ok = await scanner.regenerate_report(scan_id)
     # A malimite-cli.jar built before the Dynamic section existed writes a report without it, and says nothing.
     report_html = scan_dir / "report.html"

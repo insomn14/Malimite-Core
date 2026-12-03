@@ -14,7 +14,8 @@ import uvicorn
 from web.app import main
 from web.app.config import settings
 from web.app.dynamic import agent_hub, agents, runners
-from web.tests.test_ui_vulnerabilities import BROWSER, SCAN, _free_port, _scan
+from web.tests.test_ui_vulnerabilities import (BROWSER, SCAN, _free_port, _scan, install_fake_verdict_api, render,
+                                               uninstall_fake_verdict_api)
 
 
 def _render(port: int, profile: Path, path: str) -> str:
@@ -46,6 +47,7 @@ class DynamicPageTests(unittest.TestCase):
                        patch.object(settings, "api_key", "")]
         for p in cls.patches:
             p.start()
+        cls.routes = install_fake_verdict_api([])
         port = _free_port()
         cls.server = uvicorn.Server(uvicorn.Config(main.app, host="127.0.0.1", port=port, log_level="warning",
                                                    lifespan="off"))
@@ -57,6 +59,7 @@ class DynamicPageTests(unittest.TestCase):
         cls.probes = _render(port, root / "chrome-probes", "dynamic/probes")
         cls.devices = _render(port, root / "chrome-devices", "dynamic/devices")
         cls.launcher = _render(port, root / "chrome-launcher", f"scan/{SCAN}/dynamic")
+        cls.verdicts = render(port, root / "chrome-verdicts", f"scan/{SCAN}/dynamic", "verdicts-history")
         # A connected runner with a healthy device (the fake backend's values) and one with problems.
         conn = runners.RunnerConn(runner_id="r-ui", label="bench", ws=None)
         conn.devices = [dict(HEALTHY, device_id="r-ui:fake-0", runner_id="r-ui"),
@@ -84,6 +87,7 @@ class DynamicPageTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.should_exit = True
         cls.thread.join(timeout=10)
+        uninstall_fake_verdict_api(cls.routes)
         for p in cls.patches:
             p.stop()
         cls.tmp.cleanup()
@@ -173,6 +177,22 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn("disabled", tunnel)  # the launcher fixture's device has no agent, and capture is off
         self.assertIn("needs Malimite Agent on this device", self.launcher)
         self.assertIn("Without Malimite Agent this routes all traffic from the device", self.launcher)
+
+    def test_verdicts_card_lists_each_rule_with_its_effective_verdict(self):
+        card = re.search(r'<div class="card dyn-verdicts" id="dyn-verdicts">.*?</table>', self.launcher, re.S).group(0)
+        rows = dict(re.findall(r'<tr data-rule="([^"]+)">(.*?)</tr>', card, re.S))
+        self.assertEqual(set(rows), {"MASTG-TEST-0016", "MASTG-TEST-0232"})
+        self.assertIn("REFUTED", rows["MASTG-TEST-0016"])
+        self.assertIn("Overridden", rows["MASTG-TEST-0016"])
+        self.assertNotIn("Overridden", rows["MASTG-TEST-0232"])
+        self.assertIn("<td>2</td>", rows["MASTG-TEST-0232"])   # sessions count
+        self.assertIn('aria-expanded="false"', rows["MASTG-TEST-0016"])
+
+    def test_a_verdicts_row_expands_to_its_history(self):
+        card = re.search(r'<div class="card dyn-verdicts" id="dyn-verdicts">.*?</table>', self.verdicts, re.S).group(0)
+        self.assertIn('aria-expanded="true"', card)
+        self.assertIn("<strong>Override</strong> by api-key", card)
+        self.assertIn("Session <span class=\"mono\">abcd1234</span>", card)
 
 
 if __name__ == "__main__":
