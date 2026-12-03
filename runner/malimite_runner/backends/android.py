@@ -200,7 +200,7 @@ class AndroidBackend(Backend):
                 return version
         return UNKNOWN
 
-    def prepare(self, serial: str, apk_path: str, package: str) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
         self._root.pop(serial, None)  # the device may have rebooted since the last session; check root again
         self._su_ok.pop(serial, None)
         if self._external_port is None:
@@ -524,24 +524,9 @@ class AndroidBackend(Backend):
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
                  on_end: Callable[[str | None], None]) -> RunHandle:
-        import frida  # imported here so the rest of the runner (and its tests) do not need Frida
-        bridge = bridge_source(frida.__version__, self._java_bridge)
-        for spec in probes:
-            if not spec.verified():
-                raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
         port = self._external_port if self._external_port is not None else self._ports[serial]
-        device = frida.get_device_manager().add_remote_device(f"127.0.0.1:{port}")
-        pid = device.spawn([package])
-        session = device.attach(pid)
-        # One script for the whole session. Loading several scripts into one Android process crashed the
-        # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
-        script = session.create_script(combined_script(probes, bridge))
-        script.on("message", _message_handler(emit))
-        script.load()
-        run = _AndroidRun(self, serial, device, session, [script], on_end)
-        session.on("detached", run._on_detached)
-        device.resume(pid)
-        return run
+        return frida_run(f"127.0.0.1:{port}", package, probes, emit, on_end, self._java_bridge,
+                         cleanup=lambda: self._unforward(serial))
 
 
 def frida_client_version() -> str | None:
@@ -680,6 +665,30 @@ def combined_script(probes: list[ProbeSpec], bridge: str = "") -> str:
     return "\n".join(parts)
 
 
+def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callable[[dict[str, Any]], None],
+              on_end: Callable[[str | None], None], java_bridge: Path | None,
+              cleanup: Callable[[], None]) -> RunHandle:
+    """Spawn the app through the frida-server at `address`, load the probes, and resume it. Shared by the
+    adb backend and the Malimite Agent bridge backend. `cleanup` runs once when the run is stopped."""
+    import frida  # imported here so the rest of the runner (and its tests) do not need Frida
+    bridge = bridge_source(frida.__version__, java_bridge)
+    for spec in probes:
+        if not spec.verified():
+            raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
+    device = frida.get_device_manager().add_remote_device(address)
+    pid = device.spawn([package])
+    session = device.attach(pid)
+    # One script for the whole session. Loading several scripts into one Android process crashed the
+    # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
+    script = session.create_script(combined_script(probes, bridge))
+    script.on("message", _message_handler(emit))
+    script.load()
+    run = _AndroidRun(session, [script], on_end, cleanup)
+    session.on("detached", run._on_detached)
+    device.resume(pid)
+    return run
+
+
 def _message_handler(emit: Callable[[dict[str, Any]], None]):
     def handle(message: dict[str, Any], _data: Any) -> None:
         if message.get("type") == "send":
@@ -696,10 +705,8 @@ def _message_handler(emit: Callable[[dict[str, Any]], None]):
 
 
 class _AndroidRun(RunHandle):
-    def __init__(self, backend: AndroidBackend, serial: str, device, session, scripts, on_end):
-        self._backend = backend
-        self._serial = serial
-        self._device = device
+    def __init__(self, session, scripts, on_end, cleanup: Callable[[], None]):
+        self._cleanup = cleanup
         self._session = session
         self._scripts = scripts
         self._on_end = on_end
@@ -737,5 +744,5 @@ class _AndroidRun(RunHandle):
             self._session.detach()
         except Exception:
             pass
-        self._backend._unforward(self._serial)
+        self._cleanup()
         self._finish(None)

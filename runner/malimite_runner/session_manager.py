@@ -110,7 +110,7 @@ class SessionManager:
                     raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
-            await asyncio.to_thread(self._backend.prepare, serial, str(apk), package)
+            await asyncio.to_thread(self._backend.prepare, serial, str(apk), package, start=cmd)
             traffic = cmd.get("traffic") or {}
             if traffic.get("enabled"):
                 await asyncio.to_thread(self._start_traffic, sess, serial, package,
