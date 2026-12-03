@@ -3,6 +3,7 @@ A fake agent runs in a thread on a TestClient WebSocket, so the relay is exercis
 import asyncio
 import json
 import socket
+import socketserver
 import tempfile
 import threading
 import time
@@ -34,7 +35,10 @@ class FakeAgent:
 
     def _run(self):
         while True:
-            msg = self.ws.receive()
+            try:
+                msg = self.ws.receive()
+            except Exception:  # the test ended and tore the socket down under this thread
+                return
             if msg["type"] == "websocket.close":
                 self.closed_code = msg.get("code")
                 return
@@ -295,6 +299,121 @@ class InstallTests(BridgeTestCase):
                                 headers={"Authorization": f"Bearer {self.agent_token}"})
         self.assertEqual(r.status_code, 404)
         self.assertEqual(self.client.get(f"/api/v1/dynamic/agents/apk/{code}").status_code, 401)
+
+
+class _Echo(socketserver.BaseRequestHandler):
+    def handle(self):
+        while data := self.request.recv(4096):
+            self.request.sendall(data)
+
+
+class TargetTests(BridgeTestCase):
+    """Section 7: the agent opens streams (even ids) to targets the bridge runner registered."""
+
+    def setUp(self):
+        super().setUp()
+        sessions._active_device["s1"] = f"{self.bridge_id}:agent:{self.agent_id}"
+        self.addCleanup(sessions._active_device.pop, "s1", None)
+        self.echo = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _Echo)
+        self.echo.daemon_threads = True
+        threading.Thread(target=self.echo.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(self.echo.server_close)
+        self.addCleanup(self.echo.shutdown)
+
+    def _target(self, **over):
+        body = dict({"name": "socks", "port": self.echo.server_address[1], "session_id": "s1"}, **over)
+        return self._bridge("POST", f"/agents/{self.agent_id}/targets", json=body)
+
+    @staticmethod
+    def _recv(ws, kind):
+        while True:
+            msg = ws.receive_json()
+            if msg["type"] == kind:
+                return msg
+
+    def _open(self, ws, sid, target="socks"):
+        ws.send_json({"type": "tcp_connect", "stream": sid, "target": target})
+        return self._recv(ws, "tcp_connected")
+
+    def test_registration_needs_the_bridge_token_a_valid_body_and_a_session_on_this_agent(self):
+        self.assertEqual(self._target().status_code, 404)  # agent not connected
+        self._connect()
+        _, other = runners.create_runner_token("lab")
+        self.assertEqual(self._bridge("POST", f"/agents/{self.agent_id}/targets", token=other,
+                                      json={"name": "socks", "port": 1080, "session_id": "s1"}).status_code, 403)
+        for over in ({"name": "SOCKS"}, {"name": "a" * 17}, {"name": "so-cks"}, {"name": ""}, {"port": 0},
+                     {"port": 65536}, {"session_id": "../x"}, {"host": "10.0.0.1"}):
+            self.assertEqual(self._target(**over).status_code, 422, over)
+        self.assertEqual(self._target(session_id="s2").status_code, 403)
+        sessions._active_device["s3"] = f"{self.bridge_id}:agent:a-other"
+        self.addCleanup(sessions._active_device.pop, "s3", None)
+        self.assertEqual(self._target(session_id="s3").status_code, 403)
+        self.assertEqual(self._target().json(), {})
+        self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/socks", token=other).status_code,
+                         403)
+        self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/nope").status_code, 404)
+        self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/socks").status_code, 204)
+
+    def test_tcp_connect_relays_to_the_target_and_agent_close_ends_it(self):
+        ws = self._connect()
+        self._target()
+        self.assertEqual(self._open(ws, 2), {"type": "tcp_connected", "stream": 2, "ok": True})
+        ws.send_bytes(b"\x00\x00\x00\x02CONNECT")
+        self.assertEqual(ws.receive_bytes(), b"\x00\x00\x00\x02CONNECT")
+        self.assertEqual(self._open(ws, 4)["ok"], True)
+        ws.send_json({"type": "tcp_close", "stream": 2})
+        conn = agent_hub.get(self.agent_id)
+        self._until(lambda: 2 not in conn.streams)
+        ws.send_bytes(b"\x00\x00\x00\x04more")
+        self.assertEqual(ws.receive_bytes(), b"\x00\x00\x00\x04more")
+
+    def test_tcp_connect_refusals(self):
+        ws = self._connect()
+        self.assertEqual(self._open(ws, 2), {"type": "tcp_connected", "stream": 2, "ok": False,
+                                             "error": "unknown target"})
+        self._target()
+        for bad in (3, 0, -2, 1 << 32, True, "2"):
+            self.assertEqual(self._open(ws, bad)["ok"], False, bad)
+        self.assertEqual(self._open(ws, 2)["ok"], True)
+        self.assertEqual(self._open(ws, 2), {"type": "tcp_connected", "stream": 2, "ok": False,
+                                             "error": "stream id is in use"})
+        with patch.object(agent_hub, "MAX_AGENT_STREAMS", 2):
+            self.assertEqual(self._open(ws, 4)["ok"], True)
+            self.assertIn("too many", self._open(ws, 6)["error"])
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        self._target(name="dead", port=port)
+        r = self._open(ws, 8, "dead")
+        self.assertEqual((r["stream"], r["ok"]), (8, False))
+        self.assertNotIn(8, agent_hub.get(self.agent_id).streams)
+
+    def test_deleting_the_target_closes_its_streams(self):
+        ws = self._connect()
+        self._target()
+        self.assertTrue(self._open(ws, 2)["ok"])
+        self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/socks").status_code, 204)
+        cmd = self._recv(ws, "cmd")
+        self.assertEqual((cmd["op"], cmd["args"]), ("tcp_close", {"stream": 2}))
+        ws.send_json({"type": "result", "id": cmd["id"], "ok": True, "data": {}})
+        self.assertEqual(agent_hub.get(self.agent_id).streams, {})
+        self.assertEqual(self._open(ws, 4)["error"], "unknown target")
+
+    def test_agent_disconnect_drops_targets(self):
+        cm = self.client.websocket_connect("/api/v1/dynamic/agents/ws",
+                                           headers={"Authorization": f"Bearer {self.agent_token}"})
+        ws = cm.__enter__()
+        ws.send_json({"type": "hello", "status": STATUS})
+        self._until(lambda: agent_hub.get(self.agent_id) and agent_hub.get(self.agent_id).status)
+        self._target()
+        self.assertTrue(self._open(ws, 2)["ok"])
+        first = agent_hub.get(self.agent_id)
+        cm.__exit__(None, None, None)
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+        self.assertEqual((first.targets, first.streams), ({}, {}))
+        ws = self._connect()
+        self.assertEqual(self._open(ws, 2)["error"], "unknown target")
 
 
 class _Proc:

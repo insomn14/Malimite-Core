@@ -133,7 +133,9 @@ Section 3 streams are opened by the web (odd ids). For traffic the agent opens t
 | web → agent | `tcp_connected` | `stream`, `ok`, `error` (when not ok) |
 
 Bytes then flow as binary frames exactly as in section 3, ended by `tcp_close` from either side. The web connects
-only to targets the bridge runner registered (7.2), and only to `127.0.0.1`.
+only to targets the bridge runner registered (7.2), and only to `127.0.0.1`, with a 5 s timeout. It refuses
+(`ok: false`) an id in use, an unknown target and more than 64 open agent-initiated streams per connection; an id
+that is not an even uint32 above 0 is refused with `stream: null`.
 
 ### 7.2 Bridge API additions (runner token)
 
