@@ -1451,7 +1451,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 
 /* Dynamic tab (D1) */
 .dyn-stack{display:flex;flex-direction:column;gap:1rem}
-.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dyn-sessions{display:none}
+.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dyn-sessions,.dyn-stack.is-focus>.dyn-verdicts{display:none}
 .dyn-focus-bar{display:none;font-size:.8rem;color:var(--muted);gap:.5rem;align-items:center;flex-wrap:wrap}
 .dyn-stack.is-focus .dyn-focus-bar{display:flex}
 .dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
@@ -1526,6 +1526,27 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynv-occ li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.35rem}
 .dynv-occ li .ico{margin-top:.15rem}
 .dynv-occ .loc{overflow-wrap:anywhere}
+/* Verdict overrides and history (D3) */
+.dyn-over-mark{background:var(--surface);color:var(--accent);border:1px dashed var(--accent);font-weight:700}
+.dynv-over{border-left:3px solid var(--accent);padding-left:.5rem}
+.dynv-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem}
+.dyn-ov-pick{border:0;padding:0;margin:.8rem 0 0;display:flex;flex-direction:column;gap:.4rem;min-width:0}
+.dyn-ov-pick legend{font-size:.8rem;font-weight:600;margin-bottom:.35rem;padding:0}
+.dyn-ov-opt{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem .65rem;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:.84rem}
+.dyn-ov-opt:has(input:checked){border-color:var(--accent);background:var(--bg)}
+.dyn-ov-opt input{margin-top:.2rem}
+textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resize:vertical;margin-top:.35rem}
+.dynh{margin-top:.55rem}
+.dynh-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;font-size:.8rem}
+.dynh-list li{display:grid;grid-template-columns:10rem minmax(0,1fr);gap:.6rem;padding:.45rem 0;border-top:1px solid var(--border)}
+.dynh-list li:first-child{border-top:0}
+.dynh-when{color:var(--muted);font-size:.74rem;padding-top:.1rem}
+.dynh-list .dynv-meta{margin-top:.15rem;overflow-wrap:anywhere}
+@media(max-width:640px){.dynh-list li{grid-template-columns:1fr;gap:.2rem}}
+.dynh-tog{display:inline-flex;align-items:center;gap:.3rem;font-size:.82rem;padding:.15rem .2rem;color:var(--text)}
+.dynh-tog .ico{transition:transform .12s;color:var(--muted)}
+.dynh-tog[aria-expanded="true"] .ico{transform:rotate(90deg)}
+.dyn-table tr.dynh-row td{white-space:normal;background:var(--bg)}
 /* Global Dynamic page: Devices and Probes */
 #dyng-page{max-width:1400px}
 #dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
@@ -3784,7 +3805,8 @@ function cmBodyHtml(m) {
 // Promise-based replacements for confirm()/prompt()/alert(): resolves true/false (confirm), the trimmed
 // string or null (input), or undefined (alert). Esc/backdrop cancel; Enter confirms.
 // Optional: `html` (markup the caller already escaped) replaces the message; `checks` (labels as escaped markup)
-// are boxes that must all be ticked before OK is enabled; `input.label` names the text field.
+// are boxes that must all be ticked before OK is enabled; `input.label` names the text field; `accept(overlay)` reads
+// fields of `html` on OK and returns an error string (shown, dialog stays open) or the value to resolve with.
 function uiDialog(o) {
   return new Promise(resolve => {
     const prev = document.activeElement;
@@ -3800,7 +3822,8 @@ function uiDialog(o) {
             ${o.html ? `<div id="${uid}-m">${o.html}</div>` : `<p id="${uid}-m">${esc(o.message || '')}</p>`}
             ${(o.checks || []).map((c, i) => `<label class="ui-dlg-check"><input type="checkbox" data-check="${i}"><span>${c}</span></label>`).join('')}
             ${o.input?.label ? `<label class="ui-dlg-lbl" for="${uid}-i">${esc(o.input.label)}</label>` : ''}
-            ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/><div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
+            ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/>` : ''}
+            ${o.input || o.accept ? `<div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
           </div>
         </div>
         <div class="cm-foot">
@@ -3821,6 +3844,11 @@ function uiDialog(o) {
     };
     const accept = () => {
       if (!allTicked()) return;
+      if (o.accept) {
+        const r = o.accept(ov);
+        if (typeof r === 'string') { document.getElementById(uid + '-e').textContent = r; return; }
+        return done(r);
+      }
       if (!inp) return done(o.alert ? undefined : true);
       const v = inp.value.trim();
       if (!v && !o.input.allowEmpty) { document.getElementById(uid + '-e').textContent = 'This field cannot be empty.'; inp.focus(); return; }
@@ -3829,9 +3857,9 @@ function uiDialog(o) {
     const cancel = () => done(o.alert ? undefined : (inp ? null : false));
     function onKey(e) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
-      else if (e.key === 'Enter' && !(e.target.tagName === 'BUTTON')) { e.preventDefault(); accept(); }
+      else if (e.key === 'Enter' && !['BUTTON', 'TEXTAREA'].includes(e.target.tagName)) { e.preventDefault(); accept(); }
       else if (e.key === 'Tab') {   // keep focus inside the dialog
-        const f = [...ov.querySelectorAll('input,button')];
+        const f = [...ov.querySelectorAll('input,textarea,button')];
         const i = f.indexOf(document.activeElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
         else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
@@ -3842,7 +3870,8 @@ function uiDialog(o) {
     ov.querySelector('[data-r=ok]').onclick = accept;
     const c = ov.querySelector('[data-r=cancel]'); if (c) c.onclick = cancel;
     // Destructive prompts start on Cancel so a stray Enter can't delete anything.
-    (boxes[0] || inp || (o.danger && c) || okBtn).focus();
+    (boxes[0] || inp || ov.querySelector('.ui-dlg-txt input:checked') || ov.querySelector('.ui-dlg-txt input, .ui-dlg-txt textarea')
+      || (o.danger && c) || okBtn).focus();
     if (inp && !boxes.length) inp.select();
   });
 }
@@ -4248,7 +4277,7 @@ async function renderTab(id, tab, detail, nav = {}) {
    request goes through api() or headers(), so the X-Api-Key check applies here too. */
 const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
-                  session: null, verdicts: null, recTimer: null, focusOff: false,
+                  session: null, verdicts: null, overrides: null, recTimer: null, focusOff: false,
                   error: null, filter: '', ctl: null, probes: null,
                   view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null,
                   tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
@@ -4282,12 +4311,138 @@ function dynVerdictChip(verdict) {
   const m = DYN_VERDICT[verdict] || DYN_VERDICT.INCONCLUSIVE;
   return `<span class="badge badge-dyn ${m.cls}" title="Dynamic verdict for this rule">${m.icon} ${esc(String(verdict).replace('_', ' '))}</span>`;
 }
+// Verdict overrides and history (D3). An override is a reviewer's verdict for one rule of this scan. It becomes the
+// effective verdict (DynVerdict) but never changes triage, and the session's own verdict stays visible next to it.
+const DYN_OVERRIDE_LINES = {
+  CONFIRMED:      'The behavior happens in this app.',
+  REFUTED:        'The evidence shows this finding does not apply.',
+  NOT_REPRODUCED: 'Checked and not seen. Not proof that it cannot happen.',
+  INCONCLUSIVE:   'It cannot be decided either way.',
+};
+const dynOverMark = () => '<span class="badge dyn-over-mark" title="A reviewer set this verdict">Overridden</span>';
+const dynWhen = sec => sec ? new Date(sec * 1000).toLocaleString() : '';
+const dynVerdictName = v => v ? String(v).replace('_', ' ') : 'none';
+function dynReasonError(r) {
+  return r.length < 10 ? `The reason needs at least 10 characters (${r.length} so far).`
+    : r.length > 500 ? `The reason can be at most 500 characters (${r.length} now).` : null;
+}
+// Set (verdict) or clear (verdict null) the override of `rule`; cardRule is the card the dialog was opened from.
+// A refused save opens the dialog again with what was typed and the server's message.
+async function dynOverride(id, cardRule, clear = false) {
+  const rule = dynBaseRule(cardRule), cur = vulnDyn.over[rule] || null;
+  const name = 'dyn-ov-' + Math.random().toString(36).slice(2, 7);
+  let pick = cur?.verdict || '', reason = '', err = '';
+  for (;;) {
+    const r = await uiDialog({
+      title: clear ? 'Clear the override?' : cur ? 'Change the override' : 'Override the dynamic verdict',
+      icon: clear ? 'x' : 'shield', wide: !clear, confirmLabel: clear ? 'Clear override' : 'Save override',
+      html: `<p>${clear
+          ? `The effective verdict of <span class="mono">${esc(rule)}</span> goes back to ${cur?.session_verdict ? `the latest session's (${esc(dynVerdictName(cur.session_verdict))})` : 'none: no session decided this rule'}. The override stays in the history.`
+          : `Your verdict for <span class="mono">${esc(rule)}</span> becomes the effective verdict of every finding of this rule. The session's own verdict is kept and shown next to it.`}</p>
+        ${clear ? '' : `<fieldset class="dyn-ov-pick"><legend>Verdict</legend>${Object.entries(DYN_OVERRIDE_LINES).map(([k, line]) => `
+          <label class="dyn-ov-opt"><input type="radio" name="${name}" value="${k}" ${k === pick ? 'checked' : ''}>
+            <span>${dynVerdictChip(k)}<span class="dynlc-sub">${esc(line)}</span></span></label>`).join('')}</fieldset>`}
+        <label class="ui-dlg-lbl" for="${name}-r">Reason <span class="muted" style="font-weight:400">(required, 10 to 500 characters)</span></label>
+        <textarea class="ctl dyn-ov-reason" id="${name}-r" rows="3" maxlength="500" spellcheck="true">${esc(reason)}</textarea>
+        <p class="dynv-meta">Triage does not change: status, severity and AI Fix stay as they are.</p>
+        ${err ? `<div class="alert alert-error" style="margin-top:.5rem">${esc(err)}</div>` : ''}`,
+      accept: ov => {
+        const verdict = clear ? null : ov.querySelector(`input[name="${name}"]:checked`)?.value;
+        const why = ov.querySelector('.dyn-ov-reason').value.trim();
+        if (verdict === undefined) return 'Pick a verdict.';
+        const bad = dynReasonError(why);
+        if (bad) { ov.querySelector('.dyn-ov-reason').focus(); return bad; }
+        return {verdict, reason: why};
+      },
+    });
+    if (!r) return;
+    try {
+      await api(`/scans/${id}/dynamic/overrides`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({rule_id: rule, verdict: r.verdict, reason: r.reason})});
+      break;
+    } catch (e) { pick = r.verdict || pick; reason = r.reason; err = e.message; }
+  }
+  await dynRefreshRuleCards(id, cardRule);
+}
+// Re-render the cards of one rule (its static card and its DYN- card) in place: the filters and the open state stay.
+async function dynRefreshRuleCards(id, cardRule) {
+  const rule = dynBaseRule(cardRule);
+  delete vulnDyn.over[rule];   // renderVulnCard sets it again when the rule is still overridden
+  try {
+    for (const g of groupFindingsByRule(await api('/scans/' + id + '/vulnerabilities'))) {
+      if (dynBaseRule(g.rule_id) !== rule) continue;
+      const old = document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(g.rule_id || '')}"]`);
+      const body = old?.querySelector('.vuln-body');
+      if (!body) continue;
+      const i = +body.id.slice('vbody-'.length);
+      const t = document.createElement('div');
+      t.innerHTML = renderVulnCard(g, i, id);
+      const card = t.firstElementChild;
+      card.style.display = old.style.display;
+      old.replaceWith(card);
+      if (!body.hidden) toggleVuln(i);
+    }
+  } catch (e) { uiAlert('The override was saved, but the findings could not be reloaded: ' + e.message); return; }
+  document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(cardRule)}"] [data-dyn-ov]`)?.focus();
+}
+// A rule's history, newest first: every finalized session's verdict and every override (set or cleared).
+function dynHistoryHtml(h, id) {
+  if (!h?.entries?.length) return '<p class="muted" style="margin:0;font-size:.8rem">No session or reviewer has given this rule a verdict yet.</p>';
+  return `<ol class="dynh-list">${h.entries.map(e => e.kind === 'override' ? `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ${e.verdict ? `${dynVerdictChip(e.verdict)} <strong>Override</strong>` : '<strong>Override cleared</strong>'} by ${esc(e.actor || 'unknown')}
+      <div class="dynv-meta">${esc(e.reason || '')}</div></div></li>` : `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ${dynVerdictChip(e.verdict)} Session <span class="mono">${esc(String(e.session_id || '').slice(0, 8))}</span>
+      ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
+      <div class="dynv-meta">${[e.device_label, e.mode, e.confidence ? e.confidence + ' confidence' : '',
+          e.evidence_count ? `${e.evidence_count} event${e.evidence_count === 1 ? '' : 's'}` : '',
+          e.occurrences?.attributable ? `ran at ${e.occurrences.triggered} of ${e.occurrences.attributable} locations` : '']
+        .filter(Boolean).map(esc).join(' · ')}</div>
+      ${e.reason ? `<div class="dynv-meta">${esc(e.reason)}</div>` : ''}</div></li>`).join('')}</ol>`;
+}
+// A History toggle (aria-controls names the box); the history is fetched the first time it opens.
+async function dynHistoryToggle(btn, id, rule) {
+  const box = document.getElementById(btn.getAttribute('aria-controls'));
+  if (!box) return;
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', String(open));
+  box.hidden = !open;
+  const out = box.querySelector('.dynh-body') || box;
+  if (!open || box.dataset.loaded) return;
+  out.innerHTML = '<p class="muted" style="margin:0;font-size:.8rem">Loading the history…</p>';
+  try {
+    out.innerHTML = dynHistoryHtml(await api(`/scans/${id}/dynamic/history?rule_id=${encodeURIComponent(dynBaseRule(rule))}`), id);
+    box.dataset.loaded = '1';
+  } catch (e) { out.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+// Scan › Dynamic: every rule with a session verdict or an override, from the history summary.
+function dynVerdictsCard(id, hist) {
+  const rules = hist?.rules || [];
+  if (!rules.length) return '';
+  return `
+      <div class="card dyn-verdicts" id="dyn-verdicts">
+        <h3>Verdicts</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">One verdict per rule: a reviewer's override if there is one, else the latest finalized session's. Open a rule to see its history.</p>
+        <div class="dyn-table-wrap"><table class="dyn-table">
+          <thead><tr><th>Rule</th><th>Effective verdict</th><th>Sessions</th><th>Last session said</th></tr></thead>
+          <tbody>${rules.map((r, i) => `
+            <tr data-rule="${escAttr(r.rule_id)}">
+              <td><button type="button" class="btn-link dynh-tog" aria-expanded="false" aria-controls="dynvh-${i}" onclick="dynHistoryToggle(this,'${id}','${escAttr(r.rule_id)}')">${ico('arrowRight')}<span class="mono">${esc(r.rule_id)}</span></button>
+                <span class="muted" style="font-size:.8rem">${esc(dynLaunch.titles.get(r.rule_id) || '')}</span></td>
+              <td>${r.effective ? dynVerdictChip(r.effective) : '<span class="muted">none</span>'} ${r.override ? dynOverMark() : ''}</td>
+              <td>${esc(String(r.sessions ?? 0))}</td>
+              <td>${r.last_session_verdict ? dynVerdictChip(r.last_session_verdict) : '<span class="muted">none</span>'}</td>
+            </tr>
+            <tr class="dynh-row" id="dynvh-${i}" hidden><td colspan="4"><div class="dynh-body"></div></td></tr>`).join('')}</tbody></table></div>
+      </div>`;
+}
 // Only the DYN- prefix is removed. A letter suffix is a separate catalog rule, sometimes the opposite of its base
 // (MASTG-TEST-0324b "Root Detection Absent" vs 0324 "References to Root Detection"), so a probe verifies it only
 // when its manifest names it.
 function dynBaseRule(ruleId) { return String(ruleId || '').replace(/^DYN-/, ''); }
 // Filled by tabVulnerabilities: whether dynamic sessions can run for this scan, and which probes cover each rule.
-const vulnDyn = { available: false, byRule: {} };
+const vulnDyn = { available: false, byRule: {}, over: {} };   // over: rule -> its current override, from the cards
 function verifyDynamically(scanId, ruleId) {
   const rule = dynBaseRule(ruleId);
   dynView.prefill = {rule, probes: (vulnDyn.byRule[rule] || []).map(p => p.id)};
@@ -4312,10 +4467,11 @@ async function tabDynamic(el, id, detail) {
     Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const [devices, probes, sessions, findings, agents] = await Promise.all([
+  const [devices, probes, sessions, findings, agents, hist] = await Promise.all([
     api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`),
     api(`/scans/${id}/vulnerabilities`).catch(() => []),   // only feeds the plan; a scan without findings still launches
-    api('/dynamic/agents').catch(() => [])]);              // only explains a missing device
+    api('/dynamic/agents').catch(() => []),                // only explains a missing device
+    api(`/scans/${id}/dynamic/history`).catch(() => null)]);  // the Verdicts card; left out when it fails
   dynView.probes = probes;
   dynLaunch.package = detail.bundle_id || '';
   dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
@@ -4323,7 +4479,7 @@ async function tabDynamic(el, id, detail) {
   dynLaunch.titles = new Map(findings.map(f => [dynBaseRule(f.rule_id), f.title]));
   const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
   dynView.prefill = null;
-  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents);
+  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents, hist);
   dynPlanUpdate(id);
   if (pre) {
     document.getElementById('dyn-launch')?.scrollIntoView({block: 'start'});
@@ -4351,7 +4507,7 @@ function dynPresetProbes(key, probes) {
   return null;   // custom: keep what is ticked
 }
 
-function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = []) {
+function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null) {
   dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
   const firstReady = devices.find(d => !d.busy_session_id)?.device_id;
   const deviceCards = devices.map(d => `
@@ -4442,6 +4598,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [])
           <thead><tr><th>State</th><th>Session</th><th>Device</th><th>Probes</th><th>Events</th><th>Created</th></tr></thead>
           <tbody>${sessionRows}</tbody></table></div>
       </div>
+      ${dynVerdictsCard(id, hist)}
       ${dynView.sid ? dynConsoleShell(id) : ''}
     </div>`;
 }
@@ -4561,8 +4718,10 @@ function dynRenderSide() {
     const by = probes.filter(p => p.rules.includes(r));
     const n = by.reduce((a, p) => a + (count.get(p.id) || 0), 0);
     const occ = v?.occurrences?.attributable ? ` <span class="dynlc-sub">Ran at ${v.occurrences.triggered} of ${v.occurrences.attributable} location${v.occurrences.attributable === 1 ? '' : 's'}</span>` : '';
-    const status = v ? dynVerdictChip(v.verdict) + occ
-      : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`;
+    const over = dynView.overrides?.get(r);
+    const status = (v ? dynVerdictChip(v.verdict) + occ
+      : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`)
+      + (over ? `<span class="dynlc-sub">Overridden: <strong>${esc(dynVerdictName(over))}</strong></span>` : '');
     const step = guided ? `<label class="dyn-opt" style="margin-top:.3rem;font-size:.8rem"><input type="checkbox" data-rule="${escAttr(r)}"
         ${ticks[r] ? 'checked' : ''} ${live && !dynView.tickPending.has(r) ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
     return `<div class="dynlc-item"><span class="mono" style="font-size:.74rem">${esc(r)}</span>
@@ -5259,8 +5418,10 @@ async function dynOpenConsole(id, sid) {
   }
   dynView.session = row;
   dynView.verdicts = null;
+  dynView.overrides = null;
   if (row.state === 'done' || row.state === 'error') {
     try { dynView.verdicts = new Map((await api(`${base}/verdicts`)).map(v => [v.rule_id, v])); } catch (_) { /* none yet */ }
+    try { dynView.overrides = new Map((await api(`/scans/${id}/dynamic/overrides`)).map(o => [o.rule_id, o.verdict])); } catch (_) { /* none */ }
   }
   dynConsoleHeader();
   dynSetState(row.state, row.error);
@@ -8728,6 +8889,7 @@ async function tabVulnerabilities(el, id, detail) {
       catch (_) { vulnDyn.available = false; }
     }
     const hasDyn = vulnDyn.available || findings.some(f => f.dyn_verdict);
+    vulnDyn.over = {};
 
     const groups = groupFindingsByRule(findings);
     const counts = countUniqueIssueSeverities(groups);
@@ -8776,6 +8938,7 @@ async function tabVulnerabilities(el, id, detail) {
           <option value="NOT_REPRODUCED">Not reproduced</option>
           <option value="INCONCLUSIVE">Inconclusive</option>
           ${vulnDyn.available ? '<option value="NOT_TESTED">Not tested yet</option>' : ''}
+          <option value="OVERRIDDEN">Overridden by a reviewer</option>
         </select>` : ''}
       </div>
       <div class="vuln-prefill" id="vuln-prefill" role="status" aria-live="polite"></div>
@@ -8811,7 +8974,7 @@ async function tabVulnerabilities(el, id, detail) {
         const matchT  =  st === 'all'   ? true
                       : st === 'active' ? (cardSt !== 'false_positive' && cardSt !== 'fixed')
                       : cardSt === st;
-        const matchD  = !dv || card.dataset.dyn === dv;
+        const matchD  = !dv || (dv === 'OVERRIDDEN' ? card.dataset.dynOver === '1' : card.dataset.dyn === dv);
         card.style.display = (matchQ && matchS && matchT && matchD) ? '' : 'none';
       });
       syncPrefill($$('#vuln-list .vuln-card').filter(c => c.style.display !== 'none').length);
@@ -8904,9 +9067,12 @@ function renderVulnCard(group, i, id) {
   const dynProbes = vulnDyn.byRule[dynRule] || [];
   // NOT_TESTED only where a probe could give a verdict; a rule no probe covers has no dynamic state at all.
   const dynState = dynV || (vulnDyn.available && dynProbes.length ? 'NOT_TESTED' : '');
-  const dynBadgeHtml = dynV ? dynVerdictChip(dynV) : '';
   let dynRef = null;
   try { dynRef = v.dyn_evidence_ref ? JSON.parse(v.dyn_evidence_ref) : null; } catch (_) { dynRef = null; }
+  // The reviewer's override (D3): DynVerdict already holds it as the effective verdict; the session's is kept here.
+  const dynOver = dynRef?.override?.verdict ? dynRef.override : null;
+  if (dynOver) vulnDyn.over[dynRule] = dynOver;
+  const dynBadgeHtml = dynV ? dynVerdictChip(dynV) + (dynOver ? ' ' + dynOverMark() : '') : '';
   const dynSid = dynRef?.session_id || v.dyn_session_id || '';
   const dynMeta = dynV
     ? [dynSid ? `Session <span class="mono">${esc(dynSid.slice(0, 8))}</span>` : '',
@@ -8920,17 +9086,24 @@ function renderVulnCard(group, i, id) {
           <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(one verdict for rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
           <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : dynV === 'REFUTED' ? 'is-refuted' : ''}">
             <div class="dynv-head">
-              ${dynVerdictChip(dynState)}
-              <span>${esc(DYN_VERDICT[dynState]?.line || '')}</span>
+              ${dynVerdictChip(dynState)}${dynOver ? dynOverMark() : ''}
+              <span>${esc(dynOver ? DYN_OVERRIDE_LINES[dynOver.verdict] || '' : DYN_VERDICT[dynState]?.line || '')}</span>
               <span class="dyn-spacer"></span>
               ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
               ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
             </div>
-            ${dynRef?.reason ? `<div class="dynv-note">${esc(dynRef.reason)}</div>` : ''}
-            ${dynV === 'CONFIRMED' ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
-            <div class="dynv-meta">${dynMeta}</div>
+            ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
+            ${dynRef?.reason ? `<div class="dynv-note">${dynOver ? 'Session: ' : ''}${esc(dynRef.reason)}</div>` : ''}
+            ${dynV === 'CONFIRMED' && !dynOver ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
+            ${dynMeta ? `<div class="dynv-meta">${dynMeta}</div>` : ''}
             ${dynV === 'REFUTED' ? '<div class="dynv-meta">Review it: it may be a false positive. The verdict does not change its triage.</div>'
               : dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
+            ${vulnDyn.available ? `<div class="dynv-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-dyn-ov onclick="dynOverride('${id}','${escAttr(v.rule_id || '')}')">${dynOver ? 'Change override' : 'Override'}</button>
+              ${dynOver ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOverride('${id}','${escAttr(v.rule_id || '')}',true)">Clear override</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm dynh-tog" aria-expanded="false" aria-controls="dynh-${v.id}" onclick="dynHistoryToggle(this,'${id}','${escAttr(v.rule_id || '')}')">${ico('arrowRight')}History</button>
+            </div>
+            <div class="dynh" id="dynh-${v.id}" hidden></div>` : ''}
           </div>
         </div>` : '';
   const locBadge = locCount > 1
@@ -8954,7 +9127,7 @@ function renderVulnCard(group, i, id) {
 
   return `
     <div class="vuln-card ${isFp?'is-fp':''} ${overridden?'is-overridden':''} ${isAiFixed?'is-ai-fixed':''} ${isAiAdded?'is-ai-added':''}"
-         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-dyn="${escAttr(dynState)}" data-search="${escAttr(search)}"
+         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-dyn="${escAttr(dynState)}" data-dyn-over="${dynOver ? '1' : ''}" data-search="${escAttr(search)}"
          data-rule-id="${escAttr(v.rule_id||'')}" data-rep-id="${v.id}">
       <div class="vuln-head" onclick="toggleVuln(${i})">
         <div class="vuln-head-l">
