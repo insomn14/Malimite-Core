@@ -2,6 +2,7 @@
 service. The runner never sees the phone directly: it asks the web's bridge API (runner token) to send commands to
 an agent and to open a 127.0.0.1 tunnel to the agent's frida-server. See docs/dynamic-analysis/AGENT_BRIDGE.md.
 """
+import base64
 import json
 import re
 import logging
@@ -12,7 +13,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from .android import UNKNOWN, frida_client_version, frida_run
+from .android import UNKNOWN, ca_der, frida_client_version, frida_run
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -22,17 +23,21 @@ BRIDGE = "/api/v1/dynamic/bridge/agents"
 CONSENT_TIMEOUT = 120   # seconds the phone shows the Allow / Deny prompt (the protocol's maximum)
 CMD_TIMEOUT = 60
 INSTALL_TIMEOUT = 600   # the agent downloads the APK and installs it as root
-NO_TRAFFIC = "Traffic capture through Malimite Agent without a runner is not available yet"
+NO_ROOT = "Traffic capture over the bridge needs root on the phone"
+SOCKS_TARGET = "socks"
 # What failed, for the user: "<phrase>: <the agent's error>".
 _FAILED = {"consent": "The session was not allowed on the phone",
            "install": "Malimite Agent could not install the app",
            "frida_start": "Malimite Agent could not start frida-server",
            "force_stop": "Malimite Agent could not stop the app",
-           "app_uid": "Malimite Agent could not read the app's uid"}
+           "app_uid": "Malimite Agent could not read the app's uid",
+           "redirect_start": "Malimite Agent could not redirect the app's traffic",
+           "system_ca_install": "Malimite Agent could not install the proxy CA as a system CA"}
 
 
 class AgentBridgeBackend(Backend):
     device_poll_s = 3.0  # phones connect and drop off the bridge at any time
+    traffic_needs_socks = True  # the agent's root redirect hands every TCP connection of the app to SOCKS5
     def __init__(self, web_url: str, token: str, api_key: str = "", java_bridge: Path | None = None):
         self._web = web_url.rstrip("/")
         self._token = token
@@ -42,6 +47,7 @@ class AgentBridgeBackend(Backend):
         self._sessions: dict[str, tuple[str, str]] = {}   # serial -> (session_id, package) of the last prepare
         self._frida: dict[str, dict[str, Any]] = {}       # serial -> frida_start answer {port, version}
         self._tunnels: dict[str, int] = {}                # serial -> local port of its open tunnel
+        self._traffic: dict[str, str] = {}                # serial -> session_id whose capture setup_traffic began
 
     # ── bridge API ─────────────────────────────────────────────────────────────
 
@@ -107,14 +113,19 @@ class AgentBridgeBackend(Backend):
 
     def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
         start = start or {}
-        if (start.get("traffic") or {}).get("enabled"):
-            raise RuntimeError(NO_TRAFFIC)  # before the phone asks its owner, not after the install
         session_id = str(start.get("session_id") or "")
         web_apk = str(start.get("apk_path") or "")
         if not session_id or not web_apk:
             raise RuntimeError("the start command has no session id or APK path for Malimite Agent")
+        traffic = start.get("traffic") or {}
+        capture = ""
+        if traffic.get("enabled"):
+            if not self._agent_root(serial):  # before the phone asks its owner, not after the install
+                raise RuntimeError(NO_ROOT)
+            capture = (" The app's network traffic will be captured"
+                       + (" and the proxy CA installed as a system CA." if traffic.get("system_ca") else "."))
         probes = ", ".join(str(p.get("id")) for p in start.get("probes") or [] if isinstance(p, dict))
-        summary = f"Dynamic analysis of {package}. Probes: {probes or 'none'}. Server: {self._web}"[:500]
+        summary = f"Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture} Server: {self._web}"[:500]
         self._cmd(serial, "consent", {"session_id": session_id, "package": package, "summary": summary,
                                       "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
         with self._lock:
@@ -187,11 +198,54 @@ class AgentBridgeBackend(Backend):
             except Exception as exc:
                 log.warning("stopping %s on %s failed: %s", package, serial, exc)
 
-    # ── traffic: phase 2 ───────────────────────────────────────────────────────
+    def _agent_root(self, serial: str) -> bool:
+        """Whether the agent's last status says su works for it (the bridge listing carries that status)."""
+        agent_id = serial[len(SERIAL_PREFIX):]
+        for a in self._http("GET", BRIDGE) or []:
+            if isinstance(a, dict) and a.get("agent_id") == agent_id:
+                return isinstance(a.get("status"), dict) and a["status"].get("root") is True
+        raise RuntimeError("Malimite Agent is not connected to the server (is Sessions from this server on in the app?)")
+
+    # ── traffic: root redirect into the proxy's SOCKS5 listener (AGENT_BRIDGE.md section 7) ──
 
     def setup_traffic(self, serial: str, port: int, ca_pem: Path, system_ca: bool,
                       package: str | None = None, socks_port: int | None = None) -> list[str]:
-        raise RuntimeError(NO_TRAFFIC)
+        with self._lock:
+            session_id, prepared = self._sessions.get(serial, ("", ""))
+        package = package or prepared
+        if socks_port is None or not package or not session_id:
+            raise RuntimeError("traffic capture over the bridge needs the proxy's SOCKS5 port and a prepared session")
+        with self._lock:
+            self._traffic[serial] = session_id  # before the first step, so a half-done setup is still torn down
+        self._http("POST", self._agent_path(serial) + "/targets",
+                   {"name": SOCKS_TARGET, "port": socks_port, "session_id": session_id})
+        self._cmd(serial, "redirect_start", {"session_id": session_id, "package": package, "target": SOCKS_TARGET,
+                                             "block_quic": True})
+        notes = [f"all of {package}'s TCP is redirected to the proxy by Malimite Agent (root); other apps and VPNs "
+                 "are untouched"]
+        if system_ca:
+            name = self._cmd(serial, "system_ca_install", {
+                "session_id": session_id, "cert": base64.b64encode(ca_der(ca_pem)).decode()}).get("name")
+            notes.append(f"proxy CA installed as a system CA{f' ({name})' if name else ''} by Malimite Agent")
+        return notes
+
+    def teardown_traffic(self, serial: str) -> list[str]:
+        with self._lock:
+            session_id = self._traffic.pop(serial, None)
+        if session_id is None:
+            return []
+        steps: list[tuple[str, Callable[[], Any]]] = [
+            ("stop the traffic redirect", lambda: self._cmd(serial, "redirect_stop", {"session_id": session_id})),
+            ("remove the system CA", lambda: self._cmd(serial, "system_ca_remove", {"session_id": session_id})),
+            ("remove the SOCKS5 target", lambda: self._http("DELETE", f"{self._agent_path(serial)}/targets/"
+                                                                      f"{SOCKS_TARGET}"))]
+        failed = []
+        for label, step in steps:
+            try:
+                step()
+            except Exception as exc:  # the agent or the web may be gone; the agent cleans up when it drops anyway
+                failed.append(f"{label}: {exc}")
+        return failed
 
     def app_uid(self, serial: str, package: str) -> int | None:
         try:

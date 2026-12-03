@@ -71,6 +71,12 @@ class TrafficSessionTests(unittest.IsolatedAsyncioTestCase):
             await self.mgr.handle_command(dict(_cmd({"enabled": True, "mode": mode}), session_id=sid))
             self.assertEqual(FakeProxy.instances[-1].socks_port, want, mode)
 
+    async def test_a_socks_only_backend_gets_socks_whatever_the_mode(self):
+        self.backend.traffic_needs_socks = True
+        for sid, mode in (("s1", "proxy"), ("s2", None)):
+            await self.mgr.handle_command(dict(_cmd({"enabled": True, "mode": mode}), session_id=sid))
+            self.assertEqual(FakeProxy.instances[-1].socks_port, 18081, mode)
+
     async def test_capture_starts_proxy_then_device_and_cleans_up_on_stop(self):
         await self.mgr.handle_command(_cmd({"enabled": True, "system_ca": True}))
         await asyncio.sleep(0.05)
