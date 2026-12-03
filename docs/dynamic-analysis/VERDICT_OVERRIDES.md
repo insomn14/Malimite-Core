@@ -51,7 +51,8 @@ verdict is not NULL. Migration from v5 creates the table; nothing else changes.
 {"rule_id": "MASTG-TEST-0232", "verdict": "REFUTED", "reason": "The ECB call is in an unused SDK path."}
 ```
 
-- `rule_id`: `^[A-Z][A-Z0-9-]{2,63}$` (a `DYN-` prefix is stripped).
+- `rule_id`: `^[A-Z][A-Za-z0-9-]{2,63}$` (a `DYN-` prefix is stripped; later characters may be lower case, as in
+  `MASTG-TEST-0324b`).
 - `verdict`: one of the four, or `null` to clear.
 - `reason`: 10–500 characters, required for set and clear.
 - 201 → `{"override": {"rule_id", "verdict", "reason", "actor", "at"}, "effective": "<verdict or null>"}`.
@@ -75,7 +76,8 @@ overrides only.
  ]}
 ```
 
-`at` of a session entry is the session's `finished_at` (else `created_at`). Without `rule_id`: `{"rules": [{rule_id,
+`at` of a session entry is the session's `finished_at` (else `created_at`). A clear is an `override` entry with
+`verdict: null`. A `rule_id` that nothing decided returns `effective: null` and no entries (not 404). Without `rule_id`: `{"rules": [{rule_id,
 effective, override, sessions: <count>, last_session_verdict}]}` for every rule that has a session verdict or an
 override, for the scan's Dynamic tab.
 

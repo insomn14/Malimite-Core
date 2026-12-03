@@ -1231,7 +1231,7 @@ async def get_report(request: Request, scan_id: str):
 
 
 # Must match HtmlReporter.TEMPLATE_VERSION — bump both when the HTML layout changes.
-_HTML_REPORT_TEMPLATE_VERSION = "13"
+_HTML_REPORT_TEMPLATE_VERSION = "14"
 _HTML_REPORT_TEMPLATE_META = (
     f'<meta name="malimite-report-template" content="{_HTML_REPORT_TEMPLATE_VERSION}">'
 )

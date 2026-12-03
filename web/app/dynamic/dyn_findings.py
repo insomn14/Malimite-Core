@@ -24,6 +24,8 @@ NET_RULES = {
                       "Send secrets in a header or request body over TLS, not in the URL, which is logged by "
                       "servers, proxies and browsers."),
 }
+DISCLAIMER = ("Dynamic analysis can show that behavior occurs. A verdict other than CONFIRMED is not proof that the "
+              "behavior cannot occur.")
 _SEV_CVSS = {"CRITICAL": 9.0, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}
 
 
@@ -180,9 +182,12 @@ def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[s
                      for v in verdicts],
         "network": [{"kind": c["kind"], "severity": c["severity"], "title": c["title"], "hosts": c["hosts"],
                      "params": c["params"], "summary": c["summary"], "cwe": c["cwe"]} for c in candidates],
-        "disclaimer": "Dynamic analysis can show that behavior occurs. A verdict other than CONFIRMED is not proof "
-                      "that the behavior cannot occur.",
+        "disclaimer": DISCLAIMER,
     }
+    return save_summary(scan_dir, data)
+
+
+def save_summary(scan_dir: Path, data: dict[str, Any]) -> Path:
     path = scan_dir / "dynamic_summary.json"
     tmp = scan_dir / "dynamic_summary.json.tmp"
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")

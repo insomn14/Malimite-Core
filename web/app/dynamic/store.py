@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 5
+DYNAMIC_SCHEMA_VERSION = 6
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -106,6 +106,18 @@ CREATE TABLE IF NOT EXISTS dyn_verdicts (
   confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW')),
   occurrences_json TEXT  -- CONFIRMED only: {total, attributable, triggered, by_vuln: {id: occurrence}}
 );
+
+-- A reviewer's verdict for one rule of the scan (docs/dynamic-analysis/VERDICT_OVERRIDES.md). Append-only: a set and
+-- a clear (verdict NULL) both add a row; the rule's current override is its last row when that verdict is not NULL.
+CREATE TABLE IF NOT EXISTS dyn_verdict_overrides (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id TEXT NOT NULL,
+  verdict TEXT CHECK (verdict IN ('CONFIRMED', 'REFUTED', 'NOT_REPRODUCED', 'INCONCLUSIVE')),
+  reason TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dyn_verdict_overrides_rule ON dyn_verdict_overrides(rule_id, id);
 """
 
 

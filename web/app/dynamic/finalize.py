@@ -11,7 +11,7 @@ import aiosqlite
 
 from .. import scanner
 from ..config import settings
-from . import correlate, dyn_findings, flows, occurrences, probes, sessions
+from . import correlate, dyn_findings, flows, occurrences, overrides, probes, sessions
 from .store import ensure_dynamic_store
 
 
@@ -108,6 +108,7 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
                                                      row.get("package") or "", verdicts, titles)
     dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+    await overrides.reapply(scan_dir, detail.db_path)  # a reviewer's override wins over the new session's verdict
     report_ok = await scanner.regenerate_report(scan_id)
     # A malimite-cli.jar built before the Dynamic section existed writes a report without it, and says nothing.
     report_html = scan_dir / "report.html"

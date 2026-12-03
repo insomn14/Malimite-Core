@@ -252,7 +252,7 @@ const L = {
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
   dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -282,6 +282,8 @@ const list = a => (a && a.length) ? a.map(esc).join(", ") : "—";
 const sev = s => `<span class="sev ${esc(s)}">${pair(SEVL,s)}</span>`;
 const st = s => `<span class="st ${esc(s)}">${pair(STL,s)}</span>`;
 const vd = v => `<span class="vd ${esc(v)}">${esc(v)}</span>`;
+// A reviewer's override: "Overridden by reviewer: <verdict> (session: <session verdict or none>) — <reason>".
+const ovl = d => d && d.override ? `<div class="small"><b>${t("ovBy")}:</b> ${vd(d.override.verdict)} (${t("ovSession")}: ${d.session_verdict ? esc(d.session_verdict) : t("ovNone")}) — ${esc(d.override.reason||"")}</div>` : "";
 const kvRow = (k,v) => (v===undefined||v===null||v==="") ? "" : `<tr><td class="k">${k}</td><td>${v}</td></tr>`;
 
 /* ---------- derived data ---------- */
@@ -460,7 +462,7 @@ const details = `
         :`<p>${tx(f.remediation)}</p>`}</div>
       ${f.reviewer_note?`<div class="f-sec"><div class="h">${t("reviewerNote")}</div><p>${tx(f.reviewer_note)}</p></div>`:""}
       ${f.reference?`<div class="f-sec"><div class="h">${t("reference")}</div><p class="small">${link(f.reference)}</p></div>`:""}
-      ${f.dynamic?`<div class="f-sec"><div class="h">${t("dynamic")}</div><p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p></div>`:""}
+      ${f.dynamic?`<div class="f-sec"><div class="h">${t("dynamic")}</div><p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p>${ovl(f.dynamic)}</div>`:""}
       ${f.source==="LLM"?`<div class="note">${t("llmNote")}</div>`:""}
       ${f.source==="AI_ASSISTANT"?`<div class="note">${t("aiAssistantNote")}</div>`:""}
     </div>
@@ -481,7 +483,7 @@ const dynamicSec = DY ? `
     ${kvRow(t("reference"), (DY.session.consent||{}).scope_note ? esc(DY.session.consent.scope_note) : "")}
   </tbody></table></div>` : ""}
   ${(DY.verdicts||[]).length ? `<div class="tw"><table><thead><tr><th>${t("rule")}</th><th>${t("verdict")}</th><th>${t("reasonL")}</th></tr></thead><tbody>
-  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}${v.occurrences&&v.occurrences.attributable?`<div class="small muted">${t("occRan")} ${esc(v.occurrences.triggered)} / ${esc(v.occurrences.attributable)}</div>`:""}</td></tr>`).join("")}
+  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}${v.occurrences&&v.occurrences.attributable?`<div class="small muted">${t("occRan")} ${esc(v.occurrences.triggered)} / ${esc(v.occurrences.attributable)}</div>`:""}${ovl(v)}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
   ${(DY.network||[]).length ? `<h3>${t("netObs")}</h3><div class="tw"><table><thead><tr><th>${t("level")}</th><th>${t("title")}</th><th>${t("detail")}</th></tr></thead><tbody>
   ${DY.network.map(c=>`<tr><td>${sev(c.severity)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.summary)}</td></tr>`).join("")}

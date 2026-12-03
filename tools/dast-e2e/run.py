@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 PACKAGE = "io.malimite.lab.crypto"
-REPORT_TEMPLATE = "13"
+REPORT_TEMPLATE = "14"
 PROBES = ["android.crypto.cipher-trace", "android.detect.root-frida", "android.storage.prefs-write",
           "android.storage.file-write", "android.webview.load"]
 

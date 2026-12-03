@@ -13,9 +13,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agent_hub, agents, flows, probes, qr, runners, sessions
+from . import agent_hub, agents, flows, overrides, probes, qr, runners, sessions
 from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, ProbeOut,
-                     RunnerTokenIn, RunnerTokenOut, SessionCreate)
+                     RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
+                     validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -363,6 +364,40 @@ async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     return [{"rule_id": r["rule_id"], "verdict": r["verdict"], "reason": r["reason"], "confidence": r["confidence"],
              "evidence": json.loads(r["evidence_refs_json"] or "[]"),
              "occurrences": json.loads(r["occurrences_json"]) if r["occurrences_json"] else None} for r in rows]
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/overrides", status_code=201)
+async def set_override(scan_id: str, body: VerdictOverrideIn) -> dict[str, Any]:
+    """Set (verdict) or clear (verdict null) the reviewer's verdict for one rule. Triage is not changed."""
+    _gate()
+    try:
+        return await overrides.set_override(scan_id, body.rule_id, body.verdict, body.reason, actor="api-key")
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/overrides")
+async def list_overrides(scan_id: str) -> list[dict[str, Any]]:
+    _gate()
+    try:
+        return await overrides.list_current(scan_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/history")
+async def verdict_history(scan_id: str, rule_id: str | None = Query(None, max_length=80)) -> dict[str, Any]:
+    """One rule's session verdicts and overrides, newest first; without rule_id, a line per rule."""
+    _gate()
+    if rule_id is not None:
+        try:
+            rule_id = validate_rule_id(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await overrides.history(scan_id, rule_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
 
 
 # ── Malimite Agent (Android app) ───────────────────────────────────────────────
