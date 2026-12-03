@@ -485,3 +485,24 @@ class BridgeRunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunnerWebContractTests(unittest.TestCase):
+    """The bridge runner and the web are tested against fakes of each other; this pins the shared vocabulary."""
+
+    def test_every_op_the_runner_sends_over_cmd_is_accepted_by_the_web(self):
+        import re
+        import typing
+        from pathlib import Path
+        from web.app.dynamic.agent_hub import CmdIn
+        src = (Path(__file__).resolve().parents[2] / "runner/malimite_runner/backends/agent.py").read_text()
+        sent = set(re.findall(r'self\._cmd\(serial, "([a-z_]+)"', src))
+        self.assertTrue({"consent", "redirect_start", "system_ca_install"} <= sent, sent)
+        allowed = set(typing.get_args(CmdIn.model_fields["op"].annotation))
+        self.assertEqual(sent - allowed, set())
+
+    def test_a_system_ca_fits_in_the_cmd_args_limit(self):
+        import base64
+        import json
+        cert = base64.b64encode(b"\x30" * 8192).decode()  # the agent's own limit: 8 KiB of DER
+        self.assertLessEqual(len(json.dumps({"session_id": "s" * 32, "cert": cert})), 16384)
