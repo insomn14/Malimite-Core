@@ -1,7 +1,8 @@
 """Entry point: python -m malimite_runner   (or the malimite-runner console script).
 
 Environment (see config.py): MALIMITE_RUNNER_TOKEN, MALIMITE_WEB_URL, MALIMITE_FRIDA_SERVER,
-MALIMITE_ADB_CONNECT, MALIMITE_API_KEY, MALIMITE_RUNNER_LABEL, MALIMITE_ADB, MALIMITE_RUNNER_WORKDIR.
+MALIMITE_ADB_CONNECT, MALIMITE_API_KEY, MALIMITE_RUNNER_LABEL, MALIMITE_ADB, MALIMITE_RUNNER_WORKDIR, MALIMITE_BACKEND
+(android, the default, or agent: phones reached through the web's Malimite Agent bridge).
 Add --fake FIXTURE to replay a recorded event file instead of driving a device (no Frida needed).
 """
 import argparse
@@ -18,6 +19,10 @@ def _backend(args, cfg) -> Backend:
     if args.fake:
         from .backends.fake import FakeBackend
         return FakeBackend(Path(args.fake), delay_s=args.fake_delay)
+    if cfg.backend == "agent":
+        from .backends.agent import AgentBridgeBackend
+        return AgentBridgeBackend(cfg.web_url, cfg.token, api_key=cfg.api_key,
+                                  java_bridge=Path(cfg.java_bridge) if cfg.java_bridge else None)
     from .backends.android import AndroidBackend
     return AndroidBackend(adb=cfg.adb, frida_server=cfg.frida_server, adb_connect=cfg.adb_connect,
                           external_port=cfg.frida_port,

@@ -46,7 +46,7 @@ class FakeBackend(Backend):
                  "frida_server_binary": None, "frida_server_binary_error": None,
                  "agent_version": None, "agent_modes": None}]
 
-    def prepare(self, serial: str, apk_path: str, package: str) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
 
     def setup_traffic(self, serial, port, ca_pem, system_ca, package=None, socks_port=None):

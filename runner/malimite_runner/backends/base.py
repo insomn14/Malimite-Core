@@ -48,8 +48,10 @@ class Backend(ABC):
         """Devices this backend can drive: {serial, label, platform}."""
 
     @abstractmethod
-    def prepare(self, serial: str, apk_path: str, package: str) -> None:
-        """Install the APK and make the device ready for instrumentation. Raises RuntimeError."""
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+        """Install the APK and make the device ready for instrumentation. Raises RuntimeError.
+        `start` is the web's start command (session_id, apk_path on the web, probes, traffic), for a backend
+        that installs through the web rather than from the downloaded file."""
 
     @abstractmethod
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
