@@ -2,6 +2,7 @@
 recorded events through runner/malimite_runner's FakeBackend. Covers the consent gate, scope lock,
 runner-offline handling, ownership of events, state transitions, SSE resume, and startup recovery."""
 import json
+import time
 import sys
 import tempfile
 import unittest
@@ -119,6 +120,28 @@ class RunnerTokenAndSocketTests(DynamicSessionTestCase):
             # An older runner sends no preflight info: the fields are present and None.
             self.assertIsNone(devices[0]["frida_server"])
             self.assertIsNone(devices[0]["frida_match"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_a_devices_message_replaces_the_runners_device_list(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            ws.send_json({"type": "devices", "devices": [{"serial": "agent:a-1", "label": "Xiaomi", "platform": "android"},
+                                                         "junk"]})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})  # the handler runs in order; this waits for the first
+            for _ in range(50):
+                ids = [d["device_id"] for d in self.client.get("/api/v1/dynamic/devices").json()]
+                if ids == [f"{runner_id}:agent:a-1"]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(ids, [f"{runner_id}:agent:a-1"])
+            ws.send_json({"type": "devices", "devices": []})
+            for _ in range(50):
+                if not self.client.get("/api/v1/dynamic/devices").json():
+                    break
+                time.sleep(0.02)
+            self.assertEqual(self.client.get("/api/v1/dynamic/devices").json(), [])
         finally:
             cm.__exit__(None, None, None)
 

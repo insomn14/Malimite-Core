@@ -336,14 +336,22 @@ async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool)
 
 # ── runner messages ────────────────────────────────────────────────────────────
 
+def _runner_devices(conn: runners.RunnerConn, devices: Any) -> list[dict[str, Any]]:
+    return [dict(d, device_id=f"{conn.runner_id}:{d.get('serial') or d.get('device_id')}",
+                 runner_id=conn.runner_id, label=d.get("label") or "device",
+                 platform=d.get("platform") or "android", serial=d.get("serial") or "")
+            for d in (devices if isinstance(devices, list) else []) if isinstance(d, dict)]
+
+
 async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -> None:
     kind = msg.get("type")
     conn.last_seen = time.time()
+    if kind == "devices":
+        # A runner whose devices come and go (the agent bridge) sends the new list; the web keeps no other state.
+        conn.devices = _runner_devices(conn, msg.get("devices"))
+        return
     if kind == "hello":
-        conn.devices = [dict(d, device_id=f"{conn.runner_id}:{d.get('serial') or d.get('device_id')}",
-                             runner_id=conn.runner_id, label=d.get("label") or "device",
-                             platform=d.get("platform") or "android", serial=d.get("serial") or "")
-                        for d in msg.get("devices") or []]
+        conn.devices = _runner_devices(conn, msg.get("devices"))
         reported = [str(s) for s in msg.get("active_sessions") or []]
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]

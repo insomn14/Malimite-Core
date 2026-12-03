@@ -19,6 +19,7 @@ class Config:
     heartbeat_s: float = 15.0
     mitmdump: str = "mitmdump"   # traffic capture (D2); not bundled
     traffic_mode: str = "proxy"  # "tunnel": all of the app's TCP through Malimite Agent's packet tunnel
+    backend: str = "android"     # "agent": phones reached through the web's Malimite Agent bridge (AGENT_BRIDGE.md)
 
     @property
     def ws_url(self) -> str:
@@ -49,6 +50,13 @@ def _traffic_mode(raw: str) -> str:
     return mode
 
 
+def _backend(raw: str) -> str:
+    name = raw.strip().lower() or "android"
+    if name not in ("android", "agent"):
+        raise SystemExit(f"MALIMITE_BACKEND must be android or agent, got {raw!r}")
+    return name
+
+
 def from_env(env: dict[str, str] | None = None) -> Config:
     env = dict(os.environ if env is None else env)
     token = env.get("MALIMITE_RUNNER_TOKEN", "")
@@ -68,4 +76,5 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
         mitmdump=env.get("MALIMITE_MITMDUMP", "mitmdump"),
         traffic_mode=_traffic_mode(env.get("MALIMITE_TRAFFIC_MODE", "")),
+        backend=_backend(env.get("MALIMITE_BACKEND", "")),
     )

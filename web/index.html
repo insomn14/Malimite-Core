@@ -4312,9 +4312,10 @@ async function tabDynamic(el, id, detail) {
     Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const [devices, probes, sessions, findings] = await Promise.all([
+  const [devices, probes, sessions, findings, agents] = await Promise.all([
     api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`),
-    api(`/scans/${id}/vulnerabilities`).catch(() => [])]);   // only feeds the plan; a scan without findings still launches
+    api(`/scans/${id}/vulnerabilities`).catch(() => []),   // only feeds the plan; a scan without findings still launches
+    api('/dynamic/agents').catch(() => [])]);              // only explains a missing device
   dynView.probes = probes;
   dynLaunch.package = detail.bundle_id || '';
   dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
@@ -4322,7 +4323,7 @@ async function tabDynamic(el, id, detail) {
   dynLaunch.titles = new Map(findings.map(f => [dynBaseRule(f.rule_id), f.title]));
   const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
   dynView.prefill = null;
-  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre);
+  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents);
   dynPlanUpdate(id);
   if (pre) {
     document.getElementById('dyn-launch')?.scrollIntoView({block: 'start'});
@@ -4350,7 +4351,7 @@ function dynPresetProbes(key, probes) {
   return null;   // custom: keep what is ticked
 }
 
-function dynHtml(id, devices, probes, sessions, detail, pre = null) {
+function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = []) {
   dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
   const firstReady = devices.find(d => !d.busy_session_id)?.device_id;
   const deviceCards = devices.map(d => `
@@ -4387,7 +4388,17 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
         <td class="muted">${esc(dynTime(s.created_at ? s.created_at * 1000 : 0))}</td>
       </tr>`).join('')
     : '<tr><td colspan="6" class="muted">No sessions yet.</td></tr>';
-  const noRunner = !devices.length ? `
+  const bridged = agents.filter(a => a.bridge);
+  const noRunner = !devices.length && agents.length ? `
+    <div class="alert alert-info">
+      No device is connected, but ${agents.length === 1 ? 'a device is' : `${agents.length} devices are`} paired with Malimite Agent.
+      ${bridged.length
+        ? 'The agent is connected, but this server\'s bridge runner is not. Check <span class="mono">agent-bridge.log</span> next to the scan directory.'
+        : 'Sessions through the agent need two things: <strong>Sessions from this server</strong> switched on in the app, and <span class="mono">DYNAMIC_AGENT_BRIDGE=1</span> in web/.env on this server (then restart it).'}
+      Or start a runner on the machine that has the device.
+      <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
+      <div id="dyn-token"></div>
+    </div>` : !devices.length ? `
     <div class="alert alert-info">
       No device is connected. Start a runner on the machine that has the device. The runner connects out to this server.
       <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
@@ -4889,6 +4900,13 @@ function dyngPreflightHtml(d) {
     <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
 }
 
+// The agent's bridge socket (AGENT_BRIDGE.md): while it is up, the server's bridge runner offers the phone as a device.
+function dyngBridgeCell(b) {
+  if (!b) return '<span class="muted">Not connected</span>';
+  if (!b.sessions_enabled) return '<span class="dyng-warn">Connected (sessions off)</span>';
+  return `Connected (sessions on)${b.root ? '' : '<div class="dyng-warn">Root not granted</div>'}${b.runner ? '' : '<div class="muted">bridge runner not running</div>'}`;
+}
+
 // Malimite Agent (the malimite-android app). Paired agents report their VPN and CA state; a runner uses the agent
 // on the same device to route only the app under test to its proxy.
 function dyngAgentsHtml(agents) {
@@ -4903,13 +4921,14 @@ function dyngAgentsHtml(agents) {
       <td>${vpn.active ? `On for <span class="mono">${esc(vpn.package || '')}</span><div class="muted">${vpn.mode === 'tunnel' ? 'all traffic (tunnel)' : 'HTTP via proxy setting'}</div>` : vpn.error ? `<span class="dyng-warn">${esc(vpn.error)}</span>` : 'Off'}${(st.modes || []).includes('tunnel') ? '' : '<div class="muted">no tunnel mode</div>'}</td>
       <td>${fr ? `<span class="mono">${esc(fr.version)}</span>${fr.running ? ' · running' : ''}<div class="muted">${esc(fr.source || '')}${fr.port && fr.port !== 27042 ? ' · port ' + esc(String(fr.port)) : ''}</div>` : '<span class="muted">None yet</span>'}</td>
       <td>${ca.trust ? `Trusted (${esc(ca.trust)})` : ca.present ? '<span class="dyng-warn">Received, not trusted</span>' : '<span class="muted">Not received yet</span>'}</td>
+      <td>${dyngBridgeCell(a.bridge)}</td>
       <td>${esc(ago(a.last_seen))}</td>
       <td><button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(a.agent_id)}')">Unpair</button></td>
     </tr>`;
   }).join('');
   return `<h3 style="margin:1.25rem 0 0">Paired agents</h3>
     <div class="dyn-table-wrap" style="margin-top:.5rem"><table class="dyn-table" id="dyng-agents">
-      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>frida-server</th><th>Proxy CA</th><th>Last seen</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>frida-server</th><th>Proxy CA</th><th>Sessions</th><th>Last seen</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
 }
 

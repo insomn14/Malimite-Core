@@ -13,7 +13,7 @@ import uvicorn
 
 from web.app import main
 from web.app.config import settings
-from web.app.dynamic import runners
+from web.app.dynamic import agent_hub, agents, runners
 from web.tests.test_ui_vulnerabilities import BROWSER, SCAN, _free_port, _scan
 
 
@@ -68,6 +68,17 @@ class DynamicPageTests(unittest.TestCase):
             cls.live = _render(port, root / "chrome-live", "dynamic/devices")
         finally:
             runners.reset_live()
+        # A paired agent: first with no bridge socket, then connected over the bridge with sessions on.
+        agent_id, _ = agents.redeem(agents.create_pairing(["http://x"])["code"], {"model": "Pixel 7"})
+        cls.agent_launcher = _render(port, root / "chrome-agent-launcher", f"scan/{SCAN}/dynamic")
+        conn = agent_hub.AgentConn(agent_id, None, "http://x")
+        conn.status, conn.sessions_enabled, conn.root = {}, True, True
+        agent_hub._live[agent_id] = conn
+        try:
+            cls.agent_devices = _render(port, root / "chrome-agent-devices", "dynamic/devices")
+        finally:
+            agent_hub.reset()
+            agents.reset()
 
     @classmethod
     def tearDownClass(cls):
@@ -95,6 +106,12 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
         self.assertIn("No device is connected", self.devices)
         self.assertIn("Create runner token", self.devices)
+
+    def test_paired_agent_without_a_device_explains_the_bridge(self):
+        self.assertIn("Sessions from this server", self.agent_launcher)
+        self.assertIn("DYNAMIC_AGENT_BRIDGE=1", self.agent_launcher)
+        table = re.search(r'<table [^>]*id="dyng-agents".*?</table>', self.agent_devices, re.S).group(0)
+        self.assertIn("Connected (sessions on)", table)
 
     def test_devices_table_shows_reported_preflight_columns(self):
         table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.live, re.S).group(0)

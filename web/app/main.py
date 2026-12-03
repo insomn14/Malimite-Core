@@ -25,7 +25,7 @@ from .agent import anthropic_oauth, llm_config, loop as agent_loop, ondemand, ru
 from .agent.llm import PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, LlmError, resolve_llm
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
-from .dynamic import routes as dynamic_routes, sessions as dynamic_sessions
+from .dynamic import agent_hub, routes as dynamic_routes, sessions as dynamic_sessions
 from .models import ScanDetail, ScanMeta
 
 _ACCEPTED_EXTENSIONS = (".ipa", ".apk", ".xapk")   # .xapk = split-APK bundle, merged into one APK by the CLI
@@ -71,9 +71,16 @@ async def _lifespan(_: FastAPI):
         if aborted:
             log.warning("dynamic: marked %d session(s) aborted: the web service restarted during them", aborted)
     retention_task = asyncio.create_task(_retention_loop())
+    bridge_task = agent_hub.start_bridge()  # None unless DYNAMIC_AGENT_BRIDGE is on
     try:
         yield
     finally:
+        if bridge_task is not None:
+            bridge_task.cancel()
+            try:
+                await bridge_task
+            except asyncio.CancelledError:
+                pass
         retention_task.cancel()
         try:
             await retention_task
@@ -103,6 +110,8 @@ app.include_router(dynamic_routes.scan_router, dependencies=[Depends(_check_auth
 # The runner socket authenticates with its own token (dynamic/runners.py), not the API key.
 app.include_router(dynamic_routes.ws_router)
 app.include_router(dynamic_routes.agent_router)
+# The agent bridge: the agent socket and APK download take the agent token, the bridge API the bridge runner's token.
+app.include_router(agent_hub.router)
 
 
 # ── UI ────────────────────────────────────────────────────────────────────────

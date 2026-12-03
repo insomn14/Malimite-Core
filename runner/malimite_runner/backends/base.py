@@ -43,13 +43,18 @@ class RunHandle(ABC):
 
 
 class Backend(ABC):
+    # Seconds between device re-listings sent to the web while connected, or None to list only on connect. A backend
+    # whose devices come and go on their own (the agent bridge) sets it; adb listing is too slow to repeat often.
+    device_poll_s: float | None = None
     @abstractmethod
     def list_devices(self) -> list[dict[str, Any]]:
         """Devices this backend can drive: {serial, label, platform}."""
 
     @abstractmethod
-    def prepare(self, serial: str, apk_path: str, package: str) -> None:
-        """Install the APK and make the device ready for instrumentation. Raises RuntimeError."""
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+        """Install the APK and make the device ready for instrumentation. Raises RuntimeError.
+        `start` is the web's start command (session_id, apk_path on the web, probes, traffic), for a backend
+        that installs through the web rather than from the downloaded file."""
 
     @abstractmethod
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
