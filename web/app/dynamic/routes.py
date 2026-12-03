@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agents, flows, probes, qr, runners, sessions
+from . import agent_hub, agents, flows, probes, qr, runners, sessions
 from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, ProbeOut,
                      RunnerTokenIn, RunnerTokenOut, SessionCreate)
 
@@ -382,7 +382,7 @@ async def create_agent_pairing(body: AgentPairingIn) -> dict[str, Any]:
 @router.get("/agents")
 async def list_agents() -> list[dict[str, Any]]:
     _gate()
-    return agents.list_agents()
+    return [dict(a, bridge=agent_hub.bridge_state(a["agent_id"])) for a in agents.list_agents()]
 
 
 @router.delete("/agents/{agent_id}", status_code=204)
@@ -390,6 +390,7 @@ async def delete_agent(agent_id: str) -> None:
     _gate()
     if not agents.remove(agent_id):
         raise HTTPException(status_code=404, detail="agent not found")
+    await agent_hub.disconnect(agent_id)
 
 
 @agent_router.post("/pair")
@@ -419,3 +420,4 @@ async def agent_unpair(authorization: str = Header("")) -> None:
     if agent_id is None:
         raise HTTPException(status_code=401, detail="unknown agent token")
     agents.remove(agent_id)
+    await agent_hub.disconnect(agent_id)

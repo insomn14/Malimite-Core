@@ -67,6 +67,17 @@ class Settings(BaseSettings):
     dynamic_runners_path: str = str(Path.home() / ".malimite" / "dynamic-runners.json")
     # How long the runner may fetch a scan's APK after a session start is sent.
     dynamic_apk_token_ttl_s: int = 600
+    # Agent bridge (docs/dynamic-analysis/AGENT_BRIDGE.md): sessions on a paired Malimite Agent without a runner next
+    # to the phone. On, the web starts `<python> -m malimite_runner` (MALIMITE_BACKEND=agent) from the repo's runner/
+    # directory and restarts it if it exits. Off by default.
+    dynamic_agent_bridge: bool = False
+    # A Python with the `frida` module whose version matches the agents' frida-server. Empty: the web's own Python.
+    dynamic_agent_bridge_python: str = ""
+    # Frida 17 Java bridge bundle, passed to the bridge runner as MALIMITE_JAVA_BRIDGE.
+    dynamic_agent_bridge_java_bridge: str = ""
+    # Where the bridge runner reaches this server. Empty: http://127.0.0.1:<PORT>, which assumes uvicorn listens on
+    # loopback (HOST 127.0.0.1 or 0.0.0.0) at the same PORT this file sets (web/run.sh and the Dockerfile read it).
+    dynamic_agent_bridge_web_url: str = ""
 
     # AI Assistant (chat agent)
     chat_max_turns: int = 20

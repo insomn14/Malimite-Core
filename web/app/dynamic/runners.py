@@ -48,17 +48,23 @@ def _write_tokens(data: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def create_runner_token(label: str) -> tuple[str, str]:
-    """Returns (runner_id, token). The token is not recoverable afterwards."""
+def create_runner_token(label: str, bridge: bool = False) -> tuple[str, str]:
+    """Returns (runner_id, token). The token is not recoverable afterwards.
+
+    bridge=True is the web's own agent bridge runner (agent_hub.py): it gets a new token on every start, so the
+    previous bridge record is revoked in the same write."""
     runner_id = "r-" + uuid.uuid4().hex[:12]
     token = secrets.token_urlsafe(32)
     with _lock:
         data = _read_tokens()
+        if bridge:
+            data["runners"] = [r for r in data["runners"] if not r.get("bridge")]
         data["runners"].append({
             "runner_id": runner_id,
             "label": label,
             "token_sha256": _digest(token),
             "created_at": int(time.time()),
+            **({"bridge": True} if bridge else {}),
         })
         _write_tokens(data)
     return runner_id, token

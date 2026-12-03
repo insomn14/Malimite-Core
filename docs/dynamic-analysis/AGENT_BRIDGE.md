@@ -82,6 +82,7 @@ this purpose on each start (the previous bridge token is revoked), label `Malimi
 |---|---|---|
 | `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | A Python with the `frida` module whose version matches the agents' frida-server |
 | `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle |
+| `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
 
 The web restarts the child if it exits (at most once a minute) and stops it on shutdown. Its log goes to
 `<scan_dir>/../agent-bridge.log`.
