@@ -32,6 +32,7 @@ _FAILED = {"consent": "The session was not allowed on the phone",
 
 
 class AgentBridgeBackend(Backend):
+    device_poll_s = 3.0  # phones connect and drop off the bridge at any time
     def __init__(self, web_url: str, token: str, api_key: str = "", java_bridge: Path | None = None):
         self._web = web_url.rstrip("/")
         self._token = token

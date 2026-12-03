@@ -88,6 +88,7 @@ Every message is a JSON object with a `type` field.
 | runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`, and the optional preflight fields below), `active_sessions[]` |
 | web to runner | `hello_ack` | `accepted`, `server_version`, `min_schema_version`, `stop_sessions[]` (sessions the web no longer considers active; the runner stops them) |
 | runner to web | `heartbeat` | `ts_ms`. Every 15 seconds. |
+| runner to web | `devices` | `devices[]`, as in `hello`: the whole new list. Sent by a runner whose devices come and go (the agent bridge, every 3 s when it changed); replaces the list from `hello`. |
 | runner to web | `event` | `event`: one envelope from section 1, with `seq` numbered per session by the runner |
 | web to runner | `ack` | `session_id`, `seq`. Sent for each stored event. The runner keeps an event until it is acked. |
 | runner to web | `session_state` | `session_id`, `state`, `error` (optional) |

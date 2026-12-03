@@ -61,6 +61,7 @@ class RunnerClient:
 
             sender = asyncio.create_task(self._sender(ws, out))
             beat = asyncio.create_task(self._heartbeat(ws))
+            poll = asyncio.create_task(self._poll_devices(manager, devices, enqueue))
             try:
                 async for raw in ws:
                     msg = json.loads(raw)
@@ -72,6 +73,7 @@ class RunnerClient:
             finally:
                 sender.cancel()
                 beat.cancel()
+                poll.cancel()
 
     async def _sender(self, ws, out: asyncio.Queue) -> None:
         while True:
@@ -79,6 +81,22 @@ class RunnerClient:
             if msg is None:
                 return
             await ws.send(json.dumps(msg))
+
+    async def _poll_devices(self, manager, last: list[dict[str, Any]], enqueue) -> None:
+        """Send `devices` whenever the backend's list changes (only for backends with device_poll_s)."""
+        interval = getattr(self._backend, "device_poll_s", None)
+        if not interval:
+            return
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                now = await asyncio.to_thread(manager.devices)
+            except Exception as exc:  # a failed listing must not drop the connection
+                log.warning("listing devices failed: %s", exc)
+                continue
+            if now != last:
+                last = now
+                enqueue({"type": "devices", "devices": now})
 
     async def _heartbeat(self, ws) -> None:
         import time
