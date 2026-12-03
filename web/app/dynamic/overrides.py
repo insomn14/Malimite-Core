@@ -4,6 +4,7 @@ An override is a row in dyn_verdict_overrides, append-only: setting and clearing
 scan shows as the rule's verdict (DynVerdict on its rows, dynamic_summary.json, the report and SARIF). It never
 changes triage, and never the session's own verdict in dyn_verdicts: that stays next to it as `session_verdict`.
 """
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -19,6 +20,16 @@ from .sessions import Conflict, NotFound
 from .store import dynamic_db_path, ensure_dynamic_store
 
 
+_locks: dict[str, asyncio.Lock] = {}
+
+
+def scan_lock(scan_id: str) -> asyncio.Lock:
+    """Finalize and override both rewrite a scan's rows, its summary and its report. One at a time per scan, or a
+    finalize can write an old ref back over a new override (or the reverse) and the two report writes can land in
+    either order."""
+    return _locks.setdefault(scan_id, asyncio.Lock())
+
+
 def _scan(scan_id: str):
     detail = scanner.get_scan_detail(scan_id)
     if detail is None:
@@ -27,15 +38,20 @@ def _scan(scan_id: str):
 
 
 async def _query(scan_dir: Path, sql: str, args: tuple = ()) -> list[dict[str, Any]]:
-    """Rows from dynamic.sqlite, or [] for a scan that never used dynamic analysis. An older store is migrated
-    first, so the overrides table exists."""
+    """Rows from dynamic.sqlite, or [] for a scan that never used dynamic analysis. Reads never migrate (that takes
+    the write lock while events stream in): a store from before v6 has no overrides table yet, which reads as none.
+    Finalize and set_override migrate it."""
     if not dynamic_db_path(scan_dir).exists():
         return []
-    await ensure_dynamic_store(scan_dir)
     async with aiosqlite.connect(dynamic_db_path(scan_dir)) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(sql, args) as cur:
-            return [dict(r) for r in await cur.fetchall()]
+        try:
+            async with db.execute(sql, args) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        except aiosqlite.OperationalError as exc:
+            if "no such table" in str(exc) or "no such column" in str(exc):
+                return []
+            raise
 
 
 def _ov(row: dict[str, Any]) -> dict[str, Any]:
@@ -66,6 +82,7 @@ async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None
     n = 0
     async with aiosqlite.connect(db_path) as db:
         await _ensure_triage_columns(db)
+        await db.execute("BEGIN IMMEDIATE")  # read and rewrite each ref in one transaction
         async with db.execute("SELECT id, DynVerdict, DynEvidenceRef FROM Vulnerabilities WHERE RuleId IN (?, ?)",
                               (rule_id, "DYN-" + rule_id)) as cur:
             rows = await cur.fetchall()
@@ -83,10 +100,12 @@ async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None
     return n
 
 
-def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]]) -> None:
+def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_session: dict[str, str]) -> None:
     """dynamic_summary.json: each verdict entry's `verdict` becomes the effective one, next to `session_verdict` and
-    `override` (or null). A rule only a reviewer decided is listed with session_verdict null. Without a summary
-    and without overrides there is nothing to write."""
+    `override` (or null), and verdict_counts counts the effective verdicts. The summary holds the last finalized
+    session's rules; an overridden rule outside it takes its session_verdict from the latest session that decided it
+    (`by_session`), and null only when no session ever did. Without a summary and without overrides there is
+    nothing to write."""
     path = scan_dir / "dynamic_summary.json"
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -102,10 +121,15 @@ def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]]) -> None:
             continue  # was listed only for an override that is now cleared
         out.append(dict(v, verdict=ov["verdict"] if ov else sv, session_verdict=sv, override=ov))
     seen = {v["rule_id"] for v in out}
-    out += [{"rule_id": rule, "verdict": ov["verdict"], "session_verdict": None, "confidence": "", "probe_id": None,
-             "evidence_events": [], "reason": "", "occurrences": None, "override": ov}
+    out += [{"rule_id": rule, "verdict": ov["verdict"], "session_verdict": by_session.get(rule), "confidence": "",
+             "probe_id": None, "evidence_events": [], "reason": "", "occurrences": None, "override": ov}
             for rule, ov in sorted(overrides.items()) if rule not in seen]
     data["verdicts"] = out
+    counts = {"CONFIRMED": 0, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0}
+    for v in out:
+        if v["verdict"] in counts:
+            counts[v["verdict"]] += 1
+    data["verdict_counts"] = counts  # the report's headline must agree with its table
     dyn_findings.save_summary(scan_dir, data)
 
 
@@ -114,13 +138,18 @@ async def reapply(scan_dir: Path, db_path: str) -> None:
     overrides = await current(scan_dir)
     for rule_id, ov in overrides.items():
         await stamp_rows(db_path, rule_id, ov)
-    stamp_summary(scan_dir, overrides)
+    stamp_summary(scan_dir, overrides, await session_verdicts(scan_dir))
 
 
 async def set_override(scan_id: str, rule_id: str, verdict: str | None, reason: str, actor: str) -> dict[str, Any]:
     detail, scan_dir = _scan(scan_id)
     if not detail.db_path:
         raise Conflict("The scan database is not available.")
+    async with scan_lock(scan_id):
+        return await _set_locked(scan_id, detail, scan_dir, rule_id, verdict, reason, actor)
+
+
+async def _set_locked(scan_id, detail, scan_dir, rule_id, verdict, reason, actor) -> dict[str, Any]:
     await ensure_dynamic_store(scan_dir)
     by_session = await session_verdicts(scan_dir)
     if rule_id not in by_session:
@@ -129,8 +158,7 @@ async def set_override(scan_id: str, rule_id: str, verdict: str | None, reason: 
                                   (rule_id, "DYN-" + rule_id)) as cur:
                 if await cur.fetchone() is None:
                     raise NotFound("This scan has no finding and no session verdict for that rule.")
-    overrides = await current(scan_dir)
-    if verdict is None and rule_id not in overrides:
+    if verdict is None and rule_id not in await current(scan_dir):
         raise Conflict("This rule has no override to clear.")
     now = int(time.time())
     async with aiosqlite.connect(dynamic_db_path(scan_dir)) as db:
@@ -138,12 +166,9 @@ async def set_override(scan_id: str, rule_id: str, verdict: str | None, reason: 
                          "VALUES (?, ?, ?, ?, ?)", (rule_id, verdict, reason, actor, now))
         await db.commit()
     ov = {"verdict": verdict, "reason": reason, "actor": actor, "at": now}
-    if verdict is None:
-        overrides.pop(rule_id)
-    else:
-        overrides[rule_id] = ov
+    overrides = await current(scan_dir)  # read after the insert: the table, not a snapshot, is the truth
     await stamp_rows(detail.db_path, rule_id, overrides.get(rule_id))
-    stamp_summary(scan_dir, overrides)
+    stamp_summary(scan_dir, overrides, by_session)
     report_ok = await scanner.regenerate_report(scan_id)
     return {"override": dict(ov, rule_id=rule_id), "effective": verdict or by_session.get(rule_id),
             "report_regenerated": report_ok}

@@ -189,3 +189,70 @@ class OverrideTests(base.DynamicSessionTestCase):
             self.assertEqual(self.client.get(OVR).status_code, 404)
             self.assertEqual(self.client.get(HIST).status_code, 404)
         self.regen.assert_not_awaited()
+
+
+class OverrideFixTests(OverrideTests):
+    """Review and E2E findings: counts, session_verdict outside the last session, locking, failure, read-only GETs."""
+
+    def test_the_headline_counts_follow_the_effective_verdicts(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
+        try:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            before = self._summary()["verdict_counts"]
+            self._set("MASTG-TEST-0232", "REFUTED")
+            after = self._summary()["verdict_counts"]
+            self.assertEqual((after["CONFIRMED"], after["REFUTED"]), (before["CONFIRMED"] - 1, before["REFUTED"] + 1))
+            self._set("MASTG-TEST-0232", None, "The reviewer was wrong.")
+            self.assertEqual(self._summary()["verdict_counts"], before)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_an_override_outside_the_last_session_keeps_the_earlier_session_verdict(self):
+        self._seed("old-1", "MASTG-TEST-0221", "CONFIRMED", 1000)   # decided only by an earlier session
+        self._seed("new-2", "MASTG-TEST-0232", "CONFIRMED", 2000)
+        self.assertEqual(self._set("MASTG-TEST-0221", "REFUTED").status_code, 201)
+        entry = next(v for v in self._summary()["verdicts"] if v["rule_id"] == "MASTG-TEST-0221")
+        self.assertEqual((entry["verdict"], entry["session_verdict"]), ("REFUTED", "CONFIRMED"))
+
+    def test_concurrent_sets_on_different_rules_both_reach_the_summary(self):
+        self._seed("s-1", "MASTG-TEST-0221", "CONFIRMED", 1000)
+        self._seed("s-1", "MASTG-TEST-0232", "CONFIRMED", 1000)
+        from web.app.dynamic import overrides
+
+        async def both():
+            await asyncio.gather(
+                overrides.set_override(base.SCAN, "MASTG-TEST-0221", "REFUTED", REASON, "api-key"),
+                overrides.set_override(base.SCAN, "MASTG-TEST-0232", "INCONCLUSIVE", REASON, "api-key"))
+        with patch("web.app.dynamic.overrides.scanner.get_scan_detail", lambda sid: self.detail), \
+                patch("web.app.dynamic.overrides.scanner.regenerate_report", AsyncMock(return_value=True)):
+            asyncio.run(both())
+        got = {v["rule_id"]: (v["override"] or {}).get("verdict") for v in self._summary()["verdicts"]}
+        self.assertEqual((got["MASTG-TEST-0221"], got["MASTG-TEST-0232"]), ("REFUTED", "INCONCLUSIVE"))
+
+    def test_a_failed_finalize_still_puts_the_override_back_on_the_rows(self):
+        self.assertEqual(self._set("MASTG-TEST-0232", "REFUTED").status_code, 201)
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
+        try:
+            with patch("web.app.dynamic.finalize.dyn_findings.upsert_verdict_findings",
+                       AsyncMock(side_effect=RuntimeError("boom"))), self.assertRaises(RuntimeError):
+                from web.app.dynamic import finalize as finalize_mod
+                asyncio.run(finalize_mod.finalize(base.SCAN, sid))
+            self.assertEqual(self._row("MASTG-TEST-0232")["DynVerdict"], "REFUTED")
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_reads_do_not_migrate_an_older_store(self):
+        self._seed("s-1", "MASTG-TEST-0232", "CONFIRMED", 1000)
+        path = store.dynamic_db_path(self.scans / base.SCAN)
+        with sqlite3.connect(path) as c:
+            c.execute("DROP TABLE dyn_verdict_overrides")
+            c.execute("PRAGMA user_version=5")
+        self.assertEqual(self.client.get(OVR).json(), [])
+        self.assertEqual(self.client.get(HIST, params={"rule_id": "MASTG-TEST-0232"}).json()["effective"], "CONFIRMED")
+        with sqlite3.connect(path) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 5)  # untouched by the GETs
+
+    def test_a_reason_with_control_characters_is_refused(self):
+        self._seed("s-1", "MASTG-TEST-0232", "CONFIRMED", 1000)
+        self.assertEqual(self._set("MASTG-TEST-0232", "REFUTED", "bad \x1b[31m reason here").status_code, 422)
+        self.assertEqual(self._set("MASTG-TEST-0232", "REFUTED", "line one\nline two is fine").status_code, 201)

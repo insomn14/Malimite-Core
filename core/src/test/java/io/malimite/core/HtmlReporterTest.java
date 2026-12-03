@@ -638,6 +638,19 @@ class HtmlReporterTest {
         assertTrue(t.contains("${ovl(f.dynamic)}") && t.contains("${ovl(v)}"), "shown per finding and in the section");
     }
 
+    @Test void aReviewerReasonCannotCloseTheDataScript(@TempDir Path tmp) throws Exception {
+        // The first field in the report a person types: it must stay data inside the embedded JSON.
+        String evil = "</script><img src=x onerror=alert(1)>";
+        writeSummary(tmp, "[{\"rule_id\":\"MASTG-TEST-0221\",\"verdict\":\"REFUTED\",\"session_verdict\":\"CONFIRMED\","
+                + "\"confidence\":\"HIGH\",\"reason\":\"r\",\"override\":{\"verdict\":\"REFUTED\",\"reason\":\""
+                + evil.replace("\"", "\\\"") + "\",\"actor\":\"api-key\",\"at\":5}}]");
+        var stat = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        String html = Files.readString(HtmlReporter.generate(reportWithFindings(stat), tmp));
+        assertFalse(html.contains(evil), "the raw reason must not appear in the page");
+        assertEquals(evil, renderedData(reportWithFindings(stat), tmp).getJSONArray("findings").getJSONObject(0)
+                .getJSONObject("dynamic").getJSONObject("override").getString("reason"), "but it survives as data");
+    }
+
     @Test void androidTemplateRendersTheDynamicSectionOnlyFromData() throws Exception {
         String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8);

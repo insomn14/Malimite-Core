@@ -269,7 +269,12 @@ class VerdictOverrideIn(BaseModel):
     @field_validator("reason", mode="before")
     @classmethod
     def _reason_trimmed(cls, v: Any) -> Any:
-        return v.strip() if isinstance(v, str) else v
+        if isinstance(v, str):
+            v = v.strip()
+            # Typed by a reviewer, then shown in the UI, the report and SARIF: line breaks yes, control codes no.
+            if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
+                raise ValueError("reason must not contain control characters")
+        return v
 
 
 def validate_rule_id(v: str) -> str:
