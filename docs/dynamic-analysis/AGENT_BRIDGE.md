@@ -11,8 +11,7 @@ phone: Malimite Agent ══ WSS, agent token ══▶ malimite-web (AgentHub) 
   session consent, TCP relay to its frida port  127.0.0.1:<local> listeners                 (a tunnel to the phone's frida-server)
 ```
 
-Traffic capture through the bridge is phase 2 and not part of this document. A session that asks for it on an
-agent device fails at start with a clear reason.
+Traffic capture through the bridge is section 7 (phase 2).
 
 ## 1. Agent ⇄ web WebSocket
 
@@ -98,7 +97,7 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
   `frida_start`.
 - `open_run`: `tunnels` to the agent's frida port → `frida.get_device_manager().add_remote_device("127.0.0.1:<local>")`
   → spawn/attach/script exactly as `AndroidBackend.open_run` (shared code, not a copy).
-- `setup_traffic`: raises "Traffic capture through Malimite Agent without a runner is not available yet".
+- `setup_traffic` / `teardown_traffic`: section 7.
 - `app_uid`: `app_uid` command. Teardown: close tunnels, `force_stop`.
 
 ## 6. Security
@@ -108,3 +107,64 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 - Tunnel listeners bind to 127.0.0.1 on the server; bridge calls need the bridge runner's token.
 - The APK URL is one-time, agent-bound and short-lived; the agent verifies size and SHA-256 before installing.
 - Root actions (install, frida, force-stop) use su and fail clearly without it.
+
+## 7. Traffic capture through the bridge (phase 2)
+
+A phone that reaches the server through a VPN (Tailscale, WireGuard, a corporate VPN) cannot also run Malimite
+Agent's capture VPN: Android allows one VPN at a time, and starting ours would cut the bridge. So the bridge
+captures with root instead, and leaves any VPN alone:
+
+```
+target app ──TCP──▶ iptables (nat OUTPUT, -m owner --uid-owner <app uid>) REDIRECT ──▶ agent listener 127.0.0.1:<L>
+agent: getsockopt SO_ORIGINAL_DST ──▶ new relay stream to the web target "socks" ──▶ SOCKS5 CONNECT <orig ip:port>
+web: 127.0.0.1:<runner mitmdump socks5 port>  ──▶ mitmproxy sees the flow; it is the target app's (only its uid is redirected)
+```
+
+Root is required. Without it `redirect_start` fails with "Traffic capture over the bridge needs root on the
+phone"; the session fails at start with that reason.
+
+### 7.1 Agent-initiated streams
+
+Section 3 streams are opened by the web (odd ids). For traffic the agent opens them (**even** ids, increasing):
+
+| Direction | `type` | Fields |
+|---|---|---|
+| agent → web | `tcp_connect` | `stream`, `target` (a name the web registered for this agent, e.g. `"socks"`) |
+| web → agent | `tcp_connected` | `stream`, `ok`, `error` (when not ok) |
+
+Bytes then flow as binary frames exactly as in section 3, ended by `tcp_close` from either side. The web connects
+only to targets the bridge runner registered (7.2), and only to `127.0.0.1`, with a 5 s timeout. It refuses
+(`ok: false`) an id in use, an unknown target and more than 64 open agent-initiated streams per connection; an id
+that is not an even uint32 above 0 is refused with `stream: null`.
+
+### 7.2 Bridge API additions (runner token)
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/targets` | `{name, port, session_id}` (`name`: `[a-z]{1,16}`) | `{}`; the agent may now `tcp_connect` to `name`, which the web maps to `127.0.0.1:port` |
+| `DELETE /api/v1/dynamic/bridge/agents/{agent_id}/targets/{name}` | | removes it and closes its streams |
+
+Targets end with the agent's connection.
+
+### 7.3 Agent commands
+
+| `op` | `args` | `data` | Notes |
+|---|---|---|---|
+| `redirect_start` | `session_id`, `package`, `target` (the 7.2 name, `"socks"`), `block_quic` (bool, default true) | `{port, uid}` | Needs root and the allowed session. Resolves the package's uid, starts a listener on `127.0.0.1:<ephemeral>`, and adds a chain `MALIMITE` (iptables and ip6tables, nat OUTPUT) that REDIRECTs that uid's TCP (except to 127.0.0.0/8 and ::1) to the listener, plus a filter-table rule that REJECTs that uid's UDP 443 so QUIC falls back to TCP. Each accepted connection: read `SO_ORIGINAL_DST` (IPv4) / `IP6T_SO_ORIGINAL_DST` (IPv6) with a small JNI helper; a connection whose original destination is the listener itself is closed (another app connecting directly). Then `tcp_connect` to the target, a SOCKS5 no-auth handshake with CONNECT to the original address (IPv4/IPv6 literal), and relay. |
+| `redirect_stop` | `session_id` | `{}` | Removes the chain and its jumps, closes the listener and streams. |
+| `system_ca_install` | `session_id`, `cert` (base64 DER, one X.509 certificate, ≤ 8 KiB) | `{name}` | Needs root. The agent writes it as `<subject_hash_old>.0` and runs a **fixed** script equivalent to the runner's `system_ca_script` (bind mounts over `/system/etc/security/cacerts` and the conscrypt APEX store, also inside zygote namespaces). No script text comes from the server. |
+| `system_ca_remove` | `session_id` | `{}` | The fixed teardown script. |
+
+The agent removes the `MALIMITE` chain, the reject rule and its CA mounts: on `redirect_stop`/`system_ca_remove`,
+when the bridge connection drops, when sessions are switched off, and when the service starts (leftovers from a
+crash). A target app must never be left without network.
+
+### 7.4 Bridge runner
+
+`AgentBridgeBackend.traffic_needs_socks = True`, so the session manager starts mitmdump with its SOCKS5 listener
+for every bridge capture (whatever `traffic_mode` says: the redirect captures all of the app's TCP).
+`setup_traffic`: `targets(name="socks", port=socks_port)` → `redirect_start` → `system_ca_install` when the session
+asked for a system CA → notes ("all of <package>'s TCP is redirected to the proxy by Malimite Agent (root); other
+apps and VPNs are untouched"). `teardown_traffic`: `redirect_stop`, `system_ca_remove`, delete the target; every
+step is tried. Flows from the SOCKS5 listener are tagged `app_owned` as today. The consent summary says that the
+app's traffic will be captured.

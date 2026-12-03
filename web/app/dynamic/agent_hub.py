@@ -1,13 +1,15 @@
-"""Agent bridge, web side (docs/dynamic-analysis/AGENT_BRIDGE.md sections 1-4).
+"""Agent bridge, web side (docs/dynamic-analysis/AGENT_BRIDGE.md sections 1-4 and 7.1-7.2).
 
 A paired Malimite Agent holds a WebSocket to /api/v1/dynamic/agents/ws. The web's own bridge runner (a child
 process started here) drives the phone through it: commands go out as `cmd` and come back as `result`, and its
 frida client reaches the phone's frida-server through a TCP relay (a 127.0.0.1 listener per tunnel; each accepted
-connection becomes a stream of binary frames on the agent socket).
+connection becomes a stream of binary frames on the agent socket). For traffic capture the agent opens streams too
+(`tcp_connect`, even ids) to a named target the bridge runner registered, which maps to a 127.0.0.1 port here.
 
-Trust: the agent authenticates with its pairing token and may only answer commands, report status and send bytes
-for streams the web opened. The bridge API takes only the token of the runner this process started. Everything an
-agent or the runner sends is validated here; neither is trusted with a file path or a stream id it did not get.
+Trust: the agent authenticates with its pairing token and may only answer commands, report status, open streams to
+registered targets and send bytes for open streams. The bridge API takes only the token of the runner this process
+started. Everything an agent or the runner sends is validated here; neither is trusted with a file path, a host or a
+stream id it did not get.
 """
 import asyncio
 import itertools
@@ -37,6 +39,8 @@ log = logging.getLogger("malimite")
 PING_S = 20.0           # module-level so tests can shorten it
 MISSED_PONGS = 3
 OPEN_TIMEOUT_S = 15.0   # tcp_open: the agent only connects to a local port
+CONNECT_TIMEOUT_S = 5.0  # tcp_connect: the web connects to a registered 127.0.0.1 target
+MAX_AGENT_STREAMS = 64  # open agent-initiated streams per connection
 INSTALL_TIMEOUT_S = 300.0  # download + pm install of a large APK over a phone link
 MAX_QUEUED = 1 << 20    # 1 MiB, the back-pressure limit of section 3
 APK_TTL_S = 600
@@ -69,11 +73,21 @@ class _Tunnel:
         self.streams: set[int] = set()
 
 
+class _Target:
+    """A name the agent may tcp_connect to (section 7.2), mapped to 127.0.0.1:port on the server."""
+
+    def __init__(self, name: str, port: int, session_id: str):
+        self.name = name
+        self.port = port
+        self.session_id = session_id
+        self.streams: set[int] = set()
+
+
 class _Stream:
-    def __init__(self, sid: int, writer: asyncio.StreamWriter, tunnel: _Tunnel):
+    def __init__(self, sid: int, writer: asyncio.StreamWriter | None, owner: _Tunnel | _Target):
         self.sid = sid
-        self.writer = writer
-        self.tunnel = tunnel
+        self.writer = writer    # None while an agent-initiated stream is still connecting
+        self.owner = owner
         self.opened = False
 
 
@@ -94,6 +108,7 @@ class AgentConn:
         self._send_lock = asyncio.Lock()
         self.streams: dict[int, _Stream] = {}
         self.tunnels: dict[int, _Tunnel] = {}   # local_port -> tunnel
+        self.targets: dict[str, _Target] = {}   # name -> target
 
     async def send_json(self, msg: dict[str, Any]) -> None:
         async with self._send_lock:
@@ -148,6 +163,8 @@ class AgentConn:
             sid = msg.get("stream")
             if isinstance(sid, int) and not isinstance(sid, bool):
                 self.end_stream(sid, notify=False)
+        elif kind == "tcp_connect":
+            self._on_tcp_connect(msg.get("stream"), msg.get("target"))
 
     def _on_status(self, msg: dict[str, Any]) -> None:
         raw = msg.get("status")
@@ -167,7 +184,7 @@ class AgentConn:
         if len(frame) <= 4:  # a bare id is a keep-alive
             return
         stream = self.streams.get(struct.unpack(">I", frame[:4])[0])
-        if stream is None or not stream.opened:  # only streams the web opened and the agent accepted
+        if stream is None or not stream.opened:  # only streams that are open on both sides
             return
         stream.writer.write(frame[4:])
         # ponytail: no per-stream pause towards the agent (one socket carries every stream). A local reader that
@@ -210,12 +227,77 @@ class AgentConn:
                 log.info("agent %s refused stream %d to port %d: %s", self.agent_id, sid, tun.port, res["error"])
                 return
             stream.opened = True
-            while sid in self.streams:
-                data = await reader.read(_CHUNK)
-                if not data:
-                    break
-                await self.send_bytes(struct.pack(">I", sid) + data)
+            await self._pump(sid, reader)
         except (AgentGone, asyncio.TimeoutError, ConnectionError, WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            self.end_stream(sid, notify=True)
+
+    async def _pump(self, sid: int, reader: asyncio.StreamReader) -> None:
+        """Local socket -> agent until either side ends the stream."""
+        while sid in self.streams:
+            data = await reader.read(_CHUNK)
+            if not data:
+                break
+            await self.send_bytes(struct.pack(">I", sid) + data)
+
+    # ── agent-initiated streams (section 7.1) ──
+
+    def add_target(self, name: str, port: int, session_id: str) -> None:
+        self.close_target(name)  # re-registering a name replaces it and ends its streams
+        self.targets[name] = _Target(name, port, session_id)
+
+    def close_target(self, name: str) -> bool:
+        target = self.targets.pop(name, None)
+        if target is None:
+            return False
+        for sid in list(target.streams):
+            self.end_stream(sid, notify=True)
+        return True
+
+    def _refuse_connect(self, sid: Any, error: str) -> None:
+        log.info("agent %s: tcp_connect %r refused: %s", self.agent_id, sid, error)
+        _spawn(self.send_json({"type": "tcp_connected", "stream": sid, "ok": False, "error": error}))
+
+    def _on_tcp_connect(self, sid: Any, name: Any) -> None:
+        if self.closed:
+            return
+        if isinstance(sid, bool) or not isinstance(sid, int) or not 0 < sid <= 0xFFFFFFFF or sid % 2:
+            # Not echoed back: a value that is no valid stream id means nothing to the agent either.
+            return self._refuse_connect(None, "stream must be an even uint32 above 0")
+        if sid in self.streams:
+            return self._refuse_connect(sid, "stream id is in use")
+        target = self.targets.get(name) if isinstance(name, str) else None
+        if target is None:
+            return self._refuse_connect(sid, "unknown target")
+        if sum(1 for s in self.streams if s % 2 == 0) >= MAX_AGENT_STREAMS:
+            return self._refuse_connect(sid, f"too many open streams (at most {MAX_AGENT_STREAMS})")
+        # Reserved now, so a duplicate id or the limit is seen before the connect finishes.
+        self.streams[sid] = _Stream(sid, None, target)
+        target.streams.add(sid)
+        _spawn(self._connect(sid, target))
+
+    async def _connect(self, sid: int, target: _Target) -> None:
+        try:
+            reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", target.port),
+                                                    CONNECT_TIMEOUT_S)
+        except (OSError, asyncio.TimeoutError) as exc:
+            self.end_stream(sid, notify=False)
+            if not self.closed:
+                self._refuse_connect(sid, f"cannot connect to {target.name}: {str(exc) or 'timed out'}")
+            return
+        stream = self.streams.get(sid)
+        if stream is None:  # the agent closed it, the target was removed or the socket ended meanwhile
+            writer.close()
+            if not self.closed:
+                self._refuse_connect(sid, "stream was closed")
+            return
+        stream.writer = writer
+        stream.opened = True
+        try:
+            await self.send_json({"type": "tcp_connected", "stream": sid, "ok": True})
+            await self._pump(sid, reader)
+        except (ConnectionError, WebSocketDisconnect, RuntimeError):
             pass
         finally:
             self.end_stream(sid, notify=True)
@@ -224,8 +306,9 @@ class AgentConn:
         stream = self.streams.pop(sid, None)
         if stream is None:
             return
-        stream.tunnel.streams.discard(sid)
-        stream.writer.close()
+        stream.owner.streams.discard(sid)
+        if stream.writer is not None:
+            stream.writer.close()
         if notify and stream.opened and not self.closed:
             _spawn(self._tcp_close(sid))
 
@@ -243,6 +326,8 @@ class AgentConn:
                 fut.set_exception(AgentGone())
         for port in list(self.tunnels):
             self.close_tunnel(port)
+        for name in list(self.targets):
+            self.close_target(name)
         for sid in list(self.streams):
             self.end_stream(sid, notify=False)
 
@@ -452,6 +537,19 @@ class TunnelIn(BaseModel):
     session_id: str = _SID
 
 
+class TargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[a-z]{1,16}$")
+    port: int = Field(ge=1, le=65535)
+    session_id: str = _SID
+
+
+def _on_agent(session_id: str, agent_id: str) -> bool:
+    """The session is live on this agent's bridge device."""
+    return sessions._active_device.get(session_id) == f"{_bridge_runner}:agent:{agent_id}"
+
+
 @router.get("/bridge/agents")
 async def bridge_agents(authorization: str = Header("")) -> list[dict[str, Any]]:
     _bridge_auth(authorization)
@@ -493,7 +591,7 @@ async def bridge_install(agent_id: str, body: InstallIn, authorization: str = He
     path = sessions.resolve_apk_token(m.group(1)) if m else None
     scan_dir = sessions._scan_of.get(body.session_id)
     if (path is None or scan_dir is None or path != scan_dir / "upload.apk"
-            or sessions._active_device.get(body.session_id) != f"{_bridge_runner}:agent:{agent_id}"):
+            or not _on_agent(body.session_id, agent_id)):
         raise HTTPException(status_code=403, detail="apk_path does not belong to an active session on this agent")
     row = await sessions._fetch_row(scan_dir, body.session_id)
     if row is None or row.get("package") != body.package:
@@ -519,6 +617,24 @@ async def bridge_tunnel_close(agent_id: str, local_port: int, authorization: str
     conn = _live.get(agent_id)
     if conn is None or not conn.close_tunnel(local_port):
         raise HTTPException(status_code=404, detail="tunnel not found")
+
+
+@router.post("/bridge/agents/{agent_id}/targets")
+async def bridge_target(agent_id: str, body: TargetIn, authorization: str = Header("")) -> dict[str, Any]:
+    _bridge_auth(authorization)
+    conn = _conn(agent_id)
+    if not _on_agent(body.session_id, agent_id):
+        raise HTTPException(status_code=403, detail="session_id is not an active session on this agent")
+    conn.add_target(body.name, body.port, body.session_id)
+    return {}
+
+
+@router.delete("/bridge/agents/{agent_id}/targets/{name}", status_code=204)
+async def bridge_target_close(agent_id: str, name: str, authorization: str = Header("")) -> None:
+    _bridge_auth(authorization)
+    conn = _live.get(agent_id)
+    if conn is None or not conn.close_target(name):
+        raise HTTPException(status_code=404, detail="target not found")
 
 
 # ── built-in bridge runner (section 4) ─────────────────────────────────────────
