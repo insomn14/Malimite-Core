@@ -1,15 +1,18 @@
 """AgentBridgeBackend against a fake web bridge API (http.server in a thread) and a fake frida module."""
+import base64
 import hashlib
 import json
+import tempfile
 import sys
 import threading
 import types
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from malimite_runner.backends import agent, android
-from malimite_runner.backends.agent import NO_TRAFFIC, AgentBridgeBackend
+from malimite_runner.backends.agent import NO_ROOT, AgentBridgeBackend
 from malimite_runner.backends.base import ProbeSpec
 from malimite_runner.config import from_env
 
@@ -53,7 +56,11 @@ class _Bridge:
                     return self._reply(200, [AGENT])
                 if self.path.endswith("/tunnels") and self.command == "POST":
                     return self._reply(200, {"local_port": 40001})
-                data = {"frida_start": {"port": 4321, "version": "17.5.2"}, "install": {"version_name": "1.0"}}
+                if self.path.endswith("/targets") or "/targets/" in self.path:
+                    return self._reply(200, {})
+                data = {"frida_start": {"port": 4321, "version": "17.5.2"}, "install": {"version_name": "1.0"},
+                        "redirect_start": {"port": 37000, "uid": 10200}, "system_ca_install": {"name": "c8750f0d.0"},
+                        "app_uid": {"uid": 10200}}
                 return self._reply(200, {"ok": True, "data": data.get(key, {})})
 
             do_GET = do_POST = do_DELETE = _handle
@@ -118,12 +125,67 @@ class AgentBackendTests(unittest.TestCase):
                 self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
             self.assertIn(text, str(ctx.exception))
 
-    def test_traffic_is_refused_before_the_phone_is_asked(self):
-        with self.assertRaisesRegex(RuntimeError, NO_TRAFFIC):
+    def test_traffic_without_root_fails_before_the_phone_is_asked(self):
+        self.bridge.answers = {"agents": (200, [{**AGENT, "status": {**AGENT["status"], "root": False}}])}
+        with self.assertRaisesRegex(RuntimeError, NO_ROOT):
             self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start={**START, "traffic": {"enabled": True}})
-        self.assertEqual(self.bridge.calls, [])
-        with self.assertRaisesRegex(RuntimeError, NO_TRAFFIC):
-            self.b.setup_traffic("agent:a1", 8080, None, False)
+        self.assertEqual(self.bridge.ops(), ["GET /api/v1/dynamic/bridge/agents"])
+
+    def test_traffic_consent_says_what_is_captured(self):
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example",
+                       start={**START, "traffic": {"enabled": True, "system_ca": True}})
+        self.assertEqual(self.bridge.ops()[1:], ["consent", "force_stop", "POST /install", "frida_start"])
+        self.assertIn("network traffic will be captured and the proxy CA installed as a system CA",
+                      self.bridge.calls[1][2]["args"]["summary"])
+
+    def _ca(self) -> Path:
+        der = b"\x30\x03\x02\x01\x01"
+        tmp = Path(tempfile.mkdtemp()) / "ca.pem"
+        tmp.write_text("-----BEGIN CERTIFICATE-----\n" + base64.b64encode(der).decode()
+                       + "\n-----END CERTIFICATE-----\n")
+        return tmp
+
+    def test_setup_and_teardown_traffic(self):
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        self.bridge.calls.clear()
+        notes = self.b.setup_traffic("agent:a1", 18080, self._ca(), True, "com.example", socks_port=18081)
+        self.assertEqual(self.bridge.ops(), ["POST /targets", "redirect_start", "system_ca_install"])
+        self.assertEqual(self.bridge.calls[0][2], {"name": "socks", "port": 18081, "session_id": "s1"})
+        self.assertEqual(self.bridge.calls[1][2]["args"], {"session_id": "s1", "package": "com.example",
+                                                           "target": "socks", "block_quic": True})
+        self.assertEqual(self.bridge.calls[2][2]["args"], {"session_id": "s1", "cert": "MAMCAQE="})
+        self.assertIn("all of com.example's TCP is redirected", notes[0])
+        self.assertIn("c8750f0d.0", notes[1])
+        self.assertEqual(self.b.app_uid("agent:a1", "com.example"), 10200)
+        self.assertEqual(self.b.proxy_connections("agent:a1", 18080), {})
+        self.bridge.calls.clear()
+        self.assertEqual(self.b.teardown_traffic("agent:a1"), [])
+        self.assertEqual(self.bridge.ops(), ["redirect_stop", "system_ca_remove", "DELETE /targets/socks"])
+        self.assertEqual(self.b.teardown_traffic("agent:a1"), [])  # nothing set up any more: no calls
+        self.assertEqual(len(self.bridge.calls), 3)
+
+    def test_setup_without_system_ca_skips_the_install(self):
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        self.bridge.calls.clear()
+        self.b.setup_traffic("agent:a1", 18080, None, False, "com.example", socks_port=18081)
+        self.assertEqual(self.bridge.ops(), ["POST /targets", "redirect_start"])
+
+    def test_teardown_tries_every_step_when_one_fails(self):
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        self.bridge.answers = {"redirect_start": (200, {"ok": False, "error": NO_ROOT}),
+                               "redirect_stop": (200, {"ok": False, "error": "iptables failed"})}
+        with self.assertRaisesRegex(RuntimeError, NO_ROOT):
+            self.b.setup_traffic("agent:a1", 18080, None, False, "com.example", socks_port=18081)
+        self.bridge.calls.clear()
+        failed = self.b.teardown_traffic("agent:a1")  # a half-done setup is still torn down
+        self.assertEqual(self.bridge.ops(), ["redirect_stop", "system_ca_remove", "DELETE /targets/socks"])
+        self.assertEqual(len(failed), 1)
+        self.assertIn("stop the traffic redirect", failed[0])
+        self.assertIn("iptables failed", failed[0])
+
+    def test_the_bridge_backend_needs_socks(self):
+        self.assertTrue(AgentBridgeBackend.traffic_needs_socks)
+        self.assertFalse(android.AndroidBackend.traffic_needs_socks)
 
     def test_open_run_goes_through_the_tunnel_and_stop_cleans_up(self):
         self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)

@@ -134,8 +134,12 @@ class SessionManager:
         sid = sess.session_id
         confdir = (sess.workdir or self._cfg.workdir / sid) / "mitm"
         # The session's choice wins; without one (an older web service), MALIMITE_TRAFFIC_MODE decides.
-        proxy = self._proxy_factory(confdir, socks=mode == "tunnel") if mode in ("proxy", "tunnel") \
-            else self._proxy_factory(confdir)
+        if self._backend.traffic_needs_socks:
+            proxy = self._proxy_factory(confdir, socks=True)
+        elif mode in ("proxy", "tunnel"):
+            proxy = self._proxy_factory(confdir, socks=mode == "tunnel")
+        else:
+            proxy = self._proxy_factory(confdir)
         sess.proxy = proxy
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))

@@ -46,6 +46,9 @@ class Backend(ABC):
     # Seconds between device re-listings sent to the web while connected, or None to list only on connect. A backend
     # whose devices come and go on their own (the agent bridge) sets it; adb listing is too slow to repeat often.
     device_poll_s: float | None = None
+    # True when the backend can only capture through the proxy's SOCKS5 listener (the agent bridge's root redirect),
+    # so the session manager starts it whatever the session's traffic mode says.
+    traffic_needs_socks: bool = False
     @abstractmethod
     def list_devices(self) -> list[dict[str, Any]]:
         """Devices this backend can drive: {serial, label, platform}."""
