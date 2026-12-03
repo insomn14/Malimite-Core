@@ -517,7 +517,8 @@ class CmdIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # install and tcp_* are not here: the web builds the install URL itself and owns the stream ids.
-    op: Literal["status", "consent", "frida_start", "frida_stop", "app_uid", "force_stop"]
+    op: Literal["status", "consent", "frida_start", "frida_stop", "app_uid", "force_stop",
+                "redirect_start", "redirect_stop", "system_ca_install", "system_ca_remove"]
     args: dict[str, Any] = Field(default_factory=dict)
     timeout_s: float = Field(default=30, gt=0, le=180)
 
@@ -569,8 +570,12 @@ async def bridge_agents(authorization: str = Header("")) -> list[dict[str, Any]]
 @router.post("/bridge/agents/{agent_id}/cmd")
 async def bridge_cmd(agent_id: str, body: CmdIn, authorization: str = Header("")) -> dict[str, Any]:
     _bridge_auth(authorization)
-    if len(json.dumps(body.args)) > 4096:
+    # A CA certificate is up to 8 KiB of DER, about 11 KiB as base64; nothing else comes close to 4 KiB.
+    if len(json.dumps(body.args)) > (16384 if body.op == "system_ca_install" else 4096):
         raise HTTPException(status_code=422, detail="args are too large")
+    if body.op in ("redirect_start", "redirect_stop", "system_ca_install", "system_ca_remove") and \
+            not _on_agent(str(body.args.get("session_id") or ""), agent_id):
+        raise HTTPException(status_code=403, detail="that session is not running on this agent")
     if body.op == "consent":
         summary, wait = body.args.get("summary"), body.args.get("timeout_s", 60)
         if not isinstance(summary, str) or len(summary) > 500:

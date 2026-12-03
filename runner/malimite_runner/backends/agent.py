@@ -125,7 +125,7 @@ class AgentBridgeBackend(Backend):
             capture = (" The app's network traffic will be captured"
                        + (" and the proxy CA installed as a system CA." if traffic.get("system_ca") else "."))
         probes = ", ".join(str(p.get("id")) for p in start.get("probes") or [] if isinstance(p, dict))
-        summary = f"Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture} Server: {self._web}"[:500]
+        summary = f"Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture}"[:500]
         self._cmd(serial, "consent", {"session_id": session_id, "package": package, "summary": summary,
                                       "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
         with self._lock:
