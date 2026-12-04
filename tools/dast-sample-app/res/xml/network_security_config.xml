@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext allowed everywhere and user-installed CAs trusted, so a proxy CA can capture this app's TLS
+     traffic (except the pinned call in the "pinning" scenario). Both are findings on purpose. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

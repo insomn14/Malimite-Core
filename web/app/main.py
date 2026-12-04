@@ -238,6 +238,7 @@ async def get_scan(request: Request, scan_id: str):
                                             or detail.string_count or detail.entry_point_count))
         except Exception:
             pass
+    detail.report_warning = scanner.report_warning(scan_id)
     return detail
 
 
@@ -1230,8 +1231,8 @@ async def get_report(request: Request, scan_id: str):
     return HTMLResponse(p.read_text())
 
 
-# Must match HtmlReporter.TEMPLATE_VERSION — bump both when the HTML layout changes.
-_HTML_REPORT_TEMPLATE_VERSION = "14"
+# Must match HtmlReporter.TEMPLATE_VERSION — bump both when the HTML layout changes (kept in scanner.py).
+_HTML_REPORT_TEMPLATE_VERSION = scanner.HTML_REPORT_TEMPLATE_VERSION
 _HTML_REPORT_TEMPLATE_META = (
     f'<meta name="malimite-report-template" content="{_HTML_REPORT_TEMPLATE_VERSION}">'
 )

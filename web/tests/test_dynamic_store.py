@@ -87,7 +87,26 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
                                  "VALUES ('r', 'NOT_TESTED', 'not a reviewer verdict', 'api-key', 1)")
                 version = conn.execute("PRAGMA user_version").fetchone()[0]
             conn.close()
-            self.assertEqual(version, 6)
+            self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
+
+    async def test_version_6_store_gains_the_flow_evidence_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = store.dynamic_db_path(Path(tmp))
+            old_ddl = store._DDL[:store._DDL.index("-- A reviewer attaches one captured flow")]
+            with sqlite3.connect(path) as conn:
+                conn.executescript(old_ddl)
+                conn.execute("PRAGMA user_version=6")
+            conn.close()
+            await store.ensure_dynamic_store(Path(tmp))
+            with sqlite3.connect(path) as conn:
+                conn.execute("INSERT INTO dyn_flow_evidence (rule_id, flow_id, session_id, note, actor, created_at) "
+                             "VALUES ('MASTG-TEST-0232', 'f1', 's1', 'why', 'api-key', 1)")
+                with self.assertRaises(sqlite3.IntegrityError):  # one mark per (rule_id, flow_id)
+                    conn.execute("INSERT INTO dyn_flow_evidence (rule_id, flow_id, session_id, actor, created_at) "
+                                 "VALUES ('MASTG-TEST-0232', 'f1', 's1', 'api-key', 2)")
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+            conn.close()
+            self.assertEqual(version, store.DYNAMIC_SCHEMA_VERSION)
 
     async def test_event_seq_is_unique_per_session(self):
         with tempfile.TemporaryDirectory() as tmp:

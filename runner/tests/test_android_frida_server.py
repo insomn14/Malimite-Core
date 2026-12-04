@@ -43,6 +43,19 @@ class ReplaceFridaServerTests(unittest.TestCase):
         self.assertLess(dev.calls.index(kills[0]), push)
         self.assertEqual(dev.pids, "333")
 
+    def test_managed_server_listens_on_the_configured_port(self):
+        with tempfile.TemporaryDirectory() as d:
+            binary = Path(d) / "frida-server"
+            binary.write_bytes(b"new frida-server")
+            dev = _Device(frida_server=str(binary), server_port=27052)
+            with patch("malimite_runner.backends.android.time.sleep"):
+                dev._ensure_frida_server("emu-1")
+        self.assertTrue(any("-l 127.0.0.1:27052" in c for c in dev.calls), dev.calls)
+        # Its own file and process name, so Malimite Agent's malimite-frida-server on 27042 is left alone.
+        self.assertTrue(any(c.startswith("push") and c.endswith("/data/local/tmp/malimite-frida-server-27052")
+                            for c in dev.calls), dev.calls)
+        self.assertIn("shell pidof malimite-frida-server-27052", dev.calls)
+
 
 if __name__ == "__main__":
     unittest.main()

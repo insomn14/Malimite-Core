@@ -61,6 +61,24 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pinned hash", states[-1]["error"])
         self.assertEqual(self.backend.prepared, [])
 
+    async def test_bypass_probe_is_refused_without_the_human_confirmation(self):
+        cmd = _start_cmd()
+        cmd["probes"][0]["intrusiveness"] = "bypass"  # command does not carry bypass_confirmed
+        await self.mgr.handle_command(cmd)
+        states = [m for m in self.out if m.get("type") == "session_state"]
+        self.assertEqual(states[-1]["state"], "error")
+        self.assertIn("bypass", states[-1]["error"])
+        self.assertEqual(self.backend.prepared, [])
+
+    async def test_bypass_probe_loads_when_the_confirmation_is_present(self):
+        cmd = _start_cmd()
+        cmd["probes"][0]["intrusiveness"] = "bypass"
+        cmd["bypass_confirmed"] = True
+        await self.mgr.handle_command(cmd)
+        await self._settle()
+        states = [m["state"] for m in self.out if m.get("type") == "session_state"]
+        self.assertEqual(states, ["preparing", "running", "done"])
+
     async def test_ack_clears_pending_and_replay_resends_the_rest(self):
         self.backend = FakeBackend(FIXTURE, delay_s=0.0)
         self.mgr._backend = self.backend

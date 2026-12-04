@@ -14,6 +14,7 @@ class ProbeSpec:
     lib: str          # shared helpers (probes/lib/common.js)
     body: str         # the probe's own script
     params: dict[str, Any] = field(default_factory=dict)
+    intrusiveness: str = "passive"  # passive | active | bypass; a bypass probe loads only when a human confirmed it
 
     @property
     def source(self) -> str:

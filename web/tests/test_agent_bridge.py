@@ -354,6 +354,17 @@ class TargetTests(BridgeTestCase):
         self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/nope").status_code, 404)
         self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/targets/socks").status_code, 204)
 
+    def test_a_lost_bridge_runner_releases_the_redirect_and_ca_on_the_phone(self):
+        ws = self._connect(hello=False)
+        ws.send_json({"type": "hello", "status": STATUS})
+        self._until(lambda: (agent_hub.get(self.agent_id) or None) and agent_hub.get(self.agent_id).status)
+        agent = FakeAgent(ws, _ok)
+        self._target()
+        self.client.portal.call(sessions.on_runner_lost, self.bridge_id)
+        self.assertEqual([(c["op"], c["args"]) for c in agent.cmds],
+                         [("redirect_stop", {"session_id": "s1"}), ("system_ca_remove", {"session_id": "s1"})])
+        self.assertNotIn("socks", agent_hub.get(self.agent_id).targets)
+
     def test_tcp_connect_relays_to_the_target_and_agent_close_ends_it(self):
         ws = self._connect()
         self._target()

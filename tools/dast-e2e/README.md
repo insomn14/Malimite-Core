@@ -43,6 +43,11 @@ Branch checks, added on top of the baseline (which always runs in full):
 | `--onboarding` | feat/dast-device-onboarding | `MALIMITE_FRIDA_SERVER` as a directory, device info (abi, sdk, root, frida_client), a foreign `adb reverse` survives the runner's hello |
 | `--ci-client PATH` | feat/dast-ci-gate | runs that `malimite_ci.py --dynamic` against the harness, launches the app, expects exit 1 and 0232 CONFIRMED |
 
+| `--sample-app` | D2/D3 (feat/d2d3-finish) | replaces the lab baseline: `tools/dast-sample-app` against its `expected.json`. A1 static rules and assessment controls; A2 the seven passive probes with `--es scenario all` (verdicts, static rows, occurrences, report.html, SARIF); A3 capture with the system CA (DYN-NET-* findings, PIN FAIL, `pinning_observed`, teardown incl. iptables, CA mounts, VPN); A4 `net-pinning-bypass` refused without `confirm_bypass`, then PIN PASS and the pinned flow; A5 override set/clear (actor, history, report) and evidence mark/unmark. The web runs with a throwaway `API_KEY` |
+
+`--frida-port 27052` runs the managed frida-server on another device port (`MALIMITE_FRIDA_SERVER_PORT`), so a
+frida-server someone else runs on 27042 (for example the one Malimite Agent starts) is left alone.
+
 Expected results live in `EXPECTED_VERDICTS` and `EXPECTED_DYN_FINDINGS` at the top of `run.py`. Extend them
 when a branch adds probes or rules.
 

@@ -7,7 +7,10 @@ helpers live in `lib/common.js`. The manifest is validated by `ProbeManifest` in
 ## Rules for probe scripts
 
 - **Observe only.** Call the original method and return its result unchanged. A passive probe
-  never changes what the app does.
+  never changes what the app does. The one exception is a probe declared `intrusiveness: bypass`
+  (e.g. `net-pinning-bypass`), which deliberately disables a control; it is never auto-selected,
+  needs an explicit human confirmation at the launcher, and the runner refuses to load it unless
+  the start command carries `bypass_confirmed`.
 - **Emit through `Malimite.emit(kind, data, opts)`.** The helper fills in the probe id and applies
   the rate limit. Kinds must come from the catalog in `docs/dynamic-analysis/PROTOCOL.md`, section 2,
   and must be listed in the manifest's `emits`.

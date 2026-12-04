@@ -22,12 +22,25 @@ class ProbeLintTests(unittest.TestCase):
         cls.rule_ids = set(re.findall(r'r\("(MASTG-TEST-[0-9a-z]+)"', ANDROID_CATALOG.read_text(encoding="utf-8")))
         cls.control_ids = set(re.findall(r'\("(ASSESS-[A-Z0-9-]+)", "ANDROID"\)', ASSESSMENT.read_text(encoding="utf-8")))
 
-    def test_seven_passive_android_probes_ship(self):
+    def test_android_probes_ship(self):
         self.assertEqual(
             sorted(self.catalog),
-            ["android.crypto.cipher-trace", "android.detect.root-frida", "android.ipc.intent-recv", "android.net.pinning-observe",
+            ["android.crypto.cipher-trace", "android.detect.root-frida", "android.ipc.intent-recv",
+             "android.net.pinning-bypass", "android.net.pinning-observe",
              "android.storage.file-write", "android.storage.prefs-write", "android.webview.load"])
-        self.assertTrue(all(p.manifest.intrusiveness == "passive" for p in self.catalog.values()))
+        # Every probe is observe-only (passive) except the one sanctioned bypass, which the launcher and the
+        # runner both gate behind an explicit human confirmation.
+        intrusive = {p.manifest.id: p.manifest.intrusiveness for p in self.catalog.values()
+                     if p.manifest.intrusiveness != "passive"}
+        self.assertEqual(intrusive, {"android.net.pinning-bypass": "bypass"})
+
+    def test_no_probe_wraps_every_loaded_class(self):
+        # Java.use over Java.enumerateLoadedClassesSync() blocked the Frida agent past its 25 s transport timeout
+        # when attaching to a running app (agent bridge, frida-server 17.28.0); Java.enumerateMethods finds the few
+        # classes that matter instead.
+        for pid, defn in self.catalog.items():
+            with self.subTest(probe=pid):
+                self.assertNotIn("enumerateLoadedClassesSync", defn.source)
 
     def test_mapped_rules_and_controls_exist(self):
         for pid, defn in self.catalog.items():

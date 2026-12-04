@@ -5,6 +5,7 @@ exposes nothing beyond the status flag. The REST routers get the API-key check f
 runner socket is not under that check: a runner authenticates with its own token.
 """
 import asyncio
+import hashlib
 import json
 from typing import Any
 
@@ -13,9 +14,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agent_hub, agents, flows, overrides, probes, qr, runners, sessions
-from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, ProbeOut,
-                     RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
+from . import agent_hub, agents, evidence, flows, overrides, probes, qr, runners, sessions
+from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
+                     ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
                      validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
@@ -37,6 +38,16 @@ def _spawn(coro) -> None:
 def _gate() -> None:
     if not settings.dynamic_enabled:
         raise HTTPException(status_code=404, detail="Dynamic analysis is disabled (DYNAMIC_ENABLED=false)")
+
+
+def request_actor() -> str:
+    """Who a session's consent and a verdict override are recorded for. The auth layer has one API key and no user
+    names, so it is the key's fingerprint ("api-key:" and 8 hex digits of its SHA-256, which tells keys apart after
+    a rotation; it does not reveal a strong key, but a short guessable one could be found by trying guesses against it), or "unauthenticated" on a server without API_KEY. Rows written before this
+    say just "api-key"."""
+    if not settings.api_key:
+        return "unauthenticated"
+    return "api-key:" + hashlib.sha256(settings.api_key.encode("utf-8")).hexdigest()[:8]
 
 
 def _raise(exc: sessions.SessionError) -> None:
@@ -185,7 +196,7 @@ async def runner_socket(ws: WebSocket) -> None:
 async def create_session(scan_id: str, body: SessionCreate) -> dict[str, Any]:
     _gate()
     try:
-        return await sessions.create_and_start(scan_id, body, actor="api-key")
+        return await sessions.create_and_start(scan_id, body, actor=request_actor())
     except sessions.SessionError as exc:
         _raise(exc)
 
@@ -371,7 +382,7 @@ async def set_override(scan_id: str, body: VerdictOverrideIn) -> dict[str, Any]:
     """Set (verdict) or clear (verdict null) the reviewer's verdict for one rule. Triage is not changed."""
     _gate()
     try:
-        return await overrides.set_override(scan_id, body.rule_id, body.verdict, body.reason, actor="api-key")
+        return await overrides.set_override(scan_id, body.rule_id, body.verdict, body.reason, actor=request_actor())
     except sessions.SessionError as exc:
         _raise(exc)
 
@@ -381,6 +392,47 @@ async def list_overrides(scan_id: str) -> list[dict[str, Any]]:
     _gate()
     try:
         return await overrides.list_current(scan_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/evidence", status_code=201)
+async def mark_evidence(scan_id: str, body: EvidenceIn) -> dict[str, Any]:
+    """Attach one captured flow to a rule as evidence, with an optional note. Does not change any verdict."""
+    _gate()
+    try:
+        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note,
+                                   actor=request_actor())
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.delete("/scans/{scan_id}/dynamic/evidence")
+async def unmark_evidence(scan_id: str, rule_id: str = Query(..., max_length=80),
+                          flow_id: str = Query(..., max_length=128)) -> dict[str, Any]:
+    """Remove a flow's evidence mark for a rule."""
+    _gate()
+    try:
+        rule_id = validate_rule_id(rule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.unmark(scan_id, rule_id, flow_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/evidence")
+async def list_evidence(scan_id: str, rule_id: str | None = Query(None, max_length=80)) -> dict[str, Any]:
+    """Evidence flows for one rule, or {by_rule: {...}} for the whole scan."""
+    _gate()
+    if rule_id is not None:
+        try:
+            rule_id = validate_rule_id(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.list_evidence(scan_id, rule_id)
     except sessions.SessionError as exc:
         _raise(exc)
 

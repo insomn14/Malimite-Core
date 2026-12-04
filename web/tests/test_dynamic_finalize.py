@@ -4,7 +4,7 @@ import json
 import sqlite3
 from unittest.mock import AsyncMock, patch
 
-from web.app import db
+from web.app import db, scanner
 from web.app.config import settings
 from web.tests import test_dynamic_sessions as base
 from web.tests.test_dynamic_flows import BUNDLE_SESSIONS, _flow_event
@@ -147,12 +147,24 @@ class FinalizeTests(base.DynamicSessionTestCase):
                     report.write_text(html, encoding="utf-8")
                     return True
                 return AsyncMock(side_effect=renderer)
-            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<html>no dynamic section</html>")):
+            meta = '<meta name="malimite-report-template" content="{}">'.format
+            want = int(scanner.HTML_REPORT_TEMPLATE_VERSION)
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<html>no template meta</html>")):
+                none = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render(meta(want - 1))):
                 old = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
-            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<script>var dynamicSec = ``;</script>")):
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render(meta(want))):
                 new = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
-            self.assertIn("older", old["report_warning"])
+            self.assertIn("template unknown", none["report_warning"])
+            self.assertIn(f"report template {want - 1}, this server needs {want}", old["report_warning"])
             self.assertIsNone(new["report_warning"])
+            # GET /scans/{id} carries the same text (scanner.report_warning), for the UI next to the report and overrides.
+            with patch.object(scanner.settings, "scan_dir", self.scans):
+                self.assertIsNone(scanner.report_warning(base.SCAN))
+                report.write_text(meta(want - 1), encoding="utf-8")
+                self.assertIn("older malimite-cli.jar", scanner.report_warning(base.SCAN))
+                report.unlink()
+                self.assertIsNone(scanner.report_warning(base.SCAN))  # no report, nothing to warn about
         finally:
             cm.__exit__(None, None, None)
 
@@ -236,6 +248,18 @@ class FinalizeTests(base.DynamicSessionTestCase):
             self.assertTrue(summary["network"])
             self.assertNotIn("req_headers", json.dumps(summary))
             self.regen.assert_awaited()
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_evidence_marked_before_finalize_stays_in_the_summary(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding"), _flow_event(s, 2, "f1")])
+        try:
+            r = self.client.post(f"/api/v1/scans/{base.SCAN}/dynamic/evidence",
+                                 json={"rule_id": "MASTG-TEST-0232", "flow_id": "f1", "session_id": sid})
+            self.assertEqual(r.status_code, 201, r.text)
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")  # writes a fresh summary
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(summary["evidence"]["MASTG-TEST-0232"][0]["flow_id"], "f1")
         finally:
             cm.__exit__(None, None, None)
 
