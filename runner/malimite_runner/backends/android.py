@@ -50,8 +50,12 @@ FRIDA_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm", "x86
 
 class AndroidBackend(Backend):
     def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None,
-                 external_port: int | None = None, java_bridge: str | None = None):
+                 external_port: int | None = None, java_bridge: str | None = None,
+                 server_port: int | None = None):
         self._adb = adb
+        # Device port of the managed frida-server (MALIMITE_FRIDA_SERVER_PORT): another port than 27042 leaves a
+        # frida-server someone else runs there alone. Malimite Agent's own port, when its server is used, wins.
+        self._server_port = server_port or REMOTE_FRIDA_PORT
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
@@ -247,7 +251,7 @@ class AndroidBackend(Backend):
             local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
         _, remote = self._dev(serial, "shell", f"sha256sum {REMOTE_FRIDA} 2>/dev/null")
         running = self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip()
-        port = self._frida_port.get(serial, REMOTE_FRIDA_PORT)
+        port = self._frida_port.get(serial, self._server_port)
         if remote.split()[:1] == [local_sha] and running and self._listening(serial, port):
             return
         if running:
@@ -281,7 +285,7 @@ class AndroidBackend(Backend):
         if serial not in self._ports:
             self._ports[serial] = 27200 + len(self._ports)
         port = self._ports[serial]
-        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{self._frida_port.get(serial, REMOTE_FRIDA_PORT)}")
+        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{self._frida_port.get(serial, self._server_port)}")
         return port
 
     def _listening(self, serial: str, port: int) -> bool:
