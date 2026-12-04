@@ -8,6 +8,7 @@ from typing import Any
 import websockets
 from websockets.asyncio.client import connect
 
+from . import frida_pool
 from .backends.base import Backend
 from .config import Config
 from .session_manager import SessionManager
@@ -46,8 +47,10 @@ class RunnerClient:
         headers = {"Authorization": f"Bearer {self._cfg.token}"}
         async with connect(self._cfg.ws_url, additional_headers=headers, max_size=8 * 1024 * 1024) as ws:
             devices = await asyncio.to_thread(manager.devices)
+            clients = await asyncio.to_thread(frida_pool.runner_info)  # frida_clients, frida_auto_install
             await ws.send(json.dumps({"type": "hello", "runner_id": self._cfg.label, "version": "0.1.0",
-                                      "devices": devices, "active_sessions": manager.active_session_ids()}))
+                                      "devices": devices, "active_sessions": manager.active_session_ids(),
+                                      **clients}))
             reply = json.loads(await ws.recv())
             if reply.get("type") != "hello_ack" or not reply.get("accepted"):
                 raise websockets.exceptions.InvalidMessage(f"hello refused: {reply}")

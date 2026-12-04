@@ -21,6 +21,14 @@ class FakeBackendTests(unittest.TestCase):
         devices = FakeBackend(FIXTURE).list_devices()
         self.assertEqual(devices[0]["serial"], "fake-0")
 
+    def test_frida_matrix_adds_one_device_per_client_status(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"MALIMITE_FAKE_FRIDA_MATRIX": "1"}):
+            devices = FakeBackend(FIXTURE).list_devices()
+        self.assertEqual([d["frida_client_status"] for d in devices],
+                         ["available", "installable", "missing", "no_server"])
+        self.assertEqual(len({d["serial"] for d in devices}), 4)
+
     def test_fake_device_reports_the_same_preflight_fields_as_android(self):
         from unittest.mock import patch
         from malimite_runner.backends.android import AndroidBackend

@@ -1511,6 +1511,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-ev.open .dyn-detail{display:block}
 .dyn-pair{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:start;margin-top:.5rem}
 .dyn-pair-qr svg{display:block;width:200px;height:200px;border-radius:6px}
+.dyn-frida-fix{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-start;margin-top:.6rem;color:var(--text)}
+.dyn-frida-qr:empty{display:none}
+.dyn-frida-qr svg{display:block;width:96px;height:96px;border-radius:4px;background:#fff}
 .dyn-pair-steps{margin:0;padding-left:1.2rem;font-size:.86rem;display:flex;flex-direction:column;gap:.4rem}
 @media(max-width:640px){.dyn-pair{grid-template-columns:1fr}.dyn-pair-qr svg{margin:0 auto}}
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
@@ -1557,6 +1560,7 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
 .dynh-tog .ico{transition:transform .12s;color:var(--muted)}
 .dynh-tog[aria-expanded="true"] .ico{transform:rotate(90deg)}
 .dyn-table tr.dynh-row td{white-space:normal;background:var(--bg)}
+.dyn-table td.dyng-frida{white-space:normal;min-width:9rem;max-width:15rem}
 /* Global Dynamic page: Devices and Probes */
 #dyng-page{max-width:1400px}
 #dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
@@ -4491,12 +4495,14 @@ async function tabDynamic(el, id, detail) {
     Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, evidence: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const [devices, probes, sessions, findings, agents, hist] = await Promise.all([
+  const [devices, probes, sessions, findings, agents, hist, runnerList] = await Promise.all([
     api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`),
     api(`/scans/${id}/vulnerabilities`).catch(() => []),   // only feeds the plan; a scan without findings still launches
     api('/dynamic/agents').catch(() => []),                // only explains a missing device
-    api(`/scans/${id}/dynamic/history`).catch(() => null)]);  // the Verdicts card; left out when it fails
+    api(`/scans/${id}/dynamic/history`).catch(() => null),  // the Verdicts card; left out when it fails
+    api('/dynamic/runners').catch(() => [])]);             // the Frida client pool path in a fix message
   dynView.probes = probes;
+  dynLaunch.runners = runnerList;
   dynLaunch.package = detail.bundle_id || '';
   dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
     .map(f => dynBaseRule(f.rule_id)));
@@ -4536,12 +4542,14 @@ function dynPresetProbes(key, probes) {
 
 function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null) {
   dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
-  const firstReady = devices.find(d => !d.busy_session_id)?.device_id;
+  const firstReady = (devices.find(d => !d.busy_session_id && !dynFridaBlock(d)) || devices.find(d => !d.busy_session_id))?.device_id;
+  const fridaNote = d => ({available: ' · Frida client ready', installable: ' · Frida client installs on first session',
+    missing: ' · no Frida client', no_server: ' · no frida-server'})[d.frida_client_status] || '';
   const deviceCards = devices.map(d => `
     <label class="dynl-card${d.busy_session_id ? ' is-off' : ''}">
       <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === firstReady ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
       <span><strong>${esc(d.label)}</strong> <span class="badge badge-queued">${esc(d.platform)}</span>
-        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')}${d.agent_version ? ' · Malimite Agent ' + esc(d.agent_version) : ''} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
+        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')}${d.agent_version ? ' · Malimite Agent ' + esc(d.agent_version) : ''}${esc(fridaNote(d))} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
     </label>`).join('');
   const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
   const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
@@ -4641,6 +4649,7 @@ function dynConsoleShell(id) {
       <div class="dyn-strip">
         <span class="dyn-rec" id="dyn-rec" hidden></span>
         <span class="dyn-icpt" id="dyn-icpt" hidden></span>
+        <span class="dyn-chip" id="dyn-frida" role="status" hidden></span>
         <span id="dyn-state"></span>
         <span class="muted mono" id="dyn-sid"></span>
         <span id="dyn-chips" style="display:contents"></span>
@@ -4871,6 +4880,7 @@ function dynPlanUpdate(id) {
   const maxIntr = c.probes.reduce((m, p) => (rank[p.intrusiveness] > rank[m] ? p.intrusiveness : m), 'passive');
   const preset = document.querySelector('input[name="dyn-preset"]:checked')?.value;
   const pct = open.size ? Math.round(100 * covered.size / open.size) : 0;
+  const fridaBlock = c.dev ? dynFridaBlock(devNow, dynLaunch.runners) : '';
   plan.innerHTML = `
     <h3 style="margin:0">Session plan</h3>
     <dl class="dynl-dl">
@@ -4888,15 +4898,19 @@ function dynPlanUpdate(id) {
     <div class="dynl-sub">${open.size
       ? `${covered.size} of ${open.size} open rule${open.size === 1 ? '' : 's'} can be verified.${open.size > covered.size ? ` The other ${open.size - covered.size} have no matching probe.` : ''}`
       : 'This scan has no open findings.'}</div>
-    <button type="button" class="btn btn-primary" id="dyn-start" style="width:100%;margin-top:.9rem" ${c.dev && c.probes.length ? '' : 'disabled'} onclick="dynReview('${id}')">${ico('play')} Review &amp; start…</button>
+    ${fridaBlock ? `<div class="alert ${devNow.frida_client_status === 'no_server' ? 'alert-error' : 'alert-warn'}" id="dyn-frida-block" role="alert" style="margin-top:.9rem;font-size:.82rem">
+        ${esc(fridaBlock)}${devNow.frida_client_status === 'no_server' ? dynFridaFixHtml(devNow) : ''}</div>`
+      : devNow.frida_client_status === 'installable' ? `<div class="alert alert-info" id="dyn-frida-install" style="margin-top:.9rem;font-size:.82rem">Frida client ${esc(devNow.frida_client || devNow.frida_server || '')} will be installed first (~1 min).</div>` : ''}
+    <button type="button" class="btn btn-primary" id="dyn-start" style="width:100%;margin-top:.9rem" ${c.dev && c.probes.length && !fridaBlock ? '' : 'disabled'} onclick="dynReview('${id}')">${ico('play')} Review &amp; start…</button>
     <div class="dynl-sub" style="margin-top:.4rem">You confirm authorization on the next step. Nothing runs on the device before that.</div>
     <div id="dyn-msg"></div>`;
+  dynFridaQrFill(plan);
 }
 
 // The consent step: says exactly what will happen, and Start stays disabled until every box is ticked.
 async function dynReview(id) {
   const c = dynChosen();
-  if (!c.dev || !c.probes.length) return;
+  if (!c.dev || !c.probes.length || dynFridaBlock(c.agent)) return;
   const pkg = dynLaunch.package;
   const intrusive = c.probes.filter(p => p.intrusiveness !== 'passive');
   const items = [
@@ -4991,7 +5005,9 @@ async function dynNewToken() {
     box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now and run it on the machine that has the device
       (after <span class="mono">pip install './runner[android]'</span>).</p><pre class="dyn-pre" id="dyn-token-cmd">${esc(cmd)}</pre>
       <p class="muted" style="margin:.35rem 0 0;font-size:.8rem">MALIMITE_FRIDA_SERVER is one frida-server binary, or a directory of release files
-      named <span class="mono">frida-server-&lt;version&gt;-android-&lt;arch&gt;</span>; the runner picks the one matching its frida module and the device ABI.
+      named <span class="mono">frida-server-&lt;version&gt;-android-&lt;arch&gt;</span>; the runner picks the one matching the device ABI.
+      Each session uses a Frida client that matches the device's frida-server, from the pool in <span class="mono">~/.cache/malimite/frida-clients</span>
+      (MALIMITE_FRIDA_CLIENTS); a missing version is installed from PyPI on first use unless MALIMITE_FRIDA_AUTO_INSTALL=0.
       ${apiKey() ? 'Replace YOUR_API_KEY with this server\'s API key. ' : ''}See docs/dynamic-analysis/RUNNER.md.</p>`;
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
@@ -5068,7 +5084,77 @@ const DYNG_ROOT = new Map([['adb', 'adbd as root'], ['su', 'su (uid 0)'], ['adb-
 const dyngKnown = v => v != null && v !== '' && v !== 'unknown';
 const dyngVal = v => dyngKnown(v) ? esc(String(v)) : '<span class="muted">unknown</span>';
 
-function dyngFridaCell(d) {
+/* Frida client pool (PROTOCOL.md section 4): the runner runs each session with a client matching the device's
+   frida-server, installed on first use when allowed. Only "missing" and "no_server" block a session. */
+const DYN_FRIDA_LINK = 'malimite://frida';
+const DYN_FRIDA_CHIP = {
+  available: ['badge-done', 'client ready', 'A matching Frida client is in the runner\'s pool.'],
+  installable: ['badge-queued', 'client will be installed on first session', 'The runner installs the matching Frida client from PyPI when a session starts (about a minute).'],
+  missing: ['badge-running', 'client missing', ''],
+  no_server: ['badge-error', 'no frida-server', ''],
+};
+function dynFridaPool(d, runners) {
+  const r = (runners || []).find(x => x.runner_id === d.runner_id);
+  return r?.frida_pool || '~/.cache/malimite/frida-clients';
+}
+// The frida-server flavor (Official, Florida, strongR…) is known only for a bridge phone, from its agent's status.
+function dynFridaFlavor(d, agents) {
+  if (!dynIsBridge(d)) return '';
+  const a = (agents || []).find(x => 'agent:' + x.agent_id === d.serial);
+  return a?.status?.frida?.source || '';
+}
+// The text that blocks Start, or '' when the device can run a session.
+function dynFridaBlock(d, runners) {
+  if (d.frida_client_status === 'missing') return `No Frida client ${d.frida_server || ''} for this device's frida-server, and automatic install is off. Turn on automatic install or add a venv under ${dynFridaPool(d, runners)}/${d.frida_server || '<version>'}.`;
+  if (d.frida_client_status === 'no_server') return 'This device has no frida-server. Install one with Malimite Agent on the phone (its Frida server screen), or start frida-server on the device yourself.';
+  return '';
+}
+// The no_server fix: a deep link to Malimite Agent's Frida server screen, a QR code of it, and for a phone on the
+// agent bridge a button that shows a notification on the phone. The QR is filled in by dynFridaQrFill.
+function dynFridaFixHtml(d) {
+  const agent = dynIsBridge(d) && String(d.serial || '').startsWith('agent:') ? d.serial.slice(6) : '';
+  return `<div class="dyn-frida-fix">
+    <div class="dyn-frida-qr" aria-hidden="true"></div>
+    <div>
+      <a class="btn btn-outline btn-sm" href="${DYN_FRIDA_LINK}">Open Malimite Agent's Frida screen</a>
+      <div class="muted" style="font-size:.78rem;margin-top:.3rem">The link works when this page is open on the phone. Or scan the code with the phone's camera.</div>
+      ${agent ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:.4rem" data-agent="${escAttr(agent)}" onclick="dynFridaPrompt(this, this.dataset.agent)">${ico('send')} Send prompt to phone</button><span class="muted dyn-frida-sent" role="status" style="font-size:.78rem;margin-left:.4rem"></span>` : ''}
+    </div>
+  </div>`;
+}
+let dynFridaQrSvg = null;
+async function dynFridaQrFill(root) {
+  const boxes = [...(root || document).querySelectorAll('.dyn-frida-qr')];
+  if (!boxes.length) return;
+  try { dynFridaQrSvg = dynFridaQrSvg || (await api('/dynamic/agents/frida-link')).qr_svg; }
+  catch (_) { boxes.forEach(b => b.remove()); return; }   // the link still works without the code
+  boxes.forEach(b => { b.innerHTML = dynFridaQrSvg; });   // server-built SVG of a fixed link
+}
+async function dynFridaPrompt(btn, agentId) {
+  const out = btn.nextElementSibling;
+  btn.disabled = true;
+  try {
+    const r = await api(`/dynamic/agents/${encodeURIComponent(agentId)}/frida-prompt`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    out.textContent = r?.throttled ? 'Not sent: the phone got a prompt less than a minute ago. Check its notifications.'
+      : 'Sent. Check the phone\'s notifications.';
+  } catch (e) {
+    out.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function dyngFridaCell(d, runners = [], agents = []) {
+  const chip = DYN_FRIDA_CHIP[d.frida_client_status];
+  if (chip) {
+    const flavor = dynFridaFlavor(d, agents);
+    const server = d.frida_client_status === 'no_server' ? '<span class="muted">none running</span>'
+      : dyngKnown(d.frida_server) ? `<span class="mono">${esc(d.frida_server)}</span>${flavor ? ' · ' + esc(flavor) : ''}` : dyngVal(null);
+    const why = chip[2] || dynFridaBlock(d, runners);
+    const fix = d.frida_client_status === 'missing'
+      ? `<div class="dyng-warn" style="font-size:.76rem;overflow-wrap:anywhere;margin-top:.2rem">Turn on automatic install or add a venv under <span class="mono">${esc(dynFridaPool(d, runners))}/${esc(d.frida_server || '')}</span></div>` : '';
+    return `${server}<div><span class="badge ${chip[0]}" title="${escAttr(why)}">${esc(chip[1])}</span></div>${fix}`;
+  }
   if (!dyngKnown(d.frida_server)) return dyngVal(null);
   if (d.frida_server === 'none') return '<span class="muted">not running</span>';
   if (d.frida_match === true) return `${esc(d.frida_server)} <span class="muted">(matches)</span>`;
@@ -5077,7 +5163,7 @@ function dyngFridaCell(d) {
 }
 
 // [state, title, detail]; state is 'ok', 'warn' or 'unk'. Only what the runner reported; nothing is inferred.
-function dyngPreflight(d) {
+function dyngPreflight(d, runners = []) {
   if (d.adb_ok == null) return [['unk', 'No preflight info', 'This runner is older and does not report it. Update the runner.']];
   const out = [];
   if (d.adb_ok === true) out.push(['ok', 'adb reachable', `${d.serial || d.device_id} · Android ${dyngKnown(d.android_version) ? d.android_version : '?'} (SDK ${dyngKnown(d.sdk) ? d.sdk : '?'})`]);
@@ -5088,9 +5174,16 @@ function dyngPreflight(d) {
   else out.push(['unk', 'Root: unknown', 'The root check did not finish.']);
   const client = dyngKnown(d.frida_client) && d.frida_client !== 'none' ? d.frida_client : null;
   const push = d.frida_server_binary ? `the runner starts ${d.frida_server_binary}.` : '';
-  if (d.frida_client === 'none') out.push(['warn', 'Runner has no frida module', 'Install it on the runner machine: pip install \'./runner[android]\'.']);
+  const fs = d.frida_client_status;
   if (d.frida_server_binary_error) out.push(['warn', 'No frida-server to start', d.frida_server_binary_error]);
-  if (d.frida_match === true) out.push(['ok', `frida-server ${d.frida_server} running`, `Matches the runner (${client}).`]);
+  // A runner with a Frida client pool reports frida_client_status; an older one only frida_client and frida_match.
+  if (fs === 'available') out.push(['ok', `frida-server ${d.frida_server}, Frida client ${client || d.frida_server} ready`, 'The runner uses this client from its pool for sessions on this device.']);
+  else if (fs === 'installable') out.push(['ok', `frida-server ${d.frida_server}, Frida client ${client || d.frida_server} not installed yet`, 'The runner installs it from PyPI when the first session starts (about a minute).']);
+  else if (fs === 'missing') out.push(['warn', `frida-server ${d.frida_server}: no matching Frida client`, dynFridaBlock(d, runners)]);
+  else if (fs === 'no_server') out.push(['warn', 'No frida-server on this device', dynFridaBlock(d, runners)]);
+  else if (d.frida_client === 'none') out.push(['warn', 'Runner has no frida module', 'Install it on the runner machine: pip install \'./runner[android]\'.']);
+  if (fs) { /* reported above */ }
+  else if (d.frida_match === true) out.push(['ok', `frida-server ${d.frida_server} running`, `Matches the runner (${client}).`]);
   else if (d.frida_match === false) out.push(push ? ['ok', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions differ; ' + push]
     : ['warn', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions must match exactly. Replace frida-server or change the runner\'s frida module.']);
   else if (d.frida_server === 'none') out.push(push ? ['ok', 'frida-server not running yet', 'When a session starts, ' + push]
@@ -5106,11 +5199,15 @@ function dyngPreflight(d) {
   return out;
 }
 
-function dyngPreflightHtml(d) {
+function dyngPreflightHtml(d, runners = []) {
   const icon = {ok: 'check', warn: 'alert', unk: 'info'};
   const label = {ok: 'OK', warn: 'Warning', unk: 'Unknown'};
   return `<h3 style="margin:0">Preflight · ${esc(d.label)}</h3>
-    <ul class="dyng-pf" aria-label="Preflight checks for ${escAttr(d.label)}">${dyngPreflight(d).map(([st, t, detail]) =>
+    ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:.6rem 0 0;font-size:.84rem">
+      <strong>Sessions cannot start on this device: it has no frida-server.</strong> Install one with Malimite Agent: its Frida
+      server screen downloads the right build for this phone and starts it. Without the agent, start frida-server on the device yourself.
+      ${dynFridaFixHtml(d)}</div>` : ''}
+    <ul class="dyng-pf" aria-label="Preflight checks for ${escAttr(d.label)}">${dyngPreflight(d, runners).map(([st, t, detail]) =>
       `<li class="${st}" data-pf="${st}">${ico(icon[st])}<div><strong><span class="sr-only">${label[st]}: </span>${esc(t)}</strong>${detail ? `<div class="d">${esc(detail)}</div>` : ''}</div></li>`).join('')}</ul>
     <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
 }
@@ -5193,7 +5290,7 @@ function dyngDevices(view, status) {
       <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
       <td class="mono">${dyngVal(d.abi)}</td>
       <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
-      <td>${dyngFridaCell(d)}</td>
+      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}</td>
       <td>${esc(d.runner_label || '')}</td>
       <td>${d.busy_session_id
         ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
@@ -5229,8 +5326,9 @@ function dyngDevices(view, status) {
       ${dyngAgentsHtml(status.agents || [])}
     </div>
     ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite" style="margin:0">
-      <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel)}</aside>` : ''}
+      <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel, status.runners)}</aside>` : ''}
     </div>`;
+  dynFridaQrFill(view);
   const table = view.querySelector('#dyng-devices');
   if (!table) return;
   const pick = tr => {
@@ -5556,8 +5654,26 @@ function dynAdd(ev) {
   if (ev.seq > dynView.lastSeq) dynView.lastSeq = ev.seq;
 }
 
+// runner.frida_client: the runner installing or picking the session's Frida client (PROTOCOL.md section 4).
+function dynFridaEventText(d) {
+  const v = d?.version ? ' ' + d.version : '';
+  if (d?.state === 'installing') return `Installing Frida client${v} from PyPI…`;
+  if (d?.state === 'ready') return `Frida client${v} ready (${d.match === 'major' ? 'same major version as the frida-server' : 'exact match'})`;
+  if (d?.state === 'failed') return `Frida client${v} could not be installed${d.error ? ': ' + d.error : ''}`;
+  return `Frida client${v}: ${d?.state || 'unknown'}`;
+}
+
 function dynRenderEvents() {
   dynRenderSide();
+  const fe = dynView.events.findLast(e => e.kind === 'runner.frida_client');
+  const fchip = document.getElementById('dyn-frida');
+  if (fchip) {
+    fchip.hidden = !fe;
+    if (fe) {
+      fchip.textContent = dynFridaEventText(fe.data);
+      fchip.style.color = fe.data?.state === 'failed' ? 'var(--red)' : fe.data?.state === 'ready' ? 'var(--green)' : '';
+    }
+  }
   const box = document.getElementById('dyn-events');
   if (!box) return;
   const f = dynView.filter.trim().toLowerCase();
@@ -5573,7 +5689,7 @@ function dynRenderEvents() {
         <span class="mono">${esc(e.kind)}</span>
         <span class="muted mono">${esc(e.probe_id || e.source)}</span>
         ${e.severity_hint ? sevBadge(e.severity_hint) : ''}
-        <span class="dyn-preview muted">${esc(JSON.stringify(e.data).slice(0, 140))}</span>
+        <span class="dyn-preview muted">${esc(e.kind === 'runner.frida_client' ? dynFridaEventText(e.data) : JSON.stringify(e.data).slice(0, 140))}</span>
       </div>
       <div class="dyn-detail">
         <pre class="dyn-pre">${esc(JSON.stringify(e.data, null, 2))}</pre>

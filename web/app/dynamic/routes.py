@@ -16,7 +16,7 @@ from ..config import settings
 from . import finalize as finalize_mod
 from . import agent_hub, agents, evidence, flows, overrides, probes, qr, runners, sessions
 from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
-                     ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
+                     FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
                      validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
@@ -69,6 +69,8 @@ def _device_info(d: dict[str, Any]) -> dict[str, Any]:
         if isinstance(v, (str, int)):
             out[k] = str(v)[:80]
     out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
+    if d.get("frida_client_status") in ("available", "installable", "missing", "no_server"):
+        out["frida_client_status"] = d["frida_client_status"]
     if isinstance(d.get("frida_server_binary_error"), str):
         out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
     if isinstance(d.get("agent_modes"), list):
@@ -88,6 +90,15 @@ def _device_list() -> list[dict[str, Any]]:
     return out
 
 
+def _runner_frida(conn: runners.RunnerConn | None) -> dict[str, Any]:
+    """The runner's Frida client pool as it reported it in hello; frida_pool (the directory) only for the web's own
+    bridge runner, whose setting the web knows."""
+    bridge = conn is not None and conn.runner_id == agent_hub._bridge_runner
+    return {"frida_clients": conn.frida_clients if conn else None,
+            "frida_auto_install": conn.frida_auto_install if conn else None,
+            "frida_pool": settings.dynamic_frida_clients if bridge else None}
+
+
 @router.get("/status", response_model=DynamicStatus)
 async def dynamic_status() -> DynamicStatus:
     if not settings.dynamic_enabled:
@@ -95,7 +106,7 @@ async def dynamic_status() -> DynamicStatus:
     return DynamicStatus(
         enabled=True,
         runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True,
-                  "devices": len(c.devices)} for c in runners.all_live()],
+                  "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
         devices=_device_list())
 
 
@@ -109,8 +120,8 @@ async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
 @router.get("/runners")
 async def list_runners() -> list[dict[str, Any]]:
     _gate()
-    live = {c.runner_id for c in runners.all_live()}
-    return [dict(r, connected=r["runner_id"] in live) for r in runners.list_runner_records()]
+    return [dict(r, connected=runners.get(r["runner_id"]) is not None, **_runner_frida(runners.get(r["runner_id"])))
+            for r in runners.list_runner_records()]
 
 
 @router.get("/devices")
@@ -470,6 +481,25 @@ async def create_agent_pairing(body: AgentPairingIn) -> dict[str, Any]:
 async def list_agents() -> list[dict[str, Any]]:
     _gate()
     return [dict(a, bridge=agent_hub.bridge_state(a["agent_id"])) for a in agents.list_agents()]
+
+
+FRIDA_LINK = "malimite://frida"
+
+
+@router.get("/agents/frida-link")
+async def agent_frida_link() -> dict[str, str]:
+    """The deep link that opens Malimite Agent's Frida server screen, and a QR code of it (SVG)."""
+    _gate()
+    return {"link": FRIDA_LINK, "qr_svg": qr.svg(FRIDA_LINK)}
+
+
+@router.post("/agents/{agent_id}/frida-prompt")
+async def agent_frida_prompt(agent_id: str, body: FridaPromptIn | None = None) -> dict[str, bool]:
+    """Ask a bridge-connected agent to show its "Install a frida-server" notification. 409 when it is not connected.
+    {sent: false, throttled: true} when the agent showed one less than 60 s ago and so shows nothing now."""
+    _gate()
+    throttled = await agent_hub.frida_prompt(agent_id, (body or FridaPromptIn()).reason)
+    return {"sent": not throttled, "throttled": throttled}
 
 
 @router.delete("/agents/{agent_id}", status_code=204)
