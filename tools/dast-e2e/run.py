@@ -76,8 +76,9 @@ class Fatal(Exception):
 # ── HTTP ───────────────────────────────────────────────────────────────────────
 
 class Api:
-    def __init__(self, base: str):
+    def __init__(self, base: str, key: str = ""):
         self.base = base
+        self.key = key  # sent as X-Api-Key when the test web has an API_KEY
 
     def call(self, method: str, path: str, body=None, raw: bytes | None = None, ctype: str | None = None,
              timeout: float = 60):
@@ -86,6 +87,8 @@ class Api:
             data, headers = json.dumps(body).encode(), {"Content-Type": "application/json"}
         if ctype:
             headers["Content-Type"] = ctype
+        if self.key:
+            headers["X-Api-Key"] = self.key
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -169,8 +172,16 @@ def device_state(serial: str) -> dict:
     _, rev = adb(serial, "reverse", "--list")
     _, fwd = adb(serial, "forward", "--list")
     rc, ca = adb(serial, "shell", "ls", "-d", "/data/local/tmp/malimite-ca")
+    # Root redirect (agent bridge) and system-CA bind mounts, also inside zygote's namespace; tun = a VPN is up.
+    _, ipt = adb(serial, "shell", "su -c 'iptables -t nat -S; iptables -S; ip6tables -t nat -S; ip6tables -S' 2>&1")
+    _, mounts = adb(serial, "shell", "su -c 'cat /proc/1/mounts; for z in $(pidof zygote64 zygote); do "
+                                     "cat /proc/$z/mounts; done' 2>&1")
+    _, links = adb(serial, "shell", "ls", "/sys/class/net")
     return {"http_proxy": proxy, "reverse": rev, "forward": "\n".join(l for l in fwd.splitlines() if serial in l),
-            "ca_dir_present": rc == 0 and "No such file" not in ca}
+            "ca_dir_present": rc == 0 and "No such file" not in ca,
+            "malimite_iptables": [l for l in ipt.splitlines() if "MALIMITE" in l.upper()],
+            "cacert_mounts": sum("cacerts" in l for l in mounts.splitlines()),
+            "tun": sorted(l for l in links.split() if l.startswith("tun"))}
 
 
 initial_state: dict = {}  # device state before this run: forwards or reverses someone else made are not ours
@@ -178,7 +189,9 @@ initial_state: dict = {}  # device state before this run: forwards or reverses s
 
 def device_clean(st: dict) -> bool:
     return st["http_proxy"] in ("null", "", ":0") and not st["ca_dir_present"] and \
-        st["reverse"] == initial_state.get("reverse", "") and st["forward"] == initial_state.get("forward", "")
+        st["reverse"] == initial_state.get("reverse", "") and st["forward"] == initial_state.get("forward", "") and \
+        not st["malimite_iptables"] and st["cacert_mounts"] == initial_state.get("cacert_mounts", 0) and \
+        st["tun"] == initial_state.get("tun", [])
 
 
 def base_id(probe_id) -> str:
@@ -201,11 +214,16 @@ def session_row(api: Api, scan_id: str, sid: str) -> dict:
     return api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}")
 
 
+def session_body(device_id: str, package: str, probes: list[str], options: dict, **extra) -> dict:
+    return {"device_id": device_id, "package": package, "probes": [{"id": p} for p in probes], "options": options,
+            "consent": {"accepted": True, "statement_version": "1", "scope_note": "E2E"}, **extra}
+
+
 def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: list[str], options: dict,
                 dwell: float, want_probe_events: bool, mode: str | None = None, on_created=None, on_running=None,
-                min_running: float = 0) -> tuple[str, dict, list[dict]]:
-    body = {"device_id": device_id, "package": PACKAGE, "probes": [{"id": p} for p in probes], "options": options,
-            "consent": {"accepted": True, "statement_version": "1", "scope_note": "E2E"}}
+                min_running: float = 0, package: str = PACKAGE, launch=None, **extra) -> tuple[str, dict, list[dict]]:
+    """launch(sid): drives the app instead of the launcher tap; extra: more SessionCreate fields (confirm_bypass)."""
+    body = session_body(device_id, package, probes, options, **extra)
     if mode:
         body["mode"] = mode
     sid = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions", body=body)["session_id"]
@@ -222,7 +240,10 @@ def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: lis
     t_running = time.monotonic()
     if on_running:
         on_running(sid)
-    adb(serial, "shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    if launch:
+        launch(sid)
+    else:
+        adb(serial, "shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
     if want_probe_events:  # each probe has spoken, or the dwell runs out
         end = time.monotonic() + dwell
         while time.monotonic() < end:
@@ -255,6 +276,11 @@ def main() -> int:
     ap.add_argument("--boot-emulator", metavar="AVD", help="start this AVD if the device is absent, kill it at the end")
     ap.add_argument("--dwell", type=float, default=30, help="max seconds to wait for probe events after launch")
     ap.add_argument("--json-out", type=Path, help="also write the result JSON here")
+    ap.add_argument("--frida-port", type=int, help="device port for the managed frida-server (default 27042); use "
+                    "another one when someone else's frida-server holds 27042")
+    ap.add_argument("--sample-app", action="store_true",
+                    help="instead of the lab baseline: tools/dast-sample-app checked against its expected.json "
+                         "(A1 static, A2 passive probes, A3 capture, A4 pinning bypass, A5 overrides/evidence)")
     x = ap.add_argument_group("branch checks, on top of the baseline")
     x.add_argument("--probe-coverage", action="store_true", help="feat/dast-probe-coverage expectations")
     x.add_argument("--guided", action="store_true", help="feat/dast-guided-mode before the merge: one guided session")
@@ -274,8 +300,11 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="malimite-e2e-"))
     print(f"repo {repo}\nwork {work}", flush=True)
     out = {"repo": str(repo), "port": a.port, "work": str(work), "checks": results}
+    global PACKAGE
+    if a.sample_app:
+        PACKAGE = json.loads((repo / "tools/dast-sample-app/expected.json").read_text())["package"]
     try:
-        _run(a, repo, work)
+        _run_sample(a, repo, work) if a.sample_app else _run(a, repo, work)
     except Fatal as e:
         check("harness step", False, str(e))
     except Exception as e:  # a crash in the harness is a failure too, with its traceback
@@ -319,7 +348,57 @@ def _device_up(serial: str) -> bool:
         return False
 
 
-def _run(a, repo: Path, work: Path) -> None:
+def start_services(a, repo: Path, work: Path, jar: Path, frida_server: str | None, api_key: str = "",
+                   web_env: dict | None = None, runner: bool = True) -> tuple[Api, Path, str | None, Path]:
+    """Test web on a.port (fresh SCAN_DIR, never ~/.malimite) and, with runner=True, a runner for a.serial."""
+    scans = work / "scans"
+    scans.mkdir()
+    env = dict(os.environ, SCAN_DIR=str(scans), DYNAMIC_ENABLED="true", API_KEY=api_key, CLI_JAR=str(jar),
+               DYNAMIC_RUNNERS_PATH=str(work / "dynamic-runners.json"), DYNAMIC_PROBES_DIR=str(repo / "probes"),
+               LLM_CONFIG_PATH=str(work / "llm-config.json"), SLACK_WEBHOOK_URL="", SCAN_RETENTION_DAYS="0",
+               PYTHONPATH=str(repo / "web"), PYTHONDONTWRITEBYTECODE="1", PORT=str(a.port), **(web_env or {}))
+    if "GHIDRA_HOME" not in env and (Path.home() / ".malimite-native/tools/ghidra").is_dir():
+        env["GHIDRA_HOME"] = str(Path.home() / ".malimite-native/tools/ghidra")
+    web_log = work / "web.log"
+    web = spawn("web", [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port",
+                        str(a.port)], repo / "web", env, web_log)
+    api = Api(f"http://127.0.0.1:{a.port}", api_key)
+
+    def web_up():
+        if web.poll() is not None:
+            raise Fatal(f"web exited {web.returncode}:\n{tail(web_log)}")
+        try:
+            return api.call("GET", "/api/v1/dynamic/status", timeout=3)[1]
+        except OSError:
+            return None
+    status = wait_for("web service", web_up, 60)
+    if not check("web up with dynamic enabled", isinstance(status, dict) and status.get("enabled"), status):
+        raise Fatal("dynamic disabled")
+    runner_log = work / "runner.log"
+    if not runner:
+        return api, scans, None, runner_log
+
+    tok = api.ok("POST", "/api/v1/dynamic/runners/token", body={"label": "e2e"})
+    renv = {k: v for k, v in os.environ.items() if not k.startswith("MALIMITE_")}
+    renv.update(MALIMITE_RUNNER_TOKEN=tok["token"], MALIMITE_WEB_URL=api.base, MALIMITE_RUNNER_LABEL="e2e",
+                MALIMITE_FRIDA_SERVER=frida_server, MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
+                MALIMITE_API_KEY=api_key, PYTHONPATH=str(repo / "runner"), PYTHONDONTWRITEBYTECODE="1")
+    if getattr(a, "frida_port", None):
+        renv["MALIMITE_FRIDA_SERVER_PORT"] = str(a.frida_port)
+    runner_p = spawn("runner", [a.runner_python, "-m", "malimite_runner", "-v"], repo / "runner", renv, runner_log)
+    device_id = f"{tok['runner_id']}:{a.serial}"
+
+    def device_listed():
+        if runner_p.poll() is not None:
+            raise Fatal(f"runner exited {runner_p.returncode}:\n{tail(runner_log)}")
+        return any(d["device_id"] == device_id for d in api.ok("GET", "/api/v1/dynamic/devices"))
+    wait_for("runner device", device_listed, 60)
+    check("runner connected and lists the device", True)
+    return api, scans, device_id, runner_log
+
+
+def preflight(a, work: Path, package: str) -> None:
+    """Device up, runner python, frida port free, initial device state, no stale copy of the test app."""
     global emulator_started
     serial = a.serial
     if not _device_up(serial):
@@ -337,25 +416,37 @@ def _run(a, repo: Path, work: Path) -> None:
                        capture_output=True, text=True)
     if not check("runner python has frida 16.5.1", r.stdout.strip() == "16.5.1", (r.stdout + r.stderr)[-500:]):
         raise Fatal(f"{a.runner_python} must have frida==16.5.1 and websockets (see README.md)")
-    # Managed mode starts frida-server on device port 27042; a frida-server someone else started there makes the
-    # session fail with "frida-server did not start". It is not ours to kill, so stop here and name it.
+    # Managed mode starts frida-server on device port 27042 (or --frida-port); a frida-server someone else started
+    # there makes the session fail with "frida-server did not start". It is not ours to kill: stop here and name it,
+    # or pass --frida-port to run ours on another port.
+    port = a.frida_port or 27042
     _, listen = adb(serial, "shell", "netstat", "-tlnp")
-    holder = [l for l in listen.splitlines() if ":27042 " in l and "LISTEN" in l and "malimite-frida" not in l]
-    if not check("device port 27042 free or held by malimite-frida-server", not holder, holder):
-        raise Fatal("stop the other frida-server on the device first (it is not started by Malimite)")
+    holder = [l for l in listen.splitlines() if f":{port} " in l and "LISTEN" in l and "malimite-frida" not in l]
+    if not check(f"device port {port} free or held by malimite-frida-server", not holder, holder):
+        raise Fatal("another frida-server holds that device port (not started by Malimite); use --frida-port")
     initial_state.update(device_state(serial))
     initial_state["frida_pids"] = adb(serial, "shell", "pidof", "malimite-frida-server")[1].split()
-    # Every build signs the lab app with a fresh throwaway key, so a copy installed earlier blocks `adb install -r`.
-    if PACKAGE in adb(serial, "shell", "pm", "list", "packages", PACKAGE)[1]:
-        adb(serial, "uninstall", PACKAGE)
-        print(f"       uninstalled a previously installed {PACKAGE}", flush=True)
+    # Every build signs the test app with a fresh throwaway key, so a copy installed earlier blocks `adb install -r`.
+    if package in adb(serial, "shell", "pm", "list", "packages", package)[1]:
+        adb(serial, "uninstall", package)
+        print(f"       uninstalled a previously installed {package}", flush=True)
 
+
+def cli_jar(a, repo: Path) -> Path:
     jar = a.cli_jar.resolve() if a.cli_jar else repo / "cli/target/malimite-cli.jar"
     if not a.cli_jar and (a.build_cli or not jar.is_file()):
-        r = subprocess.run(["mvn", "-B", "-ntp", "-q", "-pl", "cli", "-am", "package", "-DskipTests"], cwd=repo,
+        r = subprocess.run(["mvn", "-B", "-ntp", "-q", "-o", "-pl", "cli", "-am", "package", "-DskipTests"], cwd=repo,
                            capture_output=True, text=True)
         if not check("cli jar built", r.returncode == 0, (r.stdout + r.stderr)[-3000:]):
             raise Fatal("no cli jar")
+    return jar
+
+
+
+def _run(a, repo: Path, work: Path) -> None:
+    serial = a.serial
+    preflight(a, work, PACKAGE)
+    jar = cli_jar(a, repo)
 
     # Lab APK, built from a copy so the checkout under test gets no build/ folder.
     lab = work / "dast-lab-app"
@@ -365,31 +456,6 @@ def _run(a, repo: Path, work: Path) -> None:
     if not check("lab APK built", r.returncode == 0 and apk.is_file(), (r.stdout + r.stderr)[-3000:]):
         raise Fatal("no APK")
 
-    scans = work / "scans"
-    scans.mkdir()
-    env = dict(os.environ, SCAN_DIR=str(scans), DYNAMIC_ENABLED="true", API_KEY="", CLI_JAR=str(jar),
-               DYNAMIC_RUNNERS_PATH=str(work / "dynamic-runners.json"), DYNAMIC_PROBES_DIR=str(repo / "probes"),
-               LLM_CONFIG_PATH=str(work / "llm-config.json"), SLACK_WEBHOOK_URL="", SCAN_RETENTION_DAYS="0",
-               PYTHONPATH=str(repo / "web"), PYTHONDONTWRITEBYTECODE="1")
-    if "GHIDRA_HOME" not in env and (Path.home() / ".malimite-native/tools/ghidra").is_dir():
-        env["GHIDRA_HOME"] = str(Path.home() / ".malimite-native/tools/ghidra")
-    web_log = work / "web.log"
-    web = spawn("web", [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port",
-                        str(a.port)], repo / "web", env, web_log)
-    api = Api(f"http://127.0.0.1:{a.port}")
-
-    def web_up():
-        if web.poll() is not None:
-            raise Fatal(f"web exited {web.returncode}:\n{tail(web_log)}")
-        try:
-            return api.call("GET", "/api/v1/dynamic/status", timeout=3)[1]
-        except OSError:
-            return None
-    status = wait_for("web service", web_up, 60)
-    if not check("web up with dynamic enabled", isinstance(status, dict) and status.get("enabled"), status):
-        raise Fatal("dynamic disabled")
-
-    tok = api.ok("POST", "/api/v1/dynamic/runners/token", body={"label": "e2e"})
     frida_server = str(Path(a.frida_server).resolve())
     if a.onboarding:  # the runner picks frida-server-<ver>-android-<abi> from a directory
         fdir = work / "frida-dir"
@@ -397,20 +463,7 @@ def _run(a, repo: Path, work: Path) -> None:
         shutil.copy2(frida_server, fdir / "frida-server-16.5.1-android-x86_64")
         frida_server = str(fdir)
         adb(serial, "reverse", "tcp:39999", "tcp:39999")  # someone else's reverse: the runner must leave it
-    renv = {k: v for k, v in os.environ.items() if not k.startswith("MALIMITE_")}
-    renv.update(MALIMITE_RUNNER_TOKEN=tok["token"], MALIMITE_WEB_URL=api.base, MALIMITE_RUNNER_LABEL="e2e",
-                MALIMITE_FRIDA_SERVER=frida_server, MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
-                PYTHONPATH=str(repo / "runner"), PYTHONDONTWRITEBYTECODE="1")
-    runner_log = work / "runner.log"
-    runner = spawn("runner", [a.runner_python, "-m", "malimite_runner", "-v"], repo / "runner", renv, runner_log)
-    device_id = f"{tok['runner_id']}:{serial}"
-
-    def device_listed():
-        if runner.poll() is not None:
-            raise Fatal(f"runner exited {runner.returncode}:\n{tail(runner_log)}")
-        return any(d["device_id"] == device_id for d in api.ok("GET", "/api/v1/dynamic/devices"))
-    wait_for("runner device", device_listed, 60)
-    check("runner connected and lists the device", True)
+    api, scans, device_id, runner_log = start_services(a, repo, work, jar, frida_server)
     if a.onboarding:
         time.sleep(3)  # the runner reconciles leftovers right after its hello
         _, rev = adb(serial, "reverse", "--list")
@@ -513,6 +566,287 @@ def _run(a, repo: Path, work: Path) -> None:
         guided_session(api, scan_id, device_id, serial, GUIDED_MERGED if a.guided_merged else GUIDED_PRE_MERGE)
     if a.ci_client:
         ci_run(a, api, apk, serial, work)
+
+
+# ── --sample-app: tools/dast-sample-app driven by its expected.json (D2/D3) ───────────────────────────────────────
+
+SAMPLE_TAG = "MalimiteSample"
+PASSIVE_SAMPLE_PROBES = ["android.crypto.cipher-trace", "android.storage.prefs-write", "android.storage.file-write",
+                         "android.detect.root-frida", "android.net.pinning-observe", "android.webview.load",
+                         "android.ipc.intent-recv"]
+BYPASS_PROBE = "android.net.pinning-bypass"
+
+
+def sample_logcat(serial: str, since: str) -> list[str]:
+    """MALIMITE_SAMPLE lines logged after `since` (device epoch seconds)."""
+    _, out = adb(serial, "logcat", "-d", "-v", "raw", "-T", f"{since}.000", "-s", f"{SAMPLE_TAG}:I")
+    return [l.strip() for l in out.splitlines() if l.startswith("MALIMITE_SAMPLE ")]
+
+
+def sample_launcher(serial: str, exp: dict, sink: dict, wait: float = 90):
+    """launch(sid) for run_session: `am start ... --es scenario all`, then wait for the `all` line."""
+    def launch(_sid):
+        time.sleep(3)  # the spawned app finishes onCreate
+        since = adb(serial, "shell", "date", "+%s")[1].strip()
+        adb(serial, "shell", "am", "start", "-n", exp["launch"]["activity"], "--es", "scenario", "all")
+        end = time.monotonic() + wait
+        lines: list[str] = []
+        while time.monotonic() < end:
+            lines = sample_logcat(serial, since)
+            if any(l.startswith("MALIMITE_SAMPLE all ") for l in lines):
+                break
+            time.sleep(2)
+        time.sleep(3)  # late probe events and flows
+        sink["lines"] = lines
+        sink["result"] = {l.split()[1]: l.split()[2] for l in lines if len(l.split()) > 2 and "." not in l.split()[1]}
+        print("       app: " + "\n            ".join(l for l in lines if "." not in l.split()[1]), flush=True)
+    return launch
+
+
+def sample_report_checks(scans: Path, scan_id: str, sid: str, verdicts_want: dict, statics: set, tag: str) -> None:
+    html_p = scans / scan_id / "report.html"
+    html = html_p.read_text(errors="replace") if html_p.is_file() else ""
+    check(f"{tag}: report.html names session {sid[:8]}", sid in html, "no report.html" if not html else "sid missing")
+    sarif_p = scans / scan_id / "findings.sarif"
+    sarif = json.loads(sarif_p.read_text()) if sarif_p.is_file() else {"runs": []}
+    by_rule: dict[str, set] = {}
+    for run in sarif.get("runs", []):
+        for res in run.get("results", []):
+            rule = (res.get("message") or {}).get("text", "").split(":")[0]
+            by_rule.setdefault(rule, set()).add((res.get("properties") or {}).get("dynamicVerdict"))
+    for rule, want in verdicts_want.items():
+        if rule in statics:
+            check(f"{tag}: report.html has {rule} {want}", rule in html and want in html)
+            check(f"{tag}: SARIF {rule} dynamicVerdict = {want}", by_rule.get(rule) == {want},
+                  sorted(map(str, by_rule.get(rule, {"no result"}))))
+    return html, by_rule
+
+
+def network_checks(api: Api, scan_id: str, sid: str, exp: dict, tag: str) -> list[dict]:
+    vulns = api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities")
+    for rule, hosts in exp["network_findings_expected"].items():
+        for host in hosts:
+            rows = [v for v in vulns if v["rule_id"] == rule and v.get("affected_name") == host]
+            check(f"{tag}: {rule} {host} CONFIRMED", rows and rows[0]["dyn_verdict"] == "CONFIRMED",
+                  [(v["rule_id"], v.get("affected_name"), v.get("dyn_verdict")) for v in vulns
+                   if v["rule_id"].startswith("DYN-NET")] or "no DYN-NET rows")
+    creds = [v for v in vulns if v["rule_id"] == "DYN-NET-CREDS"]
+    want = next(f["params"] for s in exp["scenarios"] for f in s["network_findings"] if f["rule"] == "DYN-NET-CREDS")
+    check(f"{tag}: DYN-NET-CREDS names {', '.join(want)}",
+          creds and all(p in (creds[0].get("evidence") or "").lower() for p in want),
+          [c.get("evidence") for c in creds])
+    return vulns
+
+
+def _run_sample(a, repo: Path, work: Path) -> None:
+    serial = a.serial
+    exp = json.loads((repo / "tools/dast-sample-app/expected.json").read_text())
+    pkg = exp["package"]
+    preflight(a, work, pkg)
+    jar = cli_jar(a, repo)
+    app = work / "dast-sample-app"
+    shutil.copytree(repo / "tools/dast-sample-app", app, ignore=shutil.ignore_patterns("build"))
+    apk = work / "malimite-demo-wallet.apk"
+    r = subprocess.run(["bash", str(app / "build.sh"), str(apk)], capture_output=True, text=True)
+    if not check("sample APK built", r.returncode == 0 and apk.is_file(), (r.stdout + r.stderr)[-3000:]):
+        raise Fatal("no APK")
+    api_key = uuid.uuid4().hex  # a throwaway key: requests then carry an actor "api-key:<sha256 prefix>"
+    actor = "api-key:" + __import__("hashlib").sha256(api_key.encode()).hexdigest()[:8]
+    api, scans, device_id, runner_log = start_services(a, repo, work, jar, str(Path(a.frida_server).resolve()),
+                                                       api_key=api_key)
+    (work / "api-key.txt").write_text(api_key)  # for the UI check of a kept run
+
+    # A1: static rules
+    scan_id = api.upload("/api/v1/scans", apk)["scan_id"]
+    print(f"       scan {scan_id}", flush=True)
+    detail = wait_for("static scan", lambda: (d := api.ok("GET", f"/api/v1/scans/{scan_id}"))["state"] in
+                      ("done", "error") and d, 900, 3)
+    if not check("A1: static scan done", detail["state"] == "done", tail(scans / scan_id / "scan.log")):
+        raise Fatal("static scan failed")
+    statics = {v["rule_id"] for v in api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities")}
+    missing = sorted(set(exp["static_rules_expected"]) - statics)
+    check(f"A1: all {len(exp['static_rules_expected'])} expected static rules present", not missing,
+          {"missing": missing, "got": sorted(statics)})
+    for rule in exp["static_rules_not_expected"]:
+        check(f"A1: {rule} absent (expected.json static_rules_not_expected)", rule not in statics)
+    assess = json.dumps(api.ok("GET", f"/api/v1/scans/{scan_id}/assessments"))
+    for s in exp["scenarios"]:
+        for ctl in (s.get("assessment_controls") or {}):
+            check(f"A1: assessment {ctl} reported", ctl in assess)
+
+    # A2: every passive probe, no proxy
+    app_out: dict = {}
+    sid, row, events = run_session(api, scan_id, device_id, serial, PASSIVE_SAMPLE_PROBES, {}, 0, False,
+                                   package=pkg, launch=sample_launcher(serial, exp, app_out))
+    kinds = sorted({e["kind"] for e in events})
+    check("A2: session ended done", row["state"] == "done", {"state": row["state"], "error": row.get("error"),
+                                                              "runner_log": tail(runner_log)})
+    check("A2: app logged 'all ok 8/8' (no proxy: PIN PASS)", app_out.get("result", {}).get("all") == "ok",
+          app_out.get("lines"))
+    for s in exp["scenarios"]:
+        if s["probe"] and s["name"] != "pinning":  # pinning: net.tls.pin comes from the MITM proxy (A3)
+            for k in s["events"]:
+                check(f"A2: {s['name']} event {k}", k in kinds, kinds)
+    writes = [e["data"] for e in events if e["kind"] == "storage.file.write"]
+    crypto_scn = next(s for s in exp["scenarios"] if s["name"] == "storage")
+    for name, want in crypto_scn["file_writes"].items():
+        mine = [w for w in writes if str(w.get("path") or "").endswith("/" + name)]
+        check(f"A2: storage.file.write {name} append={want['append']}",
+              mine and all(w.get("append") is want["append"] for w in mine), mine or [w.get("path") for w in writes])
+    keys = {str(e["data"].get("pref_name")) for e in events if e["kind"] == "storage.prefs.write"}
+    check("A2: prefs keys " + ", ".join(crypto_scn["prefs_keys"]), set(crypto_scn["prefs_keys"]) <= keys, sorted(keys))
+    ipc = next(s for s in exp["scenarios"] if s["name"] == "ipc")
+    comps = {str(e["data"].get("component")) for e in events if e["kind"] == "ipc.intent.recv"}
+    check("A2: ipc.intent.recv TransferActivity", any(c.endswith("TransferActivity") for c in comps), sorted(comps))
+    print(f"       ipc components seen: {sorted(comps)} (expected.json lists {ipc['intent_recv_components']}; "
+          "MainActivity only on a cold start)", flush=True)
+    fin = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}/finalize", timeout=600)
+    check("A2/A5: finalize report regenerated, report_warning null",
+          fin.get("report_regenerated") is True and fin.get("report_warning") is None,
+          {k: fin.get(k) for k in ("report_regenerated", "report_warning")})
+    verdicts = {v["rule_id"]: v for v in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}/verdicts")}
+    print("       verdicts: " + ", ".join(f"{r}={v['verdict']}" for r, v in sorted(verdicts.items())), flush=True)
+    vulns = api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities")
+    for rule, want in exp["verdicts_expected"].items():
+        v = verdicts.get(rule) or {}
+        check(f"A2: verdict {rule} = {want}", v.get("verdict") == want,
+              {"got": v.get("verdict"), "reason": v.get("reason"), "kinds": kinds})
+        if rule in statics:
+            rows = [x for x in vulns if x["rule_id"] == rule]
+            check(f"A2: static {rule} rows carry {want}", rows and all(x["dyn_verdict"] == want and
+                  x["dyn_session_id"] == sid for x in rows), [(x["id"], x["dyn_verdict"]) for x in rows])
+    occ = {r: (v.get("occurrences") or {}) for r, v in verdicts.items() if v["verdict"] == "CONFIRMED"}
+    print("       occurrences: " + json.dumps({r: {k: o.get(k) for k in ("total", "attributable", "triggered")}
+                                                for r, o in occ.items()}), flush=True)
+    check("A2: 0232 occurrence triggered", (occ.get("MASTG-TEST-0232") or {}).get("triggered", 0) >= 1,
+          occ.get("MASTG-TEST-0232"))
+    check("A2: every CONFIRMED verdict has evidence", all(v["evidence"] for v in verdicts.values()
+                                                         if v["verdict"] == "CONFIRMED"),
+          {r: len(v["evidence"]) for r, v in verdicts.items()})
+    sample_report_checks(scans, scan_id, sid, exp["verdicts_expected"], statics, "A2")
+
+    # A3: capture with the system CA (MITM): network findings, pinning fails, teardown clean
+    app3: dict = {}
+    sid3, row3, ev3 = run_session(api, scan_id, device_id, serial, ["android.net.pinning-observe",
+                                  "android.webview.load"], {"capture_traffic": True, "system_ca": True}, 0, False,
+                                  package=pkg, launch=sample_launcher(serial, exp, app3))
+    check("A3: capture session ended done", row3["state"] == "done",
+          {"state": row3["state"], "error": row3.get("error"), "runner_log": tail(runner_log)})
+    traffic = [e["data"] for e in ev3 if e["kind"] == "runner.traffic"]
+    print(f"       runner.traffic: {traffic}", flush=True)
+    check("A3: runner.traffic capturing", any(d.get("state") == "capturing" for d in traffic), traffic)
+    check("A3: pinning fails under MITM ('pinning fail')", app3.get("result", {}).get("pinning") == "fail",
+          app3.get("lines"))
+    pin_lines = [l for l in app3.get("lines", []) if l.startswith("MALIMITE_SAMPLE pinning")]
+    check("A3: app says PIN FAIL", any("PIN FAIL" in l for l in pin_lines), pin_lines)
+    flows3 = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid3}/flows?limit=500")
+    print(f"       A3 flows: {len(flows3)}: " + ", ".join(sorted({f'{f['scheme']}://{f['host']}' for f in flows3})),
+          flush=True)
+    cands = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid3}/net-candidates")["candidates"]
+    pin = [c for c in cands if c["kind"] == "pinning_observed"]
+    check("A3: pinning_observed candidate for httpbin.org", pin and "httpbin.org" in pin[0]["hosts"],
+          [(c["kind"], c["hosts"]) for c in cands])
+    cleanup = [e["data"] for e in ev3 if e["kind"] == "runner.cleanup"]
+    check("A3: runner.cleanup clean", cleanup and all(d.get("clean") is True for d in cleanup), cleanup)
+    st = device_state(serial)
+    check("A3: device clean after capture (proxy, reverse, CA, mounts, VPN)", device_clean(st),
+          {"now": st, "before": initial_state})
+    fin3 = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid3}/finalize", timeout=600)
+    print(f"       A3 finalize network_findings={fin3.get('network_findings')} "
+          f"candidates={fin3.get('network_candidates')}", flush=True)
+    network_checks(api, scan_id, sid3, exp, "A3")
+
+    # A4: the bypass probe: refused without confirm_bypass, then PIN PASS through the MITM
+    code, out = api.call("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions",
+                         body=session_body(device_id, pkg, [BYPASS_PROBE], {"capture_traffic": True, "system_ca": True}))
+    check("A4: bypass session without confirm_bypass refused", 400 <= code < 500 and "confirm_bypass" in str(out),
+          {"status": code, "body": out})
+    app4: dict = {}
+    sid4, row4, ev4 = run_session(api, scan_id, device_id, serial, [BYPASS_PROBE, "android.net.pinning-observe"],
+                                  {"capture_traffic": True, "system_ca": True}, 0, False, package=pkg,
+                                  launch=sample_launcher(serial, exp, app4), confirm_bypass=True)
+    check("A4: bypass session ended done", row4["state"] == "done",
+          {"state": row4["state"], "error": row4.get("error"), "runner_log": tail(runner_log)})
+    check("A4: consent records the bypass confirmation",
+          "bypass" in json.dumps(row4.get("consent") or {}), row4.get("consent"))
+    pin4 = [l for l in app4.get("lines", []) if l.startswith("MALIMITE_SAMPLE pinning")]
+    check("A4: PIN PASS through the MITM", any("PIN PASS" in l for l in pin4) and
+          app4.get("result", {}).get("all") == "ok", app4.get("lines"))
+    flows4 = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid4}/flows?limit=500")
+    pinned = [f for f in flows4 if f["host"] == "httpbin.org" and str(f.get("path", "")).startswith("/anything/pinned")]
+    check("A4: pinned httpbin.org/anything/pinned flow captured", pinned,
+          sorted({f"{f['host']}{f.get('path', '')}" for f in flows4}))
+    byp = [e["data"] for e in ev4 if e["kind"] == "net.tls.pin" and e["data"].get("action") == "bypassed"]
+    check("A4: net.tls.pin bypassed events", byp, sorted({e["kind"] for e in ev4}))
+    print(f"       A4 flows: {len(flows4)}; bypassed events: {len(byp)}: "
+          + ", ".join(sorted({str(b.get('hook') or b.get('where') or b.get('host')) for b in byp})[:8]), flush=True)
+    st = device_state(serial)
+    check("A4: device clean after bypass capture", device_clean(st), {"now": st, "before": initial_state})
+    fin4 = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid4}/finalize", timeout=600)
+    check("A4: finalize report_warning null", fin4.get("report_regenerated") is True and
+          fin4.get("report_warning") is None, {k: fin4.get(k) for k in ("report_regenerated", "report_warning")})
+
+    # A5: overrides and evidence on this scan
+    d3_checks(api, scans, scan_id, actor, sid3, flows3)
+
+
+def d3_checks(api: Api, scans: Path, scan_id: str, actor: str, flow_sid: str, flows: list[dict]) -> None:
+    rule = "MASTG-TEST-0232"
+    base = f"/api/v1/scans/{scan_id}/dynamic"
+    rep = scans / scan_id / "report.html"
+    m0 = rep.stat().st_mtime_ns
+    o = api.ok("POST", f"{base}/overrides", body={"rule_id": rule, "verdict": "REFUTED",
+                                                   "reason": "E2E: the ECB call is in demo-only code"})
+    check("A5: override set, effective REFUTED, actor " + actor,
+          o.get("effective") == "REFUTED" and o["override"]["actor"] == actor, o)
+    check("A5: override regenerated the report", o.get("report_regenerated") is True and
+          o.get("report_warning") is None and rep.stat().st_mtime_ns > m0, {k: o.get(k) for k in
+                                                                              ("report_regenerated", "report_warning")})
+    rows = [v for v in api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities") if v["rule_id"] == rule]
+    check("A5: finding rows show the override (REFUTED)", rows and all(v["dyn_verdict"] == "REFUTED" for v in rows),
+          [(v["id"], v["dyn_verdict"]) for v in rows])
+    html = rep.read_text(errors="replace")
+    check("A5: report.html mentions the override", "E2E: the ECB call is in demo-only code" in html)
+    cur = api.ok("GET", f"{base}/overrides")
+    check("A5: GET overrides lists it", [(c["rule_id"], c["verdict"]) for c in cur] == [(rule, "REFUTED")], cur)
+    m1 = rep.stat().st_mtime_ns
+    c = api.ok("POST", f"{base}/overrides", body={"rule_id": rule, "verdict": None,
+                                                   "reason": "E2E: clearing the test override"})
+    check("A5: override cleared, effective back to CONFIRMED", c.get("effective") == "CONFIRMED" and
+          rep.stat().st_mtime_ns > m1, c)
+    code, out = api.call("POST", f"{base}/overrides", body={"rule_id": rule, "verdict": None,
+                                                             "reason": "E2E: clearing it a second time"})
+    check("A5: clearing again -> 409", code == 409, {"status": code, "body": out})
+    h = api.ok("GET", f"{base}/history?rule_id={rule}")
+    kinds = [(e["kind"], e.get("verdict"), e.get("actor")) for e in h["entries"]]
+    check("A5: history has set + clear override entries (newest first) and session entries",
+          kinds[:2] == [("override", None, actor), ("override", "REFUTED", actor)] and
+          any(k[0] == "session" for k in kinds) and h["effective"] == "CONFIRMED", kinds)
+    summ = api.ok("GET", f"{base}/history")
+    check("A5: history summary lists the rule", any(r["rule_id"] == rule for r in summ["rules"]), summ)
+
+    # evidence: a cleartext flow from the capture session, on DYN-NET-CLEARTEXT
+    ev_rule = "DYN-NET-CLEARTEXT"
+    flow = next((f for f in flows if f["host"] == "httpbin.org" and f.get("cleartext")), None)
+    if not check("A5: a cleartext httpbin.org flow to mark", flow is not None, [f["host"] for f in flows]):
+        return
+    before = {v["id"]: v["dyn_verdict"] for v in api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities")}
+    m = api.ok("POST", f"{base}/evidence", body={"rule_id": ev_rule, "flow_id": flow["flow_id"], "session_id": flow_sid,
+                                                 "note": "E2E login over http"})
+    check("A5: evidence marked", any(e["flow_id"] == flow["flow_id"] for e in m["evidence"]), m)
+    check(f"A5: evidence actor {actor} (as overrides)", m["evidence"][0].get("actor") == actor, m["evidence"])
+    after = {v["id"]: v["dyn_verdict"] for v in api.ok("GET", f"/api/v1/scans/{scan_id}/vulnerabilities")}
+    check("A5: marking evidence changed no verdict", before == after)
+    summary = json.loads((scans / scan_id / "dynamic_summary.json").read_text())
+    check("A5: dynamic_summary.json has the evidence", flow["flow_id"] in json.dumps(summary.get("evidence")),
+          summary.get("evidence"))
+    lst = api.ok("GET", f"{base}/evidence")
+    check("A5: GET evidence by_rule", ev_rule.removeprefix("DYN-") in json.dumps(lst) or ev_rule in json.dumps(lst), lst)
+    u = api.ok("DELETE", f"{base}/evidence?rule_id={ev_rule}&flow_id={flow['flow_id']}")
+    check("A5: evidence unmarked", not any(e["flow_id"] == flow["flow_id"] for e in u["evidence"]), u)
+    summary = json.loads((scans / scan_id / "dynamic_summary.json").read_text())
+    check("A5: summary evidence gone", flow["flow_id"] not in json.dumps(summary.get("evidence") or {}),
+          summary.get("evidence"))
 
 
 def coverage_checks(serial: str, events: list[dict]) -> None:
