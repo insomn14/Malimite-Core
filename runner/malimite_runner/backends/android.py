@@ -683,7 +683,12 @@ def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callabl
         if not spec.verified():
             raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
     device = frida.get_device_manager().add_remote_device(address)
-    pid = device.spawn([package])
+    try:
+        pid, spawned = device.spawn([package]), True
+    except frida.NotSupportedError as exc:
+        # frida-server 17.28.0 on an Android 13 x86_64 emulator cannot spawn ("unable to locate
+        # android.os.Process.setArgV0() slot") but attaches fine: wait for the app to be opened, then attach.
+        pid, spawned = _wait_for_app(device, package, emit, str(exc)), False
     session = device.attach(pid)
     # One script for the whole session. Loading several scripts into one Android process crashed the
     # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
@@ -692,8 +697,31 @@ def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callabl
     script.load()
     run = _AndroidRun(session, [script], on_end, cleanup)
     session.on("detached", run._on_detached)
-    device.resume(pid)
+    if spawned:
+        device.resume(pid)
     return run
+
+
+SPAWN_FALLBACK_WAIT = 90.0  # seconds to open the app by hand when frida-server cannot spawn it
+
+
+def _wait_for_app(device, package: str, emit: Callable[[dict[str, Any]], None], why: str,
+                  wait: float | None = None) -> int:
+    """The pid of `package` once it runs. Events before the attach (cold start) are missed: the event says so."""
+    wait = SPAWN_FALLBACK_WAIT if wait is None else wait
+    emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+          "data": {"state": "waiting", "package": package, "timeout_s": int(wait), "reason": why[:200],
+                   "notes": [f"frida-server cannot start {package} on this device; open the app on the phone now. "
+                             "The probes attach once it runs, so its start-up is not observed."]}})
+    end = time.monotonic() + wait
+    while True:
+        pid = next((a.pid for a in device.enumerate_applications() if a.identifier == package and a.pid), 0)
+        if pid:
+            return pid
+        if time.monotonic() > end:
+            raise RuntimeError(f"frida-server cannot spawn apps on this device ({why}), and {package} was not "
+                               f"opened within {int(wait)} s to attach instead")
+        time.sleep(1.0)
 
 
 def _message_handler(emit: Callable[[dict[str, Any]], None]):

@@ -244,6 +244,36 @@ class FridaRunTests(unittest.TestCase):
         self.assertEqual(ended, [None])
 
 
+    def test_spawn_not_supported_attaches_once_the_app_runs(self):
+        fake = _fake_frida()
+        fake.__version__ = "16.5.1"
+        fake.NotSupportedError = type("NotSupportedError", (Exception,), {})
+        device = fake.manager.add_remote_device.return_value
+        device.spawn.side_effect = fake.NotSupportedError("unable to locate android.os.Process.setArgV0() slot")
+        apps = [types.SimpleNamespace(identifier="com.example", pid=0), types.SimpleNamespace(identifier="com.example", pid=77)]
+        device.enumerate_applications.side_effect = lambda: [apps.pop(0)]
+        events = []
+        with patch.dict(sys.modules, {"frida": fake}), patch.object(android.time, "sleep"):
+            android.frida_run("127.0.0.1:40001", "com.example", [_probe()], events.append, lambda r: None, None,
+                              MagicMock())
+        device.attach.assert_called_once_with(77)
+        device.resume.assert_not_called()  # attached to a running app: nothing to resume
+        self.assertEqual([(e["kind"], e["data"]["state"]) for e in events], [("runner.launch", "waiting")])
+
+    def test_spawn_not_supported_and_app_never_opened_fails_clearly(self):
+        fake = _fake_frida()
+        fake.__version__ = "16.5.1"
+        fake.NotSupportedError = type("NotSupportedError", (Exception,), {})
+        device = fake.manager.add_remote_device.return_value
+        device.spawn.side_effect = fake.NotSupportedError("setArgV0")
+        device.enumerate_applications.return_value = []
+        with patch.dict(sys.modules, {"frida": fake}), patch.object(android, "SPAWN_FALLBACK_WAIT", 0.0):
+            with self.assertRaisesRegex(RuntimeError, "cannot spawn.*com.example was not opened"):
+                android.frida_run("127.0.0.1:40001", "com.example", [_probe()], lambda e: None, lambda r: None,
+                                  None, MagicMock())
+        device.attach.assert_not_called()
+
+
 class ConfigTests(unittest.TestCase):
     def test_backend_defaults_to_android_and_is_validated(self):
         self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).backend, "android")
