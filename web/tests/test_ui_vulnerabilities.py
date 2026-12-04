@@ -129,6 +129,16 @@ SCRIPTS = {
         await until(() => document.querySelector('#vuln-list [data-rule-id="MASTG-TEST-0016"] .dynh-tog'));
         document.querySelector('#vuln-list [data-rule-id="MASTG-TEST-0016"] .dynh-tog').click();
         await until(() => document.querySelector('#vuln-list [data-rule-id="MASTG-TEST-0016"] .dynh-list'));""",
+    # Batch verification: open the modal, select every verifiable rule, note the footer, hand the batch to the launcher.
+    "batch": _WAIT + """
+        await until(() => document.getElementById('dynb-open'));
+        document.getElementById('dynb-open').click();
+        await until(() => document.getElementById('dynb-all'));
+        document.getElementById('dynb-all').click();
+        document.body.dataset.batchFoot = document.querySelector('#dynb-overlay .ae-foot-info').textContent.trim();
+        document.body.dataset.batchRows = [...document.querySelectorAll('#dynb-overlay tbody .ae-rule')].map(e => e.textContent).join(',');
+        document.getElementById('dynb-go').click();
+        await until(() => document.getElementById('dyn-launch'));""",
     # Expand a rule in the Dynamic tab's Verdicts card.
     "verdicts-history": _WAIT + """
         await until(() => document.querySelector('#dyn-verdicts .dynh-tog'));
@@ -223,6 +233,7 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         cls.short = render(port, root / "chrome-short", page, "short-reason")
         cls.saved = render(port, root / "chrome-save", page, "save")
         cls.history = _cards(render(port, root / "chrome-history", page, "card-history"))
+        cls.batch = render(port, root / "chrome-batch", page, "batch")
 
     @classmethod
     def tearDownClass(cls):
@@ -311,6 +322,17 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         self.assertIn("<strong>Override cleared</strong> by api-key", hist)
         self.assertIn("Pixel 7 · manual · HIGH confidence", hist)
         self.assertIn("dynOpen(", hist)   # a session row opens its session
+
+
+    def test_batch_selects_rules_and_hands_one_session_with_shared_probes_to_the_launcher(self):
+        self.assertIn('id="dynb-open"', self.dom)
+        # Rules, not occurrences: the four rules probes cover. Two probes cover two rules each, so two are loaded.
+        rows = re.search(r'data-batch-rows="([^"]*)"', self.batch).group(1).split(",")
+        self.assertEqual(sorted(rows), ["MASTG-TEST-0221", "MASTG-TEST-0232", "MASTG-TEST-0324", "MASTG-TEST-0324b"])
+        self.assertIn('data-batch-foot="4 rules selected · 2 probes after de-duplication"', self.batch)
+        self.assertIn('Verifying <span class="mono">4 selected rules</span>', self.batch)
+        ticked = re.findall(r'<input type="checkbox" name="dyn-probe" value="([^"]+)" checked', self.batch)
+        self.assertEqual(sorted(ticked), ["android.crypto.cipher-trace", "android.detect.root-frida"])
 
 
 if __name__ == "__main__":

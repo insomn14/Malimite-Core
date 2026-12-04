@@ -120,12 +120,8 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
     # write_summary wrote a fresh summary without the reviewer's evidence; fold it back in before the report.
     await evidence.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
-    # A malimite-cli.jar built before the Dynamic section existed writes a report without it, and says nothing.
-    report_html = scan_dir / "report.html"
-    stale_jar = report_ok and report_html.is_file() and \
-        "dynamicSec" not in report_html.read_text(encoding="utf-8", errors="replace")
     return {"session_id": session_id, "verdict_counts": counts, "verdicts": verdicts,
             "findings_updated": updated, "network_findings": net, "verdict_findings": own, "network_candidates": len(candidates),
             "report_regenerated": report_ok,
-            "report_warning": ("The report was written by an older cli/target/malimite-cli.jar without the Dynamic "
-                               "Verification section. Rebuild it: mvn -pl cli -am package -DskipTests") if stale_jar else None}
+            # A malimite-cli.jar older than this server writes a report without the newer sections, and says nothing.
+            "report_warning": scanner.report_warning(scan_id) if report_ok else None}

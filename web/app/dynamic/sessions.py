@@ -193,7 +193,7 @@ def resolve_apk_token(token: str) -> Path | None:
 
 # ── create, start, control ─────────────────────────────────────────────────────
 
-async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-key") -> dict[str, Any]:
+async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dict[str, Any]:
     meta = scanner._read_meta(scan_id)
     if meta is None:
         raise NotFound("scan not found")

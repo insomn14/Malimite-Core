@@ -1535,6 +1535,11 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-over-mark{background:var(--surface);color:var(--accent);border:1px dashed var(--accent);font-weight:700}
 .dynv-over{border-left:3px solid var(--accent);padding-left:.5rem}
 .dynv-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem}
+.assess-dyn{margin-top:.6rem}.assess-dyn.is-seen{border-color:#c7d2fe;background:#f5f7ff}
+.assess-dyn-list{list-style:none;margin:.5rem 0 0;padding:0;display:flex;flex-direction:column;gap:.35rem;font-size:.8rem}
+.assess-dyn-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;border:1px solid var(--border);border-radius:6px;padding:.35rem .5rem;background:var(--surface)}
+.dynb-banner .ico{flex:none}
+#dynb-overlay .ae-table .badge-dyn{white-space:nowrap}
 .dyn-ov-pick{border:0;padding:0;margin:.8rem 0 0;display:flex;flex-direction:column;gap:.4rem;min-width:0}
 .dyn-ov-pick legend{font-size:.8rem;font-weight:600;margin-bottom:.35rem;padding:0}
 .dyn-ov-opt{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem .65rem;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:.84rem}
@@ -4362,8 +4367,10 @@ async function dynOverride(id, cardRule, clear = false) {
     });
     if (!r) return;
     try {
-      await api(`/scans/${id}/dynamic/overrides`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      const res = await api(`/scans/${id}/dynamic/overrides`, {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({rule_id: rule, verdict: r.verdict, reason: r.reason})});
+      vulnDyn.reportWarning = res.report_warning || null;
+      dynReportWarnSync();
       break;
     } catch (e) { pick = r.verdict || pick; reason = r.reason; err = e.message; }
   }
@@ -4451,11 +4458,19 @@ function dynVerdictsCard(id, hist) {
 // when its manifest names it.
 function dynBaseRule(ruleId) { return String(ruleId || '').replace(/^DYN-/, ''); }
 // Filled by tabVulnerabilities: whether dynamic sessions can run for this scan, and which probes cover each rule.
-const vulnDyn = { available: false, byRule: {}, over: {} };   // over: rule -> its current override, from the cards
-function verifyDynamically(scanId, ruleId) {
+const vulnDyn = { available: false, byRule: {}, over: {}, reportWarning: null };   // over: rule -> its current override, from the cards
+function verifyDynamically(scanId, ruleId, probeIds = null) {
   const rule = dynBaseRule(ruleId);
-  dynView.prefill = {rule, probes: (vulnDyn.byRule[rule] || []).map(p => p.id)};
+  dynView.prefill = {rule, probes: probeIds || (vulnDyn.byRule[rule] || []).map(p => p.id)};
   goTab(scanId, 'dynamic');
+}
+// report.html written by an older malimite-cli.jar lacks the override lines (scanner.report_warning on the server).
+function dynReportWarnHtml() {
+  return vulnDyn.reportWarning ? `<div class="alert alert-warn" style="margin-bottom:.75rem">${ico('alert')} ${esc(vulnDyn.reportWarning)}</div>` : '';
+}
+function dynReportWarnSync() {
+  const slot = document.getElementById('vuln-report-warn');
+  if (slot) slot.innerHTML = dynReportWarnHtml();
 }
 function dynTime(ms) {
   return ms ? new Date(ms).toLocaleTimeString() : '';
@@ -6580,6 +6595,7 @@ function extractErrorReason(log) {
 }
 
 /* ── summary tab ── */
+let vulnPendingFrom = 'Decompiled';   // where vulnPendingQ came from, for the "opened from …" line
 let vulnPendingSev = null;   // severity to pre-filter the Vulnerabilities tab with (set from Summary)
 let vulnPendingQ = null;     // text to pre-fill its search box with (set from Decompiled: a resource's / class's findings)
 window.openVulnsAt = function(id, sev) { vulnPendingSev = sev || null; goTab(id, 'vulnerabilities'); };
@@ -7027,19 +7043,50 @@ function decClassSet(classes) {
   return s;
 }
 
+/* Where the palette can open: the Decompiled tab of a finished scan (code, strings, resources, plus the Dynamic
+   entries when the scan can run sessions), the global Dynamic page and a scan's Dynamic tab (Dynamic entries only). */
+function goCtx() {
+  if (decSt && document.getElementById('dec-root') && decSt.detail && decSt.detail.state === 'done')
+    return {id: decSt.id, dec: true, dyn: dynamicAvailable(decSt.detail)};
+  if (document.getElementById('dyng-page')) return {id: null, dec: false, dyn: true};
+  const tc = document.getElementById('tab-content'), parts = location.hash.split(/[/?]/);
+  if (sdLive && tc?.dataset.scan === sdLive.id && parts[1] === 'scan' && parts[3] === 'dynamic' && dynamicAvailable(sdLive.detail))
+    return {id: sdLive.id, dec: false, dyn: true};
+  return null;
+}
+// Run fn(el) once `sel` is on the page (a tab renders after an API call), for up to about 3 seconds.
+function goWhen(sel, fn, tries = 60) {
+  const el = document.querySelector(sel);
+  if (el) fn(el); else if (tries > 0) setTimeout(() => goWhen(sel, fn, tries - 1), 50);
+}
+// The scan's sessions and its findings with a dynamic verdict, fetched once per palette.
+function goDynLoad(g) {
+  if (!g.dyn || !g.id) { g.dynData = {st: 'ok', sessions: [], findings: []}; return; }
+  g.dynData = {st: 'load'};
+  Promise.all([api(`/scans/${g.id}/dynamic/sessions`), api(`/scans/${g.id}/vulnerabilities`)]).then(([sessions, vulns]) => {
+    if (goSt !== g) return;
+    const findings = groupFindingsByRule(vulns.filter(v => v.dyn_verdict)).map(gr => gr.representative);
+    g.dynData = {st: 'ok', sessions, findings};
+    goRender();
+  }).catch(e => { if (goSt === g) { g.dynData = {st: 'err', msg: e.message}; goRender(); } });
+}
+
 function goOpen() {
-  if (!decSt || !document.getElementById('dec-root') || !decSt.detail || decSt.detail.state !== 'done') return;
+  const ctx = goCtx();
+  if (!ctx) return;
   if (goSt) { const q = document.getElementById('go-q'); if (q) { q.focus(); q.select(); } return; }
+  const what = ctx.dec ? 'a class, entry point, string or resource' : 'a Dynamic page, session or finding';
   const ov = document.createElement('div');
   ov.className = 'go-ov'; ov.id = 'go-ov';
   ov.innerHTML = `<div class="go-dlg" role="dialog" aria-modal="true" aria-labelledby="go-title">
     <h2 class="sr-only" id="go-title">Go to…</h2>
     <div class="go-in">${ico('search')}<input id="go-q" type="text" role="combobox" aria-expanded="true" aria-controls="go-list" aria-autocomplete="list" aria-haspopup="listbox"
-      aria-label="Go to a class, entry point, string or resource" placeholder="Go to a class, entry point, string or resource…" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+      aria-label="Go to ${what}" placeholder="Go to ${what}…" autocomplete="off" autocapitalize="off" spellcheck="false"/>
       <button type="button" class="go-x" id="go-x" aria-label="Close" title="Close (Esc)"><span class="go-k">Esc</span><span class="go-c" aria-hidden="true">✕</span></button></div>
     <div class="go-list" id="go-list" role="listbox" aria-label="Results"></div>
     <div class="sr-only" id="go-live" role="status" aria-live="polite"></div></div>`;
-  const g = goSt = {id: decSt.id, ov, opener: document.activeElement, q: '', raw: '', res: {}, opts: [], active: '', seq: 0, lseq: 0, t1: 0, t2: 0, inert: []};
+  const g = goSt = {id: ctx.id, dec: ctx.dec, dyn: ctx.dyn, ov, opener: document.activeElement, q: '', raw: '', res: {}, opts: [], active: '', seq: 0, lseq: 0, t1: 0, t2: 0, inert: []};
+  goDynLoad(g);
   document.body.appendChild(ov);
   for (const c of [...document.body.children]) if (c !== ov && !c.inert) { c.inert = true; g.inert.push(c); }   // nothing behind the dialog is reachable
   const input = ov.querySelector('#go-q'), list = ov.querySelector('#go-list');
@@ -7108,7 +7155,7 @@ function goInput(text) {
   g.raw = text; g.seq++; g.lseq++;
   const q = text.trim().toLowerCase();
   g.q = q;
-  if (!q) { g.res = {}; goRender(); return; }
+  if (!q || !g.dec) { g.res = {}; goRender(); return; }   // the Dynamic entries are filtered locally, in goRender
   for (const k of ['cls', 'ep', 'str', 'res']) g.res[k] = g.res[k] && g.res[k].st === 'ok' ? {...g.res[k], stale: true} : {st: 'load'};
   goRender();
   g.t1 = setTimeout(() => goLocal(q), GO_LOCAL_MS);
@@ -7158,12 +7205,14 @@ function goRender() {
   const group = (key, title, count, body, stale) => `<div role="group" aria-labelledby="go-h-${key}" class="go-g${stale ? ' go-stale' : ''}"><div class="go-gh" id="go-h-${key}">${title}${count != null ? `<span class="n">${count.toLocaleString()}</span>` : ''}</div>${body}</div>`;
   const msg = (r, what, ok) => r.st === 'load' ? `<div class="go-msg">Searching ${what}…</div>` : r.st === 'err' ? `<div class="go-msg go-err">Couldn’t search ${what}: ${esc(r.msg || 'request failed')}</div>` : ok();
   let html = '';
-  const subs = DEC_SUBS.filter(([, label]) => !q || label.toLowerCase().includes(q));
+  const subs = g.dec ? DEC_SUBS.filter(([, label]) => !q || label.toLowerCase().includes(q)) : [];
   if (subs.length) {
     html += group('sub', 'Go to', null, subs.map(([k, label]) => opt('sub', {t: 'sub', sub: k},
       `<span class="go-i">${ico('arrowRight')}</span><span class="go-t">Go to <b>${esc(label)}</b></span><span class="go-m">${esc((document.getElementById('dec-n-' + k) || {}).textContent || '')}</span>`)).join(''));
   }
-  if (!q) html += '<div class="go-msg">Type to search classes, entry points, strings and resources.</div>';
+  if (g.dyn) html += goDynHtml(g, q, opt, group, msg);
+  if (!g.dec) { /* Dynamic entries only */ }
+  else if (!q) html += '<div class="go-msg">Type to search classes, entry points, strings and resources.</div>';
   else {
     const c = g.res.cls || {st: 'load'}, e = g.res.ep || {st: 'load'}, s = g.res.str || {st: 'load'}, r = g.res.res || {st: 'load'};
     html += group('cls', 'Classes', c.st === 'ok' ? c.total : null, msg(c, 'classes', () => c.items.length
@@ -7186,8 +7235,35 @@ function goRender() {
   g.opts = opts;
   list.innerHTML = html;
   goSetActive(opts.some(o => o.id === g.active) ? g.active : (opts[0] ? opts[0].id : ''), false);
-  const pending = q && ['cls', 'ep', 'str', 'res'].some(k => !g.res[k] || g.res[k].st === 'load' || g.res[k].stale);
+  const pending = (q && g.dec && ['cls', 'ep', 'str', 'res'].some(k => !g.res[k] || g.res[k].st === 'load' || g.res[k].stale))
+    || (g.dyn && g.dynData?.st === 'load');
   g.ov.querySelector('#go-live').textContent = !q ? `${opts.length} places to go` : pending ? 'Searching…' : opts.length ? `${opts.length} results` : 'No results';
+}
+
+/* The Dynamic groups (mockup 17 Go to): its pages, the scan's sessions and the findings that have a dynamic verdict.
+   All local: the list is fetched once when the palette opens and filtered by plain substring here. */
+const GO_MAX_DYN = 8;
+function goDynHtml(g, q, opt, group, msg) {
+  const has = (...xs) => !q || xs.some(x => String(x || '').toLowerCase().includes(q));
+  const pages = [['devices', 'Devices'], ['probes', 'Probes']].filter(([, l]) => has(l, 'dynamic'));
+  const newOk = g.id && has('New session', 'dynamic', 'launcher');
+  let html = '';
+  if (pages.length || newOk) html += group('dyn', 'Dynamic', null, pages.map(([k, l]) => opt('dyn', {t: 'dyng', sub: k},
+      `<span class="go-i">${ico('crosshair')}</span><span class="go-t">${esc(l)}</span><span class="go-m">Dynamic</span>`)).join('')
+    + (newOk ? opt('dyn', {t: 'dnew'}, `<span class="go-i">${ico('plus')}</span><span class="go-t">New session</span><span class="go-m">this scan</span>`) : ''));
+  if (!g.id || (g.dec && !q)) return html;   // in Decompiled, sessions and findings appear once you type
+  const d = g.dynData || {st: 'load'};
+  if (d.st !== 'ok') return html + group('dses', 'Sessions', null, msg(d, 'sessions', () => ''));
+  const ses = d.sessions.filter(x => has(x.session_id.slice(0, 8), x.device_label, x.state, x.mode, 'session'));
+  if (ses.length) html += group('dses', 'Sessions', ses.length, ses.slice(0, GO_MAX_DYN).map(x => opt('dses', {t: 'dses', sid: x.session_id},
+    `<span class="go-i">${ico('crosshair')}</span><span class="go-t"><span class="go-mono">${decMark(x.session_id.slice(0, 8), q)}</span> · ${decMark(x.device_label || 'device', q)} · ${decMark(x.mode || '', q)}</span>
+     <span class="go-m">${esc(x.state)} · ${esc(String(x.event_count || 0))} events</span>`)).join(''));
+  const fin = d.findings.filter(v => has(v.rule_id, v.title, v.dyn_verdict));
+  if (fin.length) html += group('dfind', 'Findings', fin.length, fin.slice(0, GO_MAX_DYN).map(v => opt('dfind', {t: 'dfind', rule: v.rule_id},
+    `<span class="go-i">${ico('bug')}</span><span class="go-t"><span class="go-mono">${decMark(v.rule_id || '', q)}</span> · ${decMark(v.title || '', q)}</span>
+     <span class="go-m">${esc(String(v.dyn_verdict).replace('_', ' '))}</span>`)).join(''));
+  else if (q && !ses.length && !pages.length && !newOk) html += '<div class="go-msg">No Dynamic page, session or finding matches.</div>';
+  return html;
 }
 
 function goActivate(o) {
@@ -7195,7 +7271,15 @@ function goActivate(o) {
   if (!g) return;
   const id = g.id, classes = decClassesNow(id);
   goClose(true, true);
-  if (o.t === 'sub') decShow(o.sub);
+  if (o.t === 'dyng') location.hash = '#/dynamic/' + o.sub;
+  else if (o.t === 'dnew') {
+    if (!DYN_ACTIVE.includes(dynView.state)) dynView.sid = null;   // a finished console would hide the launcher
+    goTab(id, 'dynamic');
+    goWhen('#dyn-launch', el => { el.scrollIntoView({block: 'start'}); el.querySelector('input:not(:disabled)')?.focus(); });
+  }
+  else if (o.t === 'dses') dynOpen(id, o.sid);
+  else if (o.t === 'dfind') { vulnPendingQ = o.rule; vulnPendingFrom = 'Go to'; goTab(id, 'vulnerabilities'); }
+  else if (o.t === 'sub') decShow(o.sub);
   else if (o.t === 'cls') openDecompiled(id, {sub: 'functions', class: o.cls});
   else if (o.t === 'ep') {
     const cls = epClass(o.ep);   // the entry point's class when the scan has it; otherwise the Entry Points list narrowed to it
@@ -7208,10 +7292,11 @@ function goActivate(o) {
   else if (o.t === 'allres') openDecompiled(id, {sub: 'resources', q: o.q});
 }
 
-// Ctrl+K (⌘K on macOS) anywhere inside the Decompiled tab of a finished scan — also from a text field; other pages keep the browser's own shortcut.
+// Ctrl+K (⌘K on macOS) inside the Decompiled tab of a finished scan, on the Dynamic page and on a scan's Dynamic tab —
+// also from a text field; other pages keep the browser's own shortcut.
 document.addEventListener('keydown', ev => {
   if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || String(ev.key).toLowerCase() !== 'k') return;
-  if (!decSt || !document.getElementById('dec-root') || !decSt.detail || decSt.detail.state !== 'done') return;
+  if (!goCtx()) return;
   ev.preventDefault();
   goOpen();
 });
@@ -8621,6 +8706,7 @@ async function tabEntryPoints(el, id, detail, params) {
 let _assessRows = [];
 let _assessSelectedIdx = -1;
 let _assessDrawerOpen = false;
+let _assessCtx = null;   // {id, detail} of the scan whose Assessment tab is on screen
 
 function assessStatusBadge(s) {
   const u = String(s||'UNKNOWN').toUpperCase();
@@ -8667,6 +8753,7 @@ function renderAssessDrawerBody(a) {
     <div class="vuln-section">
       <div class="vuln-section-title">Dynamic checking</div>
       ${renderAssessSteps(g.dynamicChecks)}
+      <div id="assess-dyn" aria-live="polite"></div>
     </div>`;
 }
 
@@ -8704,6 +8791,7 @@ window.openAssessDrawer = function(idx) {
     ${a.control_id ? `<span class="meta-chip">${esc(a.control_id)}</span>` : ''}
   `;
   body.innerHTML = renderAssessDrawerBody(a);
+  assessDynFill(a);
 
   $$('.assess-row').forEach(r => r.classList.toggle('selected', Number(r.dataset.idx) === idx));
   backdrop.classList.add('open');
@@ -8716,9 +8804,55 @@ window.openAssessDrawer = function(idx) {
 
 window.closeAssessDrawer = closeAssessDrawer;
 
+// The drawer's runtime box (mockup 17/17b): probes whose manifest names this control can verify it. Their rules'
+// effective verdicts are what was observed; the latest session that ran one of them is linked.
+async function assessDynFill(a) {
+  const box = document.getElementById('assess-dyn'), ctx = _assessCtx;
+  if (!box || !ctx || !a.control_id || !dynamicAvailable(ctx.detail)) return;
+  let probes, hist, sessions;
+  try {
+    [probes, hist, sessions] = await Promise.all([api('/dynamic/probes'),
+      api(`/scans/${ctx.id}/dynamic/history`).catch(() => null), api(`/scans/${ctx.id}/dynamic/sessions`).catch(() => [])]);
+  } catch (_) { return; }   // no catalog, no box: the static guidance above still stands
+  if (box !== document.getElementById('assess-dyn')) return;   // another control was opened meanwhile
+  const cover = probes.filter(p => (p.assessment_controls || []).includes(a.control_id));
+  if (!cover.length) return;
+  const ids = new Set(cover.map(p => p.id)), rules = new Set(cover.flatMap(p => p.rules || []));
+  const seen = (hist?.rules || []).filter(r => rules.has(r.rule_id) && r.effective);
+  const last = sessions.find(s => (s.probes || []).some(p => ids.has(p.id)));
+  const probeList = cover.map(p => `<span class="mono">${esc(p.id)}</span>`).join(', ');
+  // A runtime event confirmed or refuted one of the rules: the control's behavior was seen. Only undecided verdicts
+  // (or none) means it was not observed, which is not proof that it is absent.
+  const observed = seen.some(r => r.effective === 'CONFIRMED' || r.effective === 'REFUTED');
+  const [chipCls, chipText] = observed ? ['badge-dyn-confirmed', '◎ Observed at runtime']
+    : seen.length ? ['badge-dyn-inconcl', '◌ Not observed in a session'] : ['badge-dyn-nottested', '◌ Not verified yet'];
+  box.innerHTML = `
+    <div class="dynv-panel assess-dyn${observed ? ' is-seen' : ''}">
+      <div class="dynv-head">
+        <span class="badge badge-dyn ${chipCls}">${chipText}</span>
+        <span class="dyn-spacer"></span>
+        <button type="button" class="btn btn-outline btn-sm" id="assess-dyn-go">◎ ${seen.length ? 'Re-verify' : 'Verify dynamically'}</button>
+      </div>
+      ${seen.length ? `<ul class="assess-dyn-list">${seen.map(r => `<li>${dynVerdictChip(r.effective)}${r.override ? ' ' + dynOverMark() : ''}
+          <span class="mono">${esc(r.rule_id)}</span> <span class="muted">${esc(DYN_VERDICT[r.effective]?.line || '')}</span></li>`).join('')}</ul>` : ''}
+      <div class="dynv-meta">${last
+        ? `Last run: session <span class="mono">${esc(last.session_id.slice(0, 8))}</span>${last.device_label ? ' · ' + esc(last.device_label) : ''} · ${esc(last.state)} ·
+           <button type="button" class="btn-link" id="assess-dyn-ses">Open session</button> · <button type="button" class="btn-link" id="assess-dyn-hist">Verdict history</button>`
+        : `Runs probe${cover.length === 1 ? '' : 's'} ${probeList}. You confirm authorization first.`}</div>
+      <div class="dynv-meta">A control that was not seen at runtime is not proof that it is absent.</div>
+    </div>`;
+  const go = (fn) => () => { closeAssessDrawer(); fn(); };
+  box.querySelector('#assess-dyn-go').onclick = go(() => verifyDynamically(ctx.id, a.control_id, [...ids]));
+  const ses = box.querySelector('#assess-dyn-ses');
+  if (ses) ses.onclick = go(() => dynOpen(ctx.id, last.session_id));
+  const hb = box.querySelector('#assess-dyn-hist');
+  if (hb) hb.onclick = go(() => { dynView.sid = null; goTab(ctx.id, 'dynamic'); goWhen('#dyn-verdicts', el => el.scrollIntoView({block: 'start'})); });
+}
+
 async function tabAssessment(el, id, detail) {
   closeAssessDrawer();
   _assessRows = [];
+  _assessCtx = {id, detail};
   if (detail.state !== 'done') { el.innerHTML = notReadyHtml(detail, 'Security assessment results'); return; }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   try {
@@ -8987,6 +9121,7 @@ async function tabVulnerabilities(el, id, detail) {
     if (vulnDyn.available) {
       try { vulnDyn.evidence = (await api(`/scans/${id}/dynamic/evidence`)).by_rule || {}; } catch (_) { /* older store */ }
     }
+    vulnDyn.reportWarning = detail.report_warning || null;
 
     const groups = groupFindingsByRule(findings);
     const counts = countUniqueIssueSeverities(groups);
@@ -9002,9 +9137,13 @@ async function tabVulnerabilities(el, id, detail) {
           · ${findings.length} occurrence${findings.length===1?'':'s'}
           · summary counts unique open/active issues
         </p>
+        ${vulnDyn.available && groups.some(g => vulnDyn.byRule[dynBaseRule(g.rule_id)]?.length) ? `<button class="btn btn-outline btn-sm" type="button" id="dynb-open" onclick="dynbOpen()"
+                title="Verify several rules in one dynamic session">${ico('crosshair')} Verify dynamically…</button>` : ''}
         <button class="btn btn-ae btn-sm" type="button" onclick="openAutoEnhance()"
                 title="Run AI Fix over many findings at once">${ico('sparkles')} Auto Enhance</button>
       </div>
+      <div id="vuln-report-warn">${dynReportWarnHtml()}</div>
+      <div id="dynb-banner-slot" data-scan="${escAttr(id)}"></div>
       <div id="ae-banner-slot"></div>`;
 
     // Filter bar (severity + status + free-text search)
@@ -9047,15 +9186,16 @@ async function tabVulnerabilities(el, id, detail) {
     const cards = groups.map((g, i) => renderVulnCard(g, i, id)).join('');
     el.innerHTML = totals + filter + '<div id="vuln-list">' + cards + '</div>';
     aeBindScan(id, detail, groups);
+    if (vulnDyn.available) dynbBind(id, groups);
 
     // A link from Decompiled pre-fills the search box. The cards are one per rule, so their count can differ from the number
     // of findings the source showed: say what the filter is and how many cards it leaves, with a way back to the full list.
-    let prefill = '';
+    let prefill = '', prefillFrom = 'Decompiled';
     const syncPrefill = n => {
       const box = document.getElementById('vuln-prefill'), qv = document.getElementById('vuln-q').value;
       if (!prefill || qv !== prefill) { prefill = ''; box.innerHTML = ''; return; }
       if (!box.firstChild) box.innerHTML = '<span id="vuln-prefill-t"></span><button type="button" class="btn btn-ghost btn-sm" id="vuln-prefill-x">Clear</button>';
-      document.getElementById('vuln-prefill-t').textContent = `${n} issue${n === 1 ? ' matches' : 's match'} “${qv.length > 70 ? qv.slice(0, 70) + '…' : qv}” · opened from Decompiled`;
+      document.getElementById('vuln-prefill-t').textContent = `${n} issue${n === 1 ? ' matches' : 's match'} “${qv.length > 70 ? qv.slice(0, 70) + '…' : qv}” · opened from ${prefillFrom}`;
     };
     const filterFn = () => {
       const q   = (document.getElementById('vuln-q')?.value || '').toLowerCase();
@@ -9094,7 +9234,7 @@ async function tabVulnerabilities(el, id, detail) {
     document.getElementById('vuln-status').addEventListener('change', filterFn);
     document.getElementById('vuln-dyn')?.addEventListener('change', filterFn);
     if (vulnPendingSev) { sevSel.value = vulnPendingSev; vulnPendingSev = null; syncTiles(); }
-    if (vulnPendingQ) { prefill = vulnPendingQ; document.getElementById('vuln-q').value = vulnPendingQ; vulnPendingQ = null; }
+    if (vulnPendingQ) { prefill = vulnPendingQ; prefillFrom = vulnPendingFrom; document.getElementById('vuln-q').value = vulnPendingQ; vulnPendingQ = null; vulnPendingFrom = 'Decompiled'; }
     document.getElementById('vuln-prefill').addEventListener('click', ev => {
       if (!ev.target.closest('#vuln-prefill-x')) return;
       const qEl = document.getElementById('vuln-q');
@@ -9106,6 +9246,395 @@ async function tabVulnerabilities(el, id, detail) {
   } catch(e) {
     el.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ── Batch dynamic verification (mockup 11d to 11j, without the AI parts) ──
+   Pick several rules that probes cover and hand ONE session to the launcher: its probes are the union of the rules'
+   probes, so a probe shared by two rules is loaded once. The device, the capture options and the consent stay in the
+   launcher, with the same consent dialog as a single rule. The Activity Log follows that session: events per rule
+   while it runs, the verdicts once it is finalized. Cancel Batch stops the session; what it recorded is kept and can
+   still be finalized. The batch is remembered per scan in this browser (localStorage), so a reload keeps the log. */
+const DYNB = {scanId: null, groups: [], open: false, tab: 'select', sel: new Set(), q: '', sev: '', error: '',
+              run: null, timer: null, opener: null};
+// run: {rules, probes, known (session ids that existed before), sid, cancelled, session, counts {probe: events},
+//       lastSeq, verdicts (this session's, once finalized)}
+const DYNB_LS = 'malimite.dynBatch.';
+
+function dynbRules() {   // one row per rule probes cover; a static card and its DYN- card are the same rule
+  const by = new Map();
+  for (const g of DYNB.groups) {
+    const rule = dynBaseRule(g.rule_id), probes = vulnDyn.byRule[rule];
+    if (!probes?.length) continue;
+    const v = g.representative, cur = by.get(rule);
+    const sev = String(v.effective_severity || v.override_severity || v.severity || 'INFO').toUpperCase();
+    const row = {rule, title: v.title || rule, sev, cvss: Number(v.effective_cvss_score ?? v.cvss_score ?? 0),
+                 category: v.category || '', verdict: v.dyn_verdict || cur?.verdict || null, probes: probes.map(p => p.id)};
+    if (!cur || (SEV_RANK[sev] || 0) > (SEV_RANK[cur.sev] || 0)) by.set(rule, row);
+    else if (!cur.verdict) cur.verdict = row.verdict;
+  }
+  return [...by.values()].sort((a, b) => (SEV_RANK[b.sev] || 0) - (SEV_RANK[a.sev] || 0) || b.cvss - a.cvss);
+}
+function dynbVisible() {
+  const q = DYNB.q.trim().toLowerCase();
+  return dynbRules().filter(r => (!DYNB.sev || r.sev === DYNB.sev)
+    && (!q || `${r.rule} ${r.title} ${r.category}`.toLowerCase().includes(q)));
+}
+const dynbUnion = rules => [...new Set(rules.flatMap(r => (vulnDyn.byRule[r] || []).map(p => p.id)))];
+const dynbActive = run => !!run && (!run.sid || !run.session || DYN_ACTIVE.includes(run.session.state));
+
+// Called by tabVulnerabilities on every render of the list.
+function dynbBind(scanId, groups) {
+  if (DYNB.scanId !== scanId) {
+    dynbStop();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(DYNB_LS + scanId) || 'null'); } catch (_) { /* optional */ }
+    Object.assign(DYNB, {scanId, sel: new Set(), q: '', sev: '', error: '', tab: 'select',
+      run: saved && Array.isArray(saved.rules) ? {...saved, session: null, counts: {}, lastSeq: -1, verdicts: null} : null});
+  }
+  DYNB.groups = groups;
+  if (DYNB.run) dynbPoll(); else dynbBanner();
+}
+function dynbSave() {
+  const r = DYNB.run;
+  try {
+    if (r) localStorage.setItem(DYNB_LS + DYNB.scanId, JSON.stringify({rules: r.rules, probes: r.probes, known: r.known, sid: r.sid, cancelled: !!r.cancelled}));
+    else localStorage.removeItem(DYNB_LS + DYNB.scanId);
+  } catch (_) { /* optional: the batch is then forgotten on reload */ }
+}
+function dynbStop() { clearTimeout(DYNB.timer); DYNB.timer = null; }
+
+// One refresh: find the batch's session (the first one started on this scan after the batch), count its events per
+// probe, and read its verdicts once it has finished. Repeats while the log or the page banner is on screen.
+async function dynbPoll() {
+  dynbStop();
+  const run = DYNB.run, id = DYNB.scanId;
+  if (!run || !id) return;
+  try {
+    if (!run.sid) {
+      const known = new Set(run.known || []);
+      const mine = (await api(`/scans/${id}/dynamic/sessions`)).filter(s => !known.has(s.session_id))
+        .sort((a, b) => (a.created_at || 0) - (b.created_at || 0))[0];
+      if (mine) { run.sid = mine.session_id; dynbSave(); }
+    }
+    if (run.sid) {
+      run.session = await api(`/scans/${id}/dynamic/sessions/${run.sid}`);
+      // ponytail: reads new events in pages of 500 each poll; a per-probe count endpoint if sessions get very long
+      for (let i = 0; i < 10; i++) {
+        const page = await api(`/scans/${id}/dynamic/sessions/${run.sid}/events?after_seq=${run.lastSeq}&limit=500`);
+        for (const e of page) { run.lastSeq = e.seq; if (e.probe_id) { const p = String(e.probe_id).split("@")[0]; run.counts[p] = (run.counts[p] || 0) + 1; } }
+        if (page.length < 500) break;
+      }
+      if (!DYN_ACTIVE.includes(run.session.state)) {
+        const v = await api(`/scans/${id}/dynamic/sessions/${run.sid}/verdicts`);
+        run.verdicts = v.length ? v : null;
+      }
+    }
+    DYNB.error = '';
+  } catch (e) { DYNB.error = e.message; }
+  if (DYNB.run !== run || DYNB.scanId !== id) return;
+  if (DYNB.open) dynbRender();
+  dynbBanner();
+  const onScreen = DYNB.open || document.getElementById('dynb-banner-slot');
+  if (onScreen && !(run.session && !DYN_ACTIVE.includes(run.session.state) && run.verdicts)) DYNB.timer = setTimeout(dynbPoll, 3000);
+}
+
+function dynbRuleState(run, rule) {
+  const v = run.verdicts?.find(x => x.rule_id === rule);
+  if (v) return {k: 'verdict', v, n: 0};
+  const loaded = new Set((run.session?.probes || []).map(p => p.id));
+  const mine = (vulnDyn.byRule[rule] || []).map(p => p.id).filter(p => !run.session || loaded.has(p));
+  const n = mine.reduce((s, p) => s + (run.counts[p] || 0), 0);
+  if (!run.sid) return {k: 'queued', n};
+  if (run.session && !mine.length) return {k: 'skipped', n};   // the launcher's probe list left this rule out
+  if (!run.session || DYN_ACTIVE.includes(run.session.state)) return {k: n ? 'seen' : 'watching', n, probes: mine};
+  return {k: 'recorded', n, probes: mine};
+}
+function dynbStats(run) {
+  const states = run.rules.map(r => dynbRuleState(run, r));
+  const s = run.session;
+  const t0 = s ? (s.started_at || s.created_at) : 0, t1 = s?.finished_at || Math.floor(Date.now() / 1000);
+  return {total: run.rules.length, states,
+          progressed: states.filter(x => x.k === 'verdict' || x.n > 0).length,
+          confirmed: states.filter(x => x.v?.verdict === 'CONFIRMED').length,
+          elapsed: t0 ? (t1 - t0) * 1000 : 0};
+}
+
+function dynbHead(run, st) {
+  const s = run.session, n = run.rules.length, live = dynbActive(run);
+  const dev = s?.device_label ? ` on ${esc(s.device_label)}` : '';
+  let kind, title, sub, action = '';
+  if (!run.sid) {
+    kind = 'running'; title = 'Waiting for the session';
+    sub = 'Pick the device and confirm authorization in the Dynamic tab. The batch follows the next session started on this scan.';
+    action = `<button class="ae-cancel" type="button" onclick="dynbLauncher()">Open launcher</button>`;
+  } else if (live && (run.cancelled || s?.state === 'stopping')) {
+    kind = 'cancelling'; title = 'Cancelling batch…';
+    sub = 'The session is stopping. Events recorded so far are kept.';
+  } else if (live) {
+    kind = 'running'; title = 'Dynamic verification in progress';
+    sub = `Verifying ${n} selected rule${n === 1 ? '' : 's'}${dev} in one session. Probes are loaded once. Exercise the app, then stop the session and finalize it.`;
+    action = `<button class="ae-cancel" type="button" onclick="dynbCancel()"><span class="ae-stop"></span>Cancel Batch</button>`;
+  } else if (run.verdicts) {
+    kind = run.cancelled ? 'cancelled' : 'done'; title = run.cancelled ? 'Batch cancelled, verdicts computed' : 'Verification finished';
+    sub = `${st.confirmed} of ${n} rule${n === 1 ? '' : 's'} confirmed${dev}. The verdicts are on the rule cards.`;
+  } else {
+    kind = s?.state === 'error' || s?.state === 'aborted' ? 'error' : 'partial';
+    title = run.cancelled ? 'Batch cancelled' : s?.state === 'aborted' ? 'Session aborted' : 'Session finished';
+    sub = s?.state === 'aborted' ? esc(s.error || 'The session ended before it could be finalized.')
+      : 'Finalize to turn what the session recorded into verdicts.';
+    if (s?.state !== 'aborted') action = `<button class="ae-cancel" type="button" id="dynb-fin" onclick="dynbFinalize()">Finalize</button>`;
+  }
+  const spin = kind === 'running' || kind === 'cancelling';
+  return `<div class="ae-run-banner is-${kind}">
+      <div class="ae-run-icon${spin ? ' spin' : ''}">${ico(spin ? 'loader' : kind === 'done' ? 'circleCheck' : kind === 'error' ? 'alert' : 'crosshair')}</div>
+      <div class="ae-run-text"><div class="ae-run-title">${title}</div><div class="ae-run-sub">${sub}</div></div>
+      ${action}</div>`;
+}
+
+function dynbLogPane() {
+  const run = DYNB.run;
+  if (!run) return `<div class="ae-empty ae-empty-lg">${ico('crosshair')}<div><strong>No batch yet</strong></div>
+      <div>Select rules in the Select Rules tab and press <em>Verify</em>. Progress appears here.</div></div>`;
+  const st = dynbStats(run), pct = st.total ? Math.round(st.progressed / st.total * 100) : 0;
+  const r = 15, c = 2 * Math.PI * r;
+  const titles = new Map(dynbRules().map(x => [x.rule, x]));
+  const live = dynbActive(run);
+  const items = run.rules.map((rule, i) => {
+    const s = st.states[i], meta = titles.get(rule) || {title: rule, sev: ''};
+    const mark = s.k === 'verdict' ? `<span class="ae-tl-mark is-applied">${ico('circleCheck')}</span>`
+      : s.k === 'skipped' ? `<span class="ae-tl-mark is-cancelled">${ico('circleX')}</span>`
+      : live && run.sid ? '<span class="ae-tl-mark"><span class="ae-spinner"></span></span>' : '<span class="ae-tl-mark"><span class="ae-dot"></span></span>';
+    const pill = s.k === 'verdict' ? dynVerdictChip(s.v.verdict)
+      : {queued: '<span class="ae-st-pill is-pending">Queued</span>', watching: '<span class="ae-st-pill is-pending">Watching</span>',
+         seen: '<span class="ae-st-pill is-running">Events seen</span>', skipped: '<span class="ae-st-pill is-cancelled">Not loaded</span>',
+         recorded: `<span class="ae-st-pill is-${s.n ? 'running' : 'pending'}">${s.n ? 'Recorded' : 'No events'}</span>`}[s.k];
+    const line = s.k === 'verdict' ? `${esc(s.v.reason || '')} · <button type="button" class="btn-link" onclick="dynbJump('${escAttr(rule)}')">open rule card</button>`
+      : s.k === 'skipped' ? 'None of the probes for this rule was in the session the launcher started.'
+      : s.n ? `${s.n} event${s.n === 1 ? '' : 's'} from ${(s.probes || []).filter(p => run.counts[p]).map(p => `<span class="mono">${esc(p)}</span>`).join(', ')}`
+      : s.k === 'queued' ? '' : `Probe${(s.probes || []).length === 1 ? '' : 's'} ${(s.probes || []).map(p => `<span class="mono">${esc(p)}</span>`).join(', ')}: no event ${live ? 'yet' : 'recorded'}.`;
+    return `<div class="ae-tl-item">${mark}<div class="ae-tl-card">
+        <div class="ae-tl-top"><div class="ae-tl-main"><div class="ae-tl-title">${esc(meta.title)}</div>
+          <div class="ae-tl-sub mono">${esc(rule)}${meta.sev ? ' · ' + esc(meta.sev.toLowerCase()) : ''}</div></div>${pill}</div>
+        ${line ? `<div class="ae-tl-upd${s.k === 'verdict' ? '' : ' is-muted'}">${line}</div>` : ''}</div></div>`;
+  }).join('');
+  return `
+    <div class="ae-run-box">
+      ${dynbHead(run, st)}
+      <div class="ae-stats">
+        <div class="ae-stat"><svg viewBox="0 0 40 40" class="ae-ring" aria-hidden="true"><circle cx="20" cy="20" r="${r}" class="ae-ring-bg"/>
+          <circle cx="20" cy="20" r="${r}" class="ae-ring-ok" stroke-dasharray="${(st.progressed / (st.total || 1) * c).toFixed(2)} ${c.toFixed(2)}"/></svg>
+          <div><div class="ae-stat-val">${st.progressed} / ${st.total}</div><div class="ae-stat-lbl">${run.verdicts ? 'Rules with a verdict' : 'Rules with events'}</div></div></div>
+        <div class="ae-stat"><span class="ae-stat-ico">${ico('crosshair')}</span><div><div class="ae-stat-val">${st.confirmed}</div><div class="ae-stat-lbl">Confirmed</div></div></div>
+        <div class="ae-stat"><span class="ae-stat-ico">${ico('clock')}</span><div><div class="ae-stat-val" id="dynb-elapsed"></div><div class="ae-stat-lbl">Elapsed time</div></div></div>
+        <div class="ae-stat ae-stat-bar"><div class="ae-bar" role="progressbar" aria-label="Rules covered so far" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div><span class="ae-bar-pct">${pct}%</span></div>
+      </div>
+    </div>
+    <div class="ae-act-head"><div class="ae-act-title">Activity</div>
+      ${run.sid ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynbConsole()">Open session console</button>` : ''}</div>
+    <div class="ae-tl">${items}</div>
+    <p class="dynv-meta">Silence is not proof of safety: a rule without events may simply not have run.</p>`;
+}
+
+function dynbSelectPane() {
+  const rows = dynbVisible(), all = dynbRules(), lock = dynbActive(DYNB.run) && !!DYNB.run?.sid;
+  const allSel = rows.length > 0 && rows.every(r => DYNB.sel.has(r.rule));
+  const sevOpt = (v, l) => `<option value="${v}" ${DYNB.sev === v ? 'selected' : ''}>${l}</option>`;
+  const body = rows.length ? rows.map((r, i) => `
+      <tr class="${DYNB.sel.has(r.rule) ? 'sel' : ''}${lock ? ' locked' : ''}" onclick="dynbToggle(event,'${escAttr(r.rule)}')">
+        <td class="c"><input type="checkbox" id="dynb-c-${i}" ${lock ? 'disabled' : ''} ${DYNB.sel.has(r.rule) ? 'checked' : ''} aria-label="Select ${escAttr(r.rule)} ${escAttr(r.title)}"></td>
+        <td>${esc(r.title)}<span class="ae-rule">${esc(r.rule)}</span></td>
+        <td class="hide-sm"><span class="badge badge-${r.sev.toLowerCase()}">${esc(r.sev)}</span></td>
+        <td class="c hide-sm">${r.cvss.toFixed(1)}</td>
+        <td class="hide-sm">${esc(r.category)}</td>
+        <td>${r.verdict ? dynVerdictChip(r.verdict) : dynVerdictChip('NOT_TESTED')}</td>
+        <td class="hide-sm mono" style="font-size:.72rem">${r.probes.map(esc).join('<br>')}</td>
+      </tr>`).join('')
+    : `<tr><td colspan="7" class="ae-empty">${all.length ? 'No rule matches the filter.' : 'No probe covers a rule of this scan.'}</td></tr>`;
+  return `
+    <div class="ae-tools">
+      <input type="search" id="dynb-q" placeholder="Search rules by title or ID" value="${escAttr(DYNB.q)}" oninput="dynbSet('q', this.value)" aria-label="Search rules">
+      <select id="dynb-sev" onchange="dynbSet('sev', this.value)" aria-label="Severity">${sevOpt('', 'All severities')}${['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map(s => sevOpt(s, s.charAt(0) + s.slice(1).toLowerCase())).join('')}</select>
+      <label class="ae-check-btn${lock ? ' locked' : ''}"><input type="checkbox" id="dynb-all" ${lock ? 'disabled' : ''} ${allSel ? 'checked' : ''} onchange="dynbAll(this.checked)"> Select all verifiable</label>
+      <button type="button" class="btn btn-ghost btn-sm" id="dynb-clear" ${lock ? 'disabled' : ''} onclick="dynbAll(false, true)">Clear</button>
+    </div>
+    <div class="ae-table-wrap"><table class="ae-table">
+      <thead><tr><th class="c"><span class="sr-only">Select</span></th><th>Rule</th><th class="hide-sm">Severity</th><th class="c hide-sm">CVSS</th><th class="hide-sm">Category</th><th>Current verdict</th><th class="hide-sm">Probes</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+    <div class="ae-note">${ico('shield')} Verdicts are written per rule. Triage status is never changed automatically; NOT_REPRODUCED is not proof of safety.</div>
+    <p class="dynv-meta">Next, the session launcher opens with these probes ticked. You pick the device, the capture options and confirm you are authorized there.</p>`;
+}
+
+function dynbRender() {
+  const ov = document.getElementById('dynb-overlay');
+  if (!ov) return;
+  const focusId = document.activeElement?.id;
+  const caret = focusId === 'dynb-q' ? document.activeElement.selectionStart : null;
+  const scrolls = ['.ae-body', '.ae-table-wrap'].map(s => ov.querySelector(s)?.scrollTop || 0);
+  const nRules = dynbRules().length, nSel = DYNB.sel.size, nProbes = dynbUnion([...DYNB.sel]).length;
+  const busy = dynbActive(DYNB.run) && !!DYNB.run?.sid;
+  const verifyBtn = `<button class="btn btn-primary" type="button" id="dynb-go" onclick="dynbStart()" ${!nSel || busy ? 'disabled' : ''}
+      title="${busy ? 'A batch session is still running for this scan' : !nSel ? 'Select at least one rule' : ''}">${ico('crosshair')} Verify ${nSel || ''} rule${nSel === 1 ? '' : 's'}…</button>`;
+  const foot = DYNB.tab === 'log'
+    ? `<span class="ae-foot-info">${DYNB.run?.sid ? `Session <span class="mono">${esc(DYNB.run.sid.slice(0, 8))}</span> · results are written to the rule cards` : ''}</span>
+       ${DYNB.run && !dynbActive(DYNB.run) ? '<button class="btn btn-ghost" type="button" onclick="dynbForget()">Clear log</button>' : ''}
+       <button class="btn btn-ghost" type="button" onclick="dynbClose()">Close</button>`
+    : `<span class="ae-foot-info">${busy ? 'A batch is running. Follow it in the Activity Log tab.'
+        : `${nSel} rule${nSel === 1 ? '' : 's'} selected · ${nProbes} probe${nProbes === 1 ? '' : 's'} after de-duplication`}</span>
+       <button class="btn btn-ghost" type="button" onclick="dynbClose()">Cancel</button>${verifyBtn}`;
+  const html = `
+    <div class="ae-modal" role="dialog" aria-modal="true" aria-labelledby="dynb-title" aria-describedby="dynb-sub">
+      <div class="ae-head">
+        <div class="ae-icon">${ico('crosshair')}</div>
+        <div><div class="ae-title" id="dynb-title">Verify dynamically</div>
+          <div class="ae-sub" id="dynb-sub">Run probes for many rules in one session. Verdicts are per rule; evidence is kept per occurrence.</div></div>
+        <button class="ae-x" type="button" id="dynb-x" aria-label="Close" onclick="dynbClose()">×</button>
+      </div>
+      <div class="ae-body">
+        <div class="ae-pill" style="display:inline-block">${nRules} rule${nRules === 1 ? '' : 's'} can be verified</div>
+        <div class="ae-tabs" role="tablist" aria-label="Batch verification">
+          <button class="ae-tab ${DYNB.tab === 'select' ? 'active' : ''}" role="tab" id="dynb-t-select" aria-selected="${DYNB.tab === 'select'}" onclick="dynbTab('select')">Select Rules<span class="ae-count">${nRules}</span></button>
+          <button class="ae-tab ${DYNB.tab === 'log' ? 'active' : ''}" role="tab" id="dynb-t-log" aria-selected="${DYNB.tab === 'log'}" onclick="dynbTab('log')">Activity Log<span class="ae-count">${DYNB.run ? DYNB.run.rules.length : 0}</span>${dynbActive(DYNB.run) ? '<span class="ae-live-dot" title="Running"></span>' : ''}</button>
+        </div>
+        <div role="tabpanel" aria-labelledby="dynb-t-${DYNB.tab}">${DYNB.tab === 'log' ? dynbLogPane() : dynbSelectPane()}</div>
+        ${DYNB.error ? `<div class="ae-err" role="alert" style="margin-top:.6rem">${esc(DYNB.error)}</div>` : ''}
+      </div>
+      <div class="ae-foot">${foot}</div>
+    </div>`;
+  // A poll that changed nothing must not rebuild the dialog: a button replaced between press and release loses the click.
+  if (html !== DYNB.html) {
+    DYNB.html = ov.innerHTML = html;
+    ['.ae-body', '.ae-table-wrap'].forEach((s, i) => { const el = ov.querySelector(s); if (el) el.scrollTop = scrolls[i]; });
+    const back = focusId && document.getElementById(focusId);
+    if (back && ov.contains(back)) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); }
+  }
+  const el = document.getElementById('dynb-elapsed');   // the clock changes every poll, outside the compared markup
+  if (el && DYNB.run) el.textContent = aeFmtClock(dynbStats(DYNB.run).elapsed);
+}
+
+function dynbOpen(tab) {
+  if (!DYNB.scanId) return;
+  DYNB.open = true; DYNB.error = '';
+  DYNB.tab = tab || (dynbActive(DYNB.run) ? 'log' : 'select');
+  if (!document.getElementById('dynb-overlay')) {
+    DYNB.opener = document.activeElement;
+    const ov = document.createElement('div');
+    ov.id = 'dynb-overlay'; ov.className = 'ae-overlay';
+    DYNB.html = '';
+    ov.addEventListener('mousedown', e => { if (e.target === ov) dynbClose(); });
+    document.body.appendChild(ov);
+    document.addEventListener('keydown', dynbKey);
+  }
+  dynbRender();
+  dynbBanner();
+  document.getElementById(DYNB.tab === 'select' ? 'dynb-q' : 'dynb-t-log')?.focus();
+  if (DYNB.run) dynbPoll();
+}
+function dynbClose(restore = true) {
+  DYNB.open = false;
+  document.getElementById('dynb-overlay')?.remove();
+  document.removeEventListener('keydown', dynbKey);
+  dynbBanner();
+  if (restore && DYNB.opener?.isConnected) DYNB.opener.focus();
+  else if (restore) document.getElementById('dynb-open')?.focus();
+}
+function dynbKey(e) {
+  if (!DYNB.open || document.querySelector('.ui-dlg-ov')) return;   // a confirm dialog on top handles its own keys
+  if (e.key === 'Escape') { e.preventDefault(); dynbClose(); return; }
+  if (e.key !== 'Tab') return;
+  const f = [...document.querySelectorAll('#dynb-overlay .ae-modal :is(button,input,select,a[href]):not([disabled])')];
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1]?.focus(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0]?.focus(); }
+}
+
+window.dynbSet = (k, v) => { DYNB[k] = v; dynbRender(); };
+window.dynbTab = t => { DYNB.tab = t; DYNB.error = ''; dynbRender(); document.getElementById('dynb-t-' + t)?.focus(); };
+window.dynbToggle = (ev, rule) => {
+  if (dynbActive(DYNB.run) && DYNB.run?.sid) return;
+  DYNB.sel.has(rule) ? DYNB.sel.delete(rule) : DYNB.sel.add(rule);
+  dynbRender();
+};
+window.dynbAll = (on, everything = false) => {
+  if (dynbActive(DYNB.run) && DYNB.run?.sid) return;
+  if (everything) DYNB.sel.clear();
+  else for (const r of dynbVisible()) on ? DYNB.sel.add(r.rule) : DYNB.sel.delete(r.rule);
+  dynbRender();
+};
+
+// Hand the batch to the launcher: its probe list is the union, ticked; the consent step is the launcher's own.
+window.dynbStart = async function() {
+  const rules = dynbRules().map(r => r.rule).filter(r => DYNB.sel.has(r));
+  if (!rules.length || (dynbActive(DYNB.run) && DYNB.run?.sid)) return;
+  let known;
+  try { known = (await api(`/scans/${DYNB.scanId}/dynamic/sessions`)).map(s => s.session_id); }
+  catch (e) { DYNB.error = e.message; return dynbRender(); }
+  DYNB.run = {rules, probes: dynbUnion(rules), known, sid: null, cancelled: false, session: null, counts: {}, lastSeq: -1, verdicts: null};
+  dynbSave();
+  DYNB.sel.clear();
+  dynbClose(false);
+  dynbLauncher();
+};
+window.dynbLauncher = function() {
+  const run = DYNB.run;
+  if (!run) return;
+  if (DYNB.open) dynbClose(false);
+  dynView.prefill = {rule: run.rules.length === 1 ? run.rules[0] : `${run.rules.length} selected rules`, probes: run.probes};
+  if (dynView.sid && !DYN_ACTIVE.includes(dynView.state)) dynView.sid = null;   // show the launcher, not a finished console
+  goTab(DYNB.scanId, 'dynamic');
+};
+window.dynbConsole = () => { const sid = DYNB.run?.sid; if (!sid) return; dynbClose(false); dynOpen(DYNB.scanId, sid); };
+window.dynbCancel = async function() {
+  const run = DYNB.run;
+  if (!run?.sid) return;
+  if (!await uiDialog({title: 'Cancel the batch?', danger: true, icon: 'stop', confirmLabel: 'Stop session', cancelLabel: 'Keep running',
+    message: 'This stops the batch session: the probes are unloaded and the app is detached. Events recorded so far are kept, and you can still finalize them into verdicts.'})) return;
+  run.cancelled = true;
+  dynbSave();
+  try { await api(`/scans/${DYNB.scanId}/dynamic/sessions/${run.sid}/stop`, {method: 'POST'}); }
+  catch (e) { DYNB.error = 'Could not stop the session: ' + e.message; }
+  dynbPoll();
+};
+window.dynbFinalize = async function() {
+  const run = DYNB.run;
+  if (!run?.sid) return;
+  const btn = document.getElementById('dynb-fin');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(`/scans/${DYNB.scanId}/dynamic/sessions/${run.sid}/finalize`, {method: 'POST'});
+    run.verdicts = r.verdicts || [];
+    if ('report_warning' in r) vulnDyn.reportWarning = r.report_warning;
+    DYNB.error = '';
+    if (document.getElementById('vuln-list')) goTab(DYNB.scanId, 'vulnerabilities');   // the cards show the new verdicts
+  } catch (e) { DYNB.error = e.message; }
+  dynbRender(); dynbBanner();
+};
+window.dynbForget = () => { dynbStop(); DYNB.run = null; dynbSave(); DYNB.tab = 'select'; DYNB.open ? dynbRender() : null; dynbBanner(); };
+window.dynbJump = rule => {
+  dynbClose(false);
+  const card = document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(rule)}"]`)
+    || document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape('DYN-' + rule)}"]`);
+  if (!card) return;
+  card.style.display = '';
+  if (card.querySelector('.vuln-body')?.hidden) card.querySelector('.vuln-head')?.click();
+  card.scrollIntoView({behavior: 'smooth', block: 'start'});
+  card.querySelector('.vuln-head')?.focus?.();
+};
+
+// The page banner while the modal is closed (mockup 11j).
+function dynbBanner() {
+  const slot = document.getElementById('dynb-banner-slot');
+  if (!slot) return;
+  const run = DYNB.run;
+  if (!run || DYNB.open || DYNB.scanId !== slot.dataset.scan) { slot.innerHTML = slot.dataset.html = ''; return; }
+  const st = dynbStats(run), n = run.rules.length;
+  const text = !run.sid ? `Dynamic verification of ${n} rule${n === 1 ? '' : 's'} is waiting for its session. Start it from the launcher.`
+    : dynbActive(run) ? `Dynamic verification running: ${st.progressed} of ${n} rule${n === 1 ? '' : 's'} have events${run.cancelled ? ' · cancelling' : ''}.`
+    : run.verdicts ? `Dynamic verification ${run.cancelled ? 'cancelled' : 'finished'}: ${st.confirmed} of ${n} rule${n === 1 ? '' : 's'} confirmed.`
+    : `Dynamic verification ${run.cancelled ? 'cancelled' : 'stopped'}: finalize the session to get verdicts for ${n} rule${n === 1 ? '' : 's'}.`;
+  const html = `<div class="ae-banner dynb-banner" role="status">${ico(dynbActive(run) ? 'loader' : 'crosshair')}<span>${esc(text)}</span>
+    <button class="btn btn-ghost btn-sm" type="button" style="margin-left:auto" onclick="dynbOpen('log')">Open log</button>
+    ${dynbActive(run) ? '' : '<button class="btn btn-ghost btn-sm" type="button" onclick="dynbForget()" aria-label="Dismiss the batch banner">Dismiss</button>'}</div>`;
+  if (slot.dataset.html !== html) { slot.dataset.html = html; slot.innerHTML = html; }
 }
 
 function renderVulnCard(group, i, id) {
@@ -9195,7 +9724,7 @@ function renderVulnCard(group, i, id) {
               ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
               ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
             </div>
-            ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
+            ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session${dynOver.session_id ? ` <span class="mono">${esc(String(dynOver.session_id).slice(0, 8))}</span>` : ''} said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
             ${dynRef?.reason ? `<div class="dynv-note">${dynOver ? 'Session: ' : ''}${esc(dynRef.reason)}</div>` : ''}
             ${dynV === 'CONFIRMED' && !dynOver ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
             ${dynMeta && dynState ? `<div class="dynv-meta">${dynMeta}</div>` : ''}
@@ -9207,6 +9736,7 @@ function renderVulnCard(group, i, id) {
               ${dynOver ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOverride('${id}','${escAttr(v.rule_id || '')}',true)">Clear override</button>` : ''}
               <button type="button" class="btn btn-ghost btn-sm dynh-tog" aria-expanded="false" aria-controls="dynh-${v.id}" onclick="dynHistoryToggle(this,'${id}','${escAttr(v.rule_id || '')}')">${ico('arrowRight')}History</button>
             </div>
+            ${dynOver && vulnDyn.reportWarning ? `<div class="dynv-meta" style="color:#92400e">${ico('alert')} This override is not in the HTML report: the report comes from an older malimite-cli.jar (see the note above the list).</div>` : ''}
             <div class="dynh" id="dynh-${v.id}" hidden></div>` : ''}
           </div>
         </div>` : '';

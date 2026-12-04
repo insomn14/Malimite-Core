@@ -65,20 +65,27 @@ async def current(scan_dir: Path) -> dict[str, dict[str, Any]]:
     return {r["rule_id"]: _ov(r) for r in rows if r["verdict"] is not None}
 
 
-async def session_verdicts(scan_dir: Path) -> dict[str, str]:
-    """The latest finalized verdict per rule. Finalize rewrites a session's rows, so the highest id is the session
-    finalized last: the one whose verdict apply_verdicts left on the findings."""
-    rows = await _query(scan_dir, "SELECT rule_id, verdict FROM dyn_verdicts v WHERE v.id = "
+async def session_verdicts(scan_dir: Path) -> dict[str, dict[str, str]]:
+    """{rule_id: {verdict, session_id}}: the latest finalized verdict per rule and its session. Finalize rewrites a
+    session's rows, so the highest id is the session finalized last: the one whose verdict apply_verdicts left on the
+    rule's static rows."""
+    rows = await _query(scan_dir, "SELECT rule_id, verdict, session_id FROM dyn_verdicts v WHERE v.id = "
                                   "(SELECT MAX(id) FROM dyn_verdicts WHERE rule_id = v.rule_id)")
-    return {r["rule_id"]: r["verdict"] for r in rows}
+    return {r["rule_id"]: {"verdict": r["verdict"], "session_id": r["session_id"]} for r in rows}
 
 
 async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None) -> int:
     """Put the override (or, with None, the session's verdict back) on the rule's static rows and its DYN- row.
 
-    Each row remembers its own session verdict in DynEvidenceRef.override.session_verdict. A ref without `override`
-    was just written by a session (or never overridden), so its DynVerdict is the session's. That is what lets
-    finalize call this after apply_verdicts and get the new session's verdict as session_verdict."""
+    Each row remembers its own session verdict in DynEvidenceRef.override.session_verdict, and the session that
+    gave it in override.session_id (the row's DynSessionId). A ref without `override` was just written by a session
+    (or never overridden), so its DynVerdict is the session's. That is what lets finalize call this after
+    apply_verdicts and get the new session's verdict as session_verdict.
+
+    A static row's session is always the latest one that decided the rule (apply_verdicts rewrites them all). A DYN-
+    row is written only by a session that CONFIRMED the rule, and a later session that did not confirm it leaves the
+    row alone, so its session_verdict stays CONFIRMED with that older session_id while the history and the summary
+    show the later verdict. Clearing the override gives the DYN- row back its own CONFIRMED."""
     n = 0
     async with aiosqlite.connect(db_path) as db:
         await _ensure_triage_columns(db)
@@ -91,7 +98,7 @@ async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None
             prior = ref.pop("override", None)
             session_verdict = prior["session_verdict"] if prior else verdict
             if override:
-                ref["override"] = dict(override, session_verdict=session_verdict)
+                ref["override"] = dict(override, session_verdict=session_verdict, session_id=ref.get("session_id"))
             await db.execute("UPDATE Vulnerabilities SET DynVerdict=?, DynEvidenceRef=? WHERE id=?",
                              (override["verdict"] if override else session_verdict,
                               json.dumps(ref) if ref else None, row_id))
@@ -100,12 +107,13 @@ async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None
     return n
 
 
-def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_session: dict[str, str]) -> None:
-    """dynamic_summary.json: each verdict entry's `verdict` becomes the effective one, next to `session_verdict` and
-    `override` (or null), and verdict_counts counts the effective verdicts. The summary holds the last finalized
-    session's rules; an overridden rule outside it takes its session_verdict from the latest session that decided it
-    (`by_session`), and null only when no session ever did. Without a summary and without overrides there is
-    nothing to write."""
+def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_session: dict[str, dict[str, str]]) -> None:
+    """dynamic_summary.json: each verdict entry's `verdict` becomes the effective one, next to `session_verdict`,
+    `session_id` and `override` (or null), and verdict_counts counts the effective verdicts. An entry speaks for the
+    rule, like the history: session_verdict and session_id are the latest finalized session's for the rule
+    (`by_session`), null only when no session ever decided it. That can be a later session than the one a DYN- row
+    came from (see stamp_rows). The summary holds the last finalized session's rules, plus every overridden rule
+    outside it. Without a summary and without overrides there is nothing to write."""
     path = scan_dir / "dynamic_summary.json"
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -113,15 +121,22 @@ def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_sessi
         data = {"schema_version": 1, "verdicts": [], "disclaimer": dyn_findings.DISCLAIMER}
     else:
         return
+    own = (data.get("session") or {}).get("session_id")
     out = []
     for v in data.get("verdicts") or []:
-        sv = v["session_verdict"] if "session_verdict" in v else v["verdict"]
+        latest = by_session.get(v["rule_id"])
+        if latest:
+            sv, sid = latest["verdict"], latest["session_id"]
+        else:  # not in dyn_verdicts: the entry's own record, or none for an override-only entry
+            sv = v["session_verdict"] if "session_verdict" in v else v["verdict"]
+            sid = v.get("session_id", own) if sv is not None else None
         ov = overrides.get(v["rule_id"])
         if sv is None and ov is None:
             continue  # was listed only for an override that is now cleared
-        out.append(dict(v, verdict=ov["verdict"] if ov else sv, session_verdict=sv, override=ov))
+        out.append(dict(v, verdict=ov["verdict"] if ov else sv, session_verdict=sv, session_id=sid, override=ov))
     seen = {v["rule_id"] for v in out}
-    out += [{"rule_id": rule, "verdict": ov["verdict"], "session_verdict": by_session.get(rule), "confidence": "",
+    out += [{"rule_id": rule, "verdict": ov["verdict"], "session_verdict": (by_session.get(rule) or {}).get("verdict"),
+             "session_id": (by_session.get(rule) or {}).get("session_id"), "confidence": "",
              "probe_id": None, "evidence_events": [], "reason": "", "occurrences": None, "override": ov}
             for rule, ov in sorted(overrides.items()) if rule not in seen]
     data["verdicts"] = out
@@ -172,8 +187,9 @@ async def _set_locked(scan_id, detail, scan_dir, rule_id, verdict, reason, actor
     from . import evidence  # lazy: evidence imports scan_lock from here
     await evidence.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
-    return {"override": dict(ov, rule_id=rule_id), "effective": verdict or by_session.get(rule_id),
-            "report_regenerated": report_ok}
+    return {"override": dict(ov, rule_id=rule_id), "effective": verdict or (by_session.get(rule_id) or {}).get("verdict"),
+            "report_regenerated": report_ok,
+            "report_warning": scanner.report_warning(scan_id) if report_ok else None}
 
 
 async def list_current(scan_id: str) -> list[dict[str, Any]]:
