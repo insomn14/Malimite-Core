@@ -117,8 +117,8 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
     finally:
         # apply_verdicts took the overrides off the rows; they must go back even if a later step failed.
         await overrides.reapply(scan_dir, detail.db_path)
-    # write_summary wrote a fresh summary without the reviewer's evidence; fold it back in before the report.
-    await evidence.stamp_summary(scan_dir)
+        # write_summary wrote a fresh summary without the reviewer's evidence; fold it back in before the report.
+        await evidence.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
     return {"session_id": session_id, "verdict_counts": counts, "verdicts": verdicts,
             "findings_updated": updated, "network_findings": net, "verdict_findings": own, "network_candidates": len(candidates),

@@ -114,11 +114,18 @@ async def mark(scan_id: str, rule_id: str, flow_id: str, session_id: str, note: 
 async def unmark(scan_id: str, rule_id: str, flow_id: str) -> dict[str, Any]:
     detail, scan_dir = _scan(scan_id)
     async with scan_lock(scan_id):
-        async with aiosqlite.connect(dynamic_db_path(scan_dir)) as db:
-            cur = await db.execute("DELETE FROM dyn_flow_evidence WHERE rule_id = ? AND flow_id = ?",
-                                   (rule_id, flow_id))
-            await db.commit()
-            removed = cur.rowcount
+        removed = 0
+        if dynamic_db_path(scan_dir).exists():  # connecting would create an empty store
+            async with aiosqlite.connect(dynamic_db_path(scan_dir)) as db:
+                try:
+                    cur = await db.execute("DELETE FROM dyn_flow_evidence WHERE rule_id = ? AND flow_id = ?",
+                                           (rule_id, flow_id))
+                except aiosqlite.OperationalError as exc:
+                    if "no such table" not in str(exc):  # a store before v7 has no marks to remove
+                        raise
+                else:
+                    await db.commit()
+                    removed = cur.rowcount
         if not removed:
             raise NotFound("That flow was not marked as evidence for this rule.")
         await stamp_summary(scan_dir)

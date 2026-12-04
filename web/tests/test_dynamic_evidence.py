@@ -5,6 +5,7 @@ import json
 import sqlite3
 from unittest.mock import AsyncMock, patch
 
+from web.app.dynamic import routes
 from web.tests import test_dynamic_sessions as base
 from web.tests.test_dynamic_finalize import EXE, _vuln_db
 from web.tests.test_dynamic_flows import _flow_event
@@ -48,7 +49,7 @@ class EvidenceTests(base.DynamicSessionTestCase):
             self.assertEqual(r.status_code, 201, r.text)
             ev = r.json()["evidence"]
             self.assertEqual(len(ev), 1)
-            self.assertEqual((ev[0]["flow_id"], ev[0]["note"], ev[0]["actor"]), ("f1", "login over http", "api-key"))
+            self.assertEqual((ev[0]["flow_id"], ev[0]["note"], ev[0]["actor"]), ("f1", "login over http", routes.request_actor()))
             self.assertEqual((ev[0]["flow"]["host"], ev[0]["flow"]["path"]), ("api.example.com", "/login"))
             # listed for the rule and in the whole-scan map
             self.assertEqual([e["flow_id"] for e in self.client.get(EV, params={"rule_id": RULE}).json()["evidence"]], ["f1"])
@@ -107,5 +108,36 @@ class EvidenceTests(base.DynamicSessionTestCase):
             import asyncio
             asyncio.run(evidence.stamp_summary(self.scans / base.SCAN))
             self.assertEqual(json.loads(path.read_text())["evidence"][RULE][0]["flow_id"], "f1")
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_unmark_without_a_store_is_404_and_creates_nothing(self):
+        store = self.scans / base.SCAN / "dynamic.sqlite"
+        self.assertFalse(store.exists())
+        self.assertEqual(self.client.delete(EV, params={"rule_id": RULE, "flow_id": "f1"}).status_code, 404)
+        self.assertFalse(store.exists())
+
+    def test_unmark_on_a_store_before_v7_is_404(self):
+        store = self.scans / base.SCAN / "dynamic.sqlite"
+        with sqlite3.connect(store) as c:
+            c.execute("CREATE TABLE dyn_sessions (session_id TEXT)")
+            c.execute("PRAGMA user_version=6")
+        self.assertEqual(self.client.delete(EV, params={"rule_id": RULE, "flow_id": "f1"}).status_code, 404)
+
+    def test_evidence_survives_a_verdict_override(self):
+        cm, ws, sid = self._session_with_flows()
+        try:
+            from web.app.dynamic import dyn_findings
+            dyn_findings.save_summary(self.scans / base.SCAN, {"schema_version": 1, "verdicts": []})
+            self.client.post(EV, json={"rule_id": RULE, "flow_id": "f1", "session_id": sid})
+            with patch("web.app.dynamic.overrides.scanner.get_scan_detail",
+                       lambda s: type("D", (), {"db_path": self.db_path, "bundle_executable": EXE})()), \
+                 patch("web.app.dynamic.overrides.scanner.regenerate_report", AsyncMock(return_value=True)), \
+                 patch("web.app.dynamic.overrides.scanner.report_warning", lambda s: None, create=True):
+                r = self.client.post(f"/api/v1/scans/{base.SCAN}/dynamic/overrides",
+                                     json={"rule_id": RULE, "verdict": "REFUTED", "reason": "checked by hand here"})
+            self.assertEqual(r.status_code, 201, r.text)
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(summary["evidence"][RULE][0]["flow_id"], "f1")
         finally:
             cm.__exit__(None, None, None)

@@ -251,6 +251,18 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_evidence_marked_before_finalize_stays_in_the_summary(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding"), _flow_event(s, 2, "f1")])
+        try:
+            r = self.client.post(f"/api/v1/scans/{base.SCAN}/dynamic/evidence",
+                                 json={"rule_id": "MASTG-TEST-0232", "flow_id": "f1", "session_id": sid})
+            self.assertEqual(r.status_code, 201, r.text)
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")  # writes a fresh summary
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(summary["evidence"]["MASTG-TEST-0232"][0]["flow_id"], "f1")
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_running_session_cannot_be_finalized(self):
         cm, ws, sid = self._session(lambda s: [], final=None)
         try:

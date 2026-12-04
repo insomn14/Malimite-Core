@@ -43,7 +43,7 @@ def _gate() -> None:
 def request_actor() -> str:
     """Who a session's consent and a verdict override are recorded for. The auth layer has one API key and no user
     names, so it is the key's fingerprint ("api-key:" and 8 hex digits of its SHA-256, which tells keys apart after
-    a rotation and never reveals one), or "unauthenticated" on a server without API_KEY. Rows written before this
+    a rotation; it does not reveal a strong key, but a short guessable one could be found by trying guesses against it), or "unauthenticated" on a server without API_KEY. Rows written before this
     say just "api-key"."""
     if not settings.api_key:
         return "unauthenticated"
@@ -401,7 +401,7 @@ async def mark_evidence(scan_id: str, body: EvidenceIn) -> dict[str, Any]:
     """Attach one captured flow to a rule as evidence, with an optional note. Does not change any verdict."""
     _gate()
     try:
-        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note, actor="api-key")
+        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note, actor=request_actor())
     except sessions.SessionError as exc:
         _raise(exc)
 
