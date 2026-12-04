@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from malimite_runner.backends.android import bridge_source, combined_script
+from malimite_runner.backends.android import combined_script
+from malimite_runner.frida_worker import bridge_source
 from malimite_runner.backends.base import ProbeSpec
 
 LIB = "function makeMalimite(probeId, opts) { return { emit: function () {}, redact: function () {} }; }"

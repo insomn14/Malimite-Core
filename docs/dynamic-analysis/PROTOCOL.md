@@ -59,7 +59,7 @@ added without breaking v1.
 | `log` | `log.leak` |
 | `biometric` | `biometric.prompt` |
 | `runtime` | `runtime.error` |
-| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently) |
+| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts) |
 
 Any other first segment is rejected.
 
@@ -85,13 +85,57 @@ Every message is a JSON object with a `type` field.
 
 | Direction | `type` | Fields |
 |---|---|---|
-| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`), `active_sessions[]` |
+| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`, and the optional preflight fields below), `active_sessions[]`, `frida_clients[]` (optional: versions in the runner's Frida client pool, oldest first), `frida_auto_install` (optional bool: a missing client is installed for a session) |
 | web to runner | `hello_ack` | `accepted`, `server_version`, `min_schema_version`, `stop_sessions[]` (sessions the web no longer considers active; the runner stops them) |
 | runner to web | `heartbeat` | `ts_ms`. Every 15 seconds. |
+| runner to web | `devices` | `devices[]`, as in `hello`: the whole new list. Sent by a runner whose devices come and go (the agent bridge, every 3 s when it changed); replaces the list from `hello`. |
 | runner to web | `event` | `event`: one envelope from section 1, with `seq` numbered per session by the runner |
 | web to runner | `ack` | `session_id`, `seq`. Sent for each stored event. The runner keeps an event until it is acked. |
 | runner to web | `session_state` | `session_id`, `state`, `error` (optional) |
 | web to runner | `command` | `op` = `start`, `stop`, `pause`, `resume`; see below |
+
+#### Device preflight fields (optional)
+
+Each `devices[]` entry may carry these. All are optional, so an older runner that sends only `serial`,
+`label` and `platform` still works; the web service then reports them as `null`. The runner gathers them
+with short, read-only adb calls (5 s each, 20 s per device in total, several devices in parallel) and reuses
+them for 30 s. Listing never runs `adb root` (that restarts adbd and drops every forward and reverse).
+A check that fails or times out is reported as `"unknown"`, never guessed. The web service drops a field
+of the wrong type.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `adb_ok` | bool | `adb shell getprop` answered. When `false`, the other checks were skipped and are `"unknown"`. |
+| `android_version` | string | `ro.build.version.release`, e.g. `"13"`, or `"unknown"` |
+| `sdk` | string | `ro.build.version.sdk`, e.g. `"33"`, or `"unknown"` |
+| `abi` | string | `ro.product.cpu.abi`, e.g. `"x86_64"`, `"arm64-v8a"`, or `"unknown"` |
+| `root` | string | `"adb"` (adbd runs as root now), `"su"` (`su -c id` gives uid 0), `"adb-available"` (neither, but `ro.debuggable=1` on a non-`user` build, so the `adb root` a managed session runs should work), `"none"`, or `"unknown"` |
+| `frida_server` | string | Version reported by a running frida-server (a process named `frida-server*`, `re.frida.server*` or `malimite-frida-*`; `/proc/<pid>/exe --version`, needs `adb` or `su` root), `"none"` when none runs, or `"unknown"` |
+| `frida_client` | string | The Frida client pool version a session on this device would use (RUNNER.md, Frida client pool), the version that would be installed when `frida_client_status` is `"installable"`, or `"none"` |
+| `frida_match` | bool or null | `true` when a matching client is available or installable, `false` when it is missing, `null` when the frida-server version is not known (or there is none) |
+| `frida_client_status` | string | `"available"` (in the pool), `"installable"` (automatic install is on), `"missing"`, or `"no_server"` (no frida-server: the agent reports none, or adb sees none running and the runner manages none) |
+| `frida_server_binary` | string or null | Managed mode: file name of the frida-server the runner would push to this device |
+| `frida_server_binary_error` | string or null | Managed mode: why no frida-server could be picked (for example the file for this version and ABI is missing) |
+| `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |
+| `agent_modes` | string array or null | Capture modes the agent supports: `proxy`, `tunnel` (an agent before 0.2.0 reports only `proxy`) |
+
+#### Frida client pool
+
+The runner runs Frida in a worker subprocess per session, with a client from its pool whose version matches the
+device's frida-server (`MALIMITE_FRIDA_MATCH`: `exact`, the default, or `major`). Runner environment:
+`MALIMITE_FRIDA_CLIENTS` (pool directory, one venv per version `<dir>/<version>/`, default
+`~/.cache/malimite/frida-clients`), `MALIMITE_FRIDA_AUTO_INSTALL` (`1`, the default, or `0`), `MALIMITE_FRIDA_MATCH`.
+The web refuses a session (409, with the fix) only when the device's `frida_client_status` is `missing` or
+`no_server`; any other version difference is the runner's to resolve. A device without the field (an older
+runner) is never blocked.
+
+While it prepares a session, the runner reports the client with a `runner.frida_client` event (source `runner`):
+
+| `data.state` | Other fields |
+|---|---|
+| `installing` | `version`, `match` (`exact` or `major`) |
+| `ready` | `version`, `match` |
+| `failed` | `version`, `match`, `error` |
 
 ### Session states
 
@@ -109,7 +153,8 @@ transition not in the table is rejected by the web service, and the rejection is
 ```json
 {"type":"command","op":"start","session_id":"...","serial":"emulator-5554",
  "package":"com.example.app","apk_path":"/api/v1/dynamic/apk/<token>","apk_sha256":"...",
- "probes":[{"id":"android.crypto.cipher-trace","version":"1.0.0","sha256":"...",
+ "bypass_confirmed":false,
+ "probes":[{"id":"android.crypto.cipher-trace","version":"1.0.0","sha256":"...","intrusiveness":"passive",
             "lib":"<helper source>","body":"<probe source>","params":{"max_events_per_sec":50}}]}
 ```
 
@@ -118,6 +163,9 @@ transition not in the table is rejected by the web service, and the rejection is
   `DYNAMIC_APK_TOKEN_TTL_S` seconds (default 600).
 - A probe is pinned by `sha256 = SHA-256(lib + "\n" + body)`. The runner recomputes it and refuses
   to start the session if any probe differs. The runner never loads probe code from disk.
+- `bypass_confirmed` is `true` only when the session includes a probe whose `intrusiveness` is
+  `bypass` and the reviewer confirmed it at the launcher. The runner refuses to load a `bypass`
+  probe unless this is set, so a bypass needs both the launcher confirmation and the consent gate.
 - All probes of a session go into one Frida script. The helper appears once, and each probe body is
   wrapped in its own function with its own `Malimite`. Two separate Frida scripts in one Android
   process terminated the app during testing, so this rule is required, not a preference.
@@ -144,17 +192,20 @@ duplicates. The stream reads from the database, so it also works for finished se
 |---|---|
 | `GET /api/v1/dynamic/status` | `{enabled, runners[], devices[]}`. The only route that answers when the flag is off. |
 | `POST /api/v1/dynamic/runners/token` | Create a runner token (`{label}`). |
-| `GET /api/v1/dynamic/runners` | Runner records, with `connected` (no token material). |
-| `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id`. |
+| `GET /api/v1/dynamic/runners` | Runner records, with `connected` (no token material), `frida_clients` and `frida_auto_install` from the runner's hello (`null` when not reported), and `frida_pool` (the pool directory; only for the web's own bridge runner). `GET /status` lists the same fields for connected runners. |
+| `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id` and the preflight fields from section 4 (`null` when the runner did not report one). |
 | `GET /api/v1/dynamic/probes` | Catalog, filterable by `platform` and `intrusiveness`. |
 | `GET /api/v1/dynamic/probes/{id}` | One probe, including its pinned `sha256`. |
-| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |
+| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline, the device is busy, or its `frida_client_status` is `missing` or `no_server`. 201 on success. |
 | `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count`. |
-| `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session. |
+| `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session, with `mode` and `checklist` (`{rule_id: unix time of the tick}`). |
+| `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session, before the session is `running` (created, preparing), or once it has ended (the checklist is frozen then); ticks are accepted while `running`, `paused` or `stopping`. |
 | `POST .../{sid}/stop`, `.../pause`, `.../resume` | Control. |
 | `GET .../{sid}/events?after_seq=&limit=&kind=` | History, keyset pagination by `seq`. `kind` filters by prefix. |
 | `GET /api/v1/dynamic/apk/{token}` | The runner's APK download. |
 | `WS /api/v1/dynamic/runners/connect` | Section 4. |
+| `GET /api/v1/dynamic/agents/frida-link` | `{link, qr_svg}`: `malimite://frida`, which opens Malimite Agent's Frida server screen, and a QR code of it. |
+| `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` | Body `{reason?}` (at most 200 characters). Sends `frida_prompt` (AGENT_BRIDGE.md section 1) to a bridge-connected agent: `{sent: true, throttled: false}`, or `{sent: false, throttled: true}` when the agent showed a prompt less than 60 s ago and shows nothing now; 409 when the agent is not connected, 502 when it refuses, 504 on timeout. |
 
 All routes except `status` return 404 while `DYNAMIC_ENABLED` is false. The REST routes need the
 API key when the server has one, like every other `/api/v1` route.
@@ -169,20 +220,22 @@ API key when the server has one, like every other `/api/v1` route.
 
 ## 7. Traffic capture (D2)
 
-Opt-in per session: `options: {capture_traffic, system_ca}` on `POST /scans/{id}/dynamic/sessions`. The start
-command then carries `"traffic": {"enabled": true, "system_ca": false}`. `system_ca` is only sent when capture
+Opt-in per session: `options: {capture_traffic, system_ca, traffic_mode}` on `POST /scans/{id}/dynamic/sessions`.
+The start command then carries `"traffic": {"enabled": true, "system_ca": false}`, plus `"mode": "proxy" | "tunnel"`
+when the session chose one (only with capture on). Without `mode` the runner uses `MALIMITE_TRAFFIC_MODE`. `system_ca` is only sent when capture
 is on.
 
 The runner starts `mitmdump` on `127.0.0.1` (never a LAN address), points the device at it with
 `adb reverse` plus the global `http_proxy` setting, and trusts the proxy CA (system CA overlay on a rootable
-emulator, or a file for a manual user-CA install). It never changes a request or response.
+emulator, or a file for a manual user-CA install). It never changes a request or response. Teardown puts back the
+`http_proxy` value the device had before the session (or removes the setting when there was none).
 
 Events (all redacted in the runner before they leave it):
 
 | kind | source | data |
 |---|---|---|
 | `net.http` | `mitm` | `flow_id, method, scheme, host, port, path, query, status, req_headers, resp_headers, cleartext, token_in_url[], sensitive_req_headers[], req_body{size,sha256_8}, resp_body{size,sha256_8}` |
-| `net.tls.pin` | `mitm` or `frida` | `host, port, side, error, likely_pinning` (client refused the proxy certificate) |
+| `net.tls.pin` | `mitm` or `frida` | `host, port, side, error, likely_pinning` (client refused the proxy certificate). The bypass probe emits it with `action: "bypassed", bypassed: true` and no `likely_pinning` for each pinning check it defeated. |
 | `runner.traffic` | `runner` | `state: capturing, system_ca, notes[]` |
 | `runner.cleanup` | `runner` | `clean, failed[]`. `severity_hint: HIGH` when the device may still route traffic through the proxy |
 
@@ -196,6 +249,13 @@ that an earlier runner process left on a device with no session of ours.
 REST (scan-scoped, under `/dynamic/sessions/{sid}`): `GET /flows?after_seq=&limit=&host=&q=&cleartext=`,
 `GET /flows/{flow_id}`, `GET /net-candidates`.
 
+**Mark as evidence.** A reviewer attaches one captured flow to a rule that has a finding, with an optional note.
+Scan-scoped (under `/dynamic`): `POST /evidence` (body `{rule_id, flow_id, session_id, note?}`; 404 for an unknown
+flow or a rule with no finding), `DELETE /evidence?rule_id=&flow_id=` (unmark), `GET /evidence?rule_id=` (one rule,
+or `{by_rule}` for all). Stored in `dyn_flow_evidence` (schema v7, add-only). Marking never changes a verdict; it
+shows on the finding's Dynamic panel, in the rule history and in `dynamic_summary.json` (`evidence` keyed by rule).
+Writes take the per-scan lock and refresh the summary.
+
 ## 8. Verdicts (D3)
 
 `POST /dynamic/sessions/{sid}/finalize` works on a finished session (`done` or `error`; otherwise 409) and is
@@ -207,7 +267,8 @@ re-renders the report. `GET /verdicts` lists the stored verdicts.
 | verdict | meaning |
 |---|---|
 | `CONFIRMED` | an event matched a probe condition; evidence is the event numbers |
-| `NOT_REPRODUCED` | only from a guided or automated session with coverage; never proof of safety |
+| `REFUTED` | an event contradicted a finding that claims an absence (ADR-014); evidence is the event numbers |
+| `NOT_REPRODUCED` | only from a guided session with coverage for the rule (its checklist step ticked AND an event from a probe covering it) and a manifest rule that says so; never proof of safety |
 | `INCONCLUSIVE` | probe ran but nothing decided the rule, the app detected Frida, a probe errored, or the session errored |
 | (none) | `NOT_TESTED`: no probe was selected for the rule |
 

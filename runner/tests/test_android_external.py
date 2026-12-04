@@ -45,12 +45,31 @@ class ExternalModeTests(unittest.TestCase):
         self.assertTrue(any("forward tcp:27200 tcp:27042" in c for c in b.calls), b.calls)
         self.assertTrue(any("forward --remove tcp:27200" in c for c in b.calls), b.calls)
 
+    def test_managed_server_port_is_forwarded_to(self):
+        b = _Recorder(server_port=27052)
+        b._forward("serial-1")
+        self.assertTrue(any("forward tcp:27200 tcp:27052" in c for c in b.calls), b.calls)
+
 
 class ConfigTests(unittest.TestCase):
+    def test_frida_server_port_is_read_and_validated(self):
+        self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_SERVER_PORT": "27052"})
+                         .frida_server_port, 27052)
+        self.assertIsNone(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).frida_server_port)
+        with self.assertRaises(SystemExit):
+            from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_SERVER_PORT": "x"})
+
     def test_frida_port_is_read_and_validated(self):
         cfg = from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_PORT": "4321"})
         self.assertEqual(cfg.frida_port, 4321)
         self.assertIsNone(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).frida_port)
+
+    def test_traffic_mode_defaults_to_proxy_and_rejects_typos(self):
+        self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t"}).traffic_mode, "proxy")
+        self.assertEqual(from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_TRAFFIC_MODE": "Tunnel"}).traffic_mode,
+                         "tunnel")
+        with self.assertRaises(SystemExit):
+            from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_TRAFFIC_MODE": "vpn"})
         with self.assertRaises(SystemExit):
             from_env({"MALIMITE_RUNNER_TOKEN": "t", "MALIMITE_FRIDA_PORT": "http"})
         with self.assertRaises(SystemExit):

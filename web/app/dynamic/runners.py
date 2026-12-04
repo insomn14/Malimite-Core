@@ -48,17 +48,23 @@ def _write_tokens(data: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def create_runner_token(label: str) -> tuple[str, str]:
-    """Returns (runner_id, token). The token is not recoverable afterwards."""
+def create_runner_token(label: str, bridge: bool = False) -> tuple[str, str]:
+    """Returns (runner_id, token). The token is not recoverable afterwards.
+
+    bridge=True is the web's own agent bridge runner (agent_hub.py): it gets a new token on every start, so the
+    previous bridge record is revoked in the same write."""
     runner_id = "r-" + uuid.uuid4().hex[:12]
     token = secrets.token_urlsafe(32)
     with _lock:
         data = _read_tokens()
+        if bridge:
+            data["runners"] = [r for r in data["runners"] if not r.get("bridge")]
         data["runners"].append({
             "runner_id": runner_id,
             "label": label,
             "token_sha256": _digest(token),
             "created_at": int(time.time()),
+            **({"bridge": True} if bridge else {}),
         })
         _write_tokens(data)
     return runner_id, token
@@ -95,6 +101,8 @@ class RunnerConn:
     last_seen: float = field(default_factory=time.time)
     devices: list[dict[str, Any]] = field(default_factory=list)
     active_sessions: list[str] = field(default_factory=list)
+    frida_clients: list[str] | None = None    # versions in the runner's Frida client pool; None: not reported
+    frida_auto_install: bool | None = None
 
     async def send(self, message: dict[str, Any]) -> None:
         await self.ws.send_json(message)

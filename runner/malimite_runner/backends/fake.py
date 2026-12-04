@@ -1,6 +1,7 @@
 """FakeBackend: replays recorded envelopes. Used by the contract tests and by the runner's
 end-to-end tests when no device is attached."""
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -39,12 +40,28 @@ class FakeBackend(Backend):
         self.connections: dict[int, int] = {}  # what proxy_connections() reports
 
     def list_devices(self) -> list[dict[str, Any]]:
-        return [{"serial": "fake-0", "label": "Fake device", "platform": "android"}]
+        # Same fields as AndroidBackend.device_info(), with the values of the emulator profile in RUNNER.md.
+        base = {"serial": "fake-0", "label": "Fake device", "platform": "android", "adb_ok": True,
+                "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb",
+                "frida_server": "16.5.1", "frida_client": "16.5.1", "frida_match": True,
+                "frida_client_status": "available",
+                "frida_server_binary": None, "frida_server_binary_error": None,
+                "agent_version": None, "agent_modes": None}
+        if os.environ.get("MALIMITE_FAKE_FRIDA_MATRIX") != "1":
+            return [base]
+        # One more device per Frida client status, so the web UI can be checked by hand without a device.
+        return [base,
+                dict(base, serial="fake-installable", label="Fake device (client installable)", frida_server="17.28.0",
+                     frida_client="17.28.0", frida_client_status="installable"),
+                dict(base, serial="fake-missing", label="Fake device (client missing)", frida_server="17.2.1",
+                     frida_client="none", frida_match=False, frida_client_status="missing"),
+                dict(base, serial="fake-no-server", label="Fake device (no frida-server)", frida_server="none",
+                     frida_client="none", frida_match=False, frida_client_status="no_server")]
 
-    def prepare(self, serial: str, apk_path: str, package: str) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
 
-    def setup_traffic(self, serial, port, ca_pem, system_ca):
+    def setup_traffic(self, serial, port, ca_pem, system_ca, package=None, socks_port=None):
         self.traffic_calls.append(("setup", serial, system_ca))
         if self.fail_traffic_setup:
             raise RuntimeError("fake proxy setup failed")

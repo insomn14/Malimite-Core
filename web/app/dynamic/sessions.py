@@ -28,6 +28,7 @@ log = logging.getLogger("malimite")
 
 TERMINAL = frozenset({"done", "error", "aborted"})
 ACTIVE = frozenset({"created", "preparing", "running", "paused", "stopping", "device_lost"})
+TICKABLE = ("running", "paused", "stopping")  # guided checklist ticks: only while the app runs under the probes
 _ALLOWED = {
     "created": {"preparing", "aborted", "error"},
     "preparing": {"running", "error", "device_lost", "stopping", "aborted"},
@@ -56,6 +57,16 @@ class Conflict(SessionError):
 
 class InvalidTransition(Conflict):
     pass
+
+
+# Device frida_client_status values that block a session (PROTOCOL.md section 4), with the fix to show.
+FRIDA_BLOCKED = {
+    "missing": "The runner has no Frida client for this device's frida-server and automatic install is off. Turn on "
+               "automatic install (MALIMITE_FRIDA_AUTO_INSTALL=1, or DYNAMIC_FRIDA_AUTO_INSTALL=true for the agent "
+               "bridge) or add a venv under <pool>/<version> (MALIMITE_FRIDA_CLIENTS).",
+    "no_server": "This device has no frida-server. Install one with Malimite Agent (its Frida server screen, "
+                 "malimite://frida), or start frida-server on the device yourself.",
+}
 
 
 # In-memory indexes. They are rebuilt from the databases at startup (reconcile_on_startup).
@@ -107,9 +118,11 @@ async def _locate(session_id: str) -> Path | None:
 def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
     out = {k: row[k] for k in (
         "session_id", "scan_id", "runner_id", "device_id", "device_label", "platform", "state", "mode",
-        "package", "created_at", "started_at", "finished_at", "error")}
+        "package", "static_engine", "created_at", "started_at", "finished_at", "error")}
     out["probes"] = json.loads(row["probes_json"] or "[]")
+    out["capture_traffic"] = bool(json.loads(row["options_json"] or "{}").get("capture_traffic"))
     out["consent"] = json.loads(row["consent_json"] or "null")
+    out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
     return out
 
@@ -190,7 +203,7 @@ def resolve_apk_token(token: str) -> Path | None:
 
 # ── create, start, control ─────────────────────────────────────────────────────
 
-async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-key") -> dict[str, Any]:
+async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dict[str, Any]:
     meta = scanner._read_meta(scan_id)
     if meta is None:
         raise NotFound("scan not found")
@@ -221,6 +234,10 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
         raise NotFound("device not found on that runner")
     if body.device_id in _active_device.values():
         raise Conflict("This device already has an active session. Stop it first.")
+    # The runner picks a Frida client per session, so a version mismatch no longer blocks; only these two do.
+    blocked = FRIDA_BLOCKED.get(device.get("frida_client_status"))
+    if blocked:
+        raise Conflict(blocked)
 
     catalog = probes.load_catalog()
     probe_rows: list[dict[str, Any]] = []
@@ -235,18 +252,27 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
         probe_rows.append({"id": defn.manifest.id, "version": defn.manifest.version,
                            "sha256": defn.sha256, "params": params})
 
+    # Double confirmation for a bypass probe: the consent gate is the first, confirm_bypass the second. The runner
+    # checks it again (defense in depth), so a bypass probe cannot load without a human saying so here.
+    bypass_probes = [r["id"] for r in probe_rows if catalog[r["id"]].manifest.intrusiveness == "bypass"]
+    if bypass_probes and not body.confirm_bypass:
+        raise InvalidRequest(
+            "This selection includes a bypass probe (" + ", ".join(bypass_probes) + ") that disables a security "
+            "control. Set confirm_bypass=true to proceed; it is recorded in the consent.")
+
     session_id = uuid.uuid4().hex
     created = int(time.time())
     consent = {"accepted": True, "statement_version": body.consent.statement_version,
-               "scope_note": body.consent.scope_note, "actor": actor, "ts": created}
+               "scope_note": body.consent.scope_note, "actor": actor, "ts": created,
+               **({"bypass_confirmed": True, "bypass_probes": bypass_probes} if bypass_probes else {})}
     await ensure_dynamic_store(scan_dir)
     async with _connect(scan_dir) as db:
         await db.execute(
             """INSERT INTO dyn_sessions (session_id, scan_id, runner_id, device_id, device_label, platform,
                  state, mode, package, build_sha256, static_engine, probes_json, options_json, consent_json,
                  created_at)
-               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', 'manual', ?, ?, ?, ?, ?, ?, ?)""",
-            (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, bundle,
+               VALUES (?, ?, ?, ?, ?, 'ANDROID', 'created', ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session_id, scan_id, runner_id, body.device_id, device.get("label") or serial, body.mode, bundle,
              _sha256_file(apk), str(meta.get("decompiler") or "jadx"), json.dumps(probe_rows),
              json.dumps(body.options.model_dump()), json.dumps(consent), created))
         await db.commit()
@@ -259,10 +285,14 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
         "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
         "apk_sha256": _sha256_file(apk),
         "traffic": {"enabled": body.options.capture_traffic,
-                    "system_ca": body.options.capture_traffic and body.options.system_ca},
+                    "system_ca": body.options.capture_traffic and body.options.system_ca,
+                    **({"mode": body.options.traffic_mode}
+                       if body.options.capture_traffic and body.options.traffic_mode else {})},
+        "bypass_confirmed": bool(bypass_probes),
         "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
-             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
+             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
+             "intrusiveness": defn.manifest.intrusiveness}
             for row in probe_rows for defn in [catalog[row["id"]]]],
     }
     # 'preparing' is written before the command leaves, so the runner's own replies (preparing, running,
@@ -299,16 +329,60 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
     return _row_out(row, 0)
 
 
+async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool) -> dict[str, Any]:
+    """Tick or untick the guided checklist step for one rule. Only while the app runs under the probes (running,
+    paused, stopping): a tick says the tester exercised the feature during the session, so it cannot be added
+    before the app is instrumented or after the session ended."""
+    scan_dir = settings.scan_dir / scan_id
+    row = await _fetch_row(scan_dir, session_id) if dynamic_db_path(scan_dir).exists() else None
+    if row is None or row["scan_id"] != scan_id:
+        raise NotFound("session not found")
+    if row["mode"] != "guided":
+        raise Conflict("Only a guided session has a checklist.")
+    catalog = probes.load_catalog()
+    rules = {r for p in json.loads(row["probes_json"] or "[]") if p["id"] in catalog
+             for r in catalog[p["id"]].manifest.tests.rules}
+    if rule_id not in rules:
+        raise NotFound("this session's probes do not cover that rule")
+    path = '$."' + rule_id + '"'  # rule_id is one of the catalog's own rule ids, so it is safe in a JSON path
+    sql = ("UPDATE dyn_sessions SET checklist_json = json_set(COALESCE(checklist_json, '{}'), ?, ?)" if done
+           else "UPDATE dyn_sessions SET checklist_json = json_remove(COALESCE(checklist_json, '{}'), ?)")
+    args = [path, int(time.time())] if done else [path]
+    async with _connect(scan_dir) as db:
+        cur = await db.execute(sql + f" WHERE session_id = ? AND state IN ({','.join('?' for _ in TICKABLE)})",
+                               (*args, session_id, *TICKABLE))
+        changed = cur.rowcount
+        await db.commit()
+    if not changed:
+        if row["state"] in TERMINAL:
+            raise Conflict("The session has ended; its checklist can no longer change.")
+        raise Conflict("The checklist opens once the app is running under the probes.")
+    return _row_out(await _fetch_row(scan_dir, session_id) or row, await count_events(scan_dir, session_id))
+
+
 # ── runner messages ────────────────────────────────────────────────────────────
+
+def _runner_devices(conn: runners.RunnerConn, devices: Any) -> list[dict[str, Any]]:
+    return [dict(d, device_id=f"{conn.runner_id}:{d.get('serial') or d.get('device_id')}",
+                 runner_id=conn.runner_id, label=d.get("label") or "device",
+                 platform=d.get("platform") or "android", serial=d.get("serial") or "")
+            for d in (devices if isinstance(devices, list) else []) if isinstance(d, dict)]
+
 
 async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -> None:
     kind = msg.get("type")
     conn.last_seen = time.time()
+    if kind == "devices":
+        # A runner whose devices come and go (the agent bridge) sends the new list; the web keeps no other state.
+        conn.devices = _runner_devices(conn, msg.get("devices"))
+        return
     if kind == "hello":
-        conn.devices = [dict(d, device_id=f"{conn.runner_id}:{d.get('serial') or d.get('device_id')}",
-                             runner_id=conn.runner_id, label=d.get("label") or "device",
-                             platform=d.get("platform") or "android", serial=d.get("serial") or "")
-                        for d in msg.get("devices") or []]
+        conn.devices = _runner_devices(conn, msg.get("devices"))
+        clients = msg.get("frida_clients")
+        if isinstance(clients, list):
+            conn.frida_clients = [str(v)[:32] for v in clients if isinstance(v, str)][:64]
+        if isinstance(msg.get("frida_auto_install"), bool):
+            conn.frida_auto_install = msg["frida_auto_install"]
         reported = [str(s) for s in msg.get("active_sessions") or []]
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]
@@ -387,6 +461,8 @@ async def on_runner_lost(runner_id: str) -> None:
                     await _set_state(scan_dir, sid, "aborted", error="runner disconnected")
                 except InvalidTransition:
                     pass
+            from . import agent_hub  # agent_hub imports this module
+            await agent_hub.release_session(did, sid)
 
 
 async def reconcile_on_startup() -> int:

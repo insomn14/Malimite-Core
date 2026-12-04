@@ -18,8 +18,9 @@ SHA = hashlib.sha256((LIB + "\n" + BODY).encode()).hexdigest()
 class FakeProxy:
     instances: list = []
 
-    def __init__(self, confdir):
+    def __init__(self, confdir, socks=False):
         self.confdir, self.port, self.ca_pem = confdir, 18080, confdir / "ca.pem"
+        self.socks_port = 18081 if socks else None
         self.started = self.stopped = 0
         self.emit = None
         self.fail_start = False
@@ -64,6 +65,17 @@ class TrafficSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FakeProxy.instances, [])
         self.assertEqual(self.backend.traffic_calls, [])
         self.mgr.stop("s1")
+
+    async def test_the_session_picks_tunnel_or_proxy_mode(self):
+        for sid, mode, want in (("s1", "tunnel", 18081), ("s2", "proxy", None), ("s3", "evil", None)):  # evil: default
+            await self.mgr.handle_command(dict(_cmd({"enabled": True, "mode": mode}), session_id=sid))
+            self.assertEqual(FakeProxy.instances[-1].socks_port, want, mode)
+
+    async def test_a_socks_only_backend_gets_socks_whatever_the_mode(self):
+        self.backend.traffic_needs_socks = True
+        for sid, mode in (("s1", "proxy"), ("s2", None)):
+            await self.mgr.handle_command(dict(_cmd({"enabled": True, "mode": mode}), session_id=sid))
+            self.assertEqual(FakeProxy.instances[-1].socks_port, 18081, mode)
 
     async def test_capture_starts_proxy_then_device_and_cleans_up_on_stop(self):
         await self.mgr.handle_command(_cmd({"enabled": True, "system_ca": True}))
@@ -141,6 +153,19 @@ class OwnerTagTests(TrafficSessionTests):
         self.backend.connections = {41001: 10200}  # now the app opens one
         await asyncio.sleep(0.6)
         proxy.emit(traffic.flow_to_event({"method": "GET", "scheme": "http", "host": "c.example.com", "path": "/"}))
+        await asyncio.sleep(0.05)
+        last = [m for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "net.http"][-1]
+        self.assertIs(last["event"]["data"]["app_owned"], True)
+        self.mgr.stop("s1")
+
+    async def test_a_tunnelled_flow_keeps_its_owner_whatever_the_sampler_sees(self):
+        self.backend.uid = 10200
+        self.backend.connections = {41000: 1000}   # the sampler would say "not the app"
+        await self.mgr.handle_command(_cmd({"enabled": True}))
+        await asyncio.sleep(0.6)
+        ev = traffic.flow_to_event({"method": "GET", "scheme": "http", "host": "a.example.com", "path": "/"})
+        ev["data"]["app_owned"] = True  # set by the addon for the SOCKS5 listener
+        FakeProxy.instances[0].emit(ev)
         await asyncio.sleep(0.05)
         last = [m for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "net.http"][-1]
         self.assertIs(last["event"]["data"]["app_owned"], True)

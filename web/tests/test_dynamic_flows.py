@@ -51,6 +51,22 @@ class TrafficOptionTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_traffic_mode_reaches_the_runner_only_with_capture(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            self._create(runner_id, capture_traffic=True, traffic_mode="tunnel")
+            self.assertEqual(ws.receive_json()["traffic"], {"enabled": True, "system_ca": False, "mode": "tunnel"})
+        finally:
+            cm.__exit__(None, None, None)
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            self._create(runner_id, capture_traffic=False, traffic_mode="tunnel")
+            self.assertEqual(ws.receive_json()["traffic"], {"enabled": False, "system_ca": False})
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_system_ca_without_capture_is_not_sent(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)

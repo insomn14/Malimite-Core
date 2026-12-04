@@ -109,10 +109,10 @@ class VerdictRule(BaseModel):
 
     when: dict[str, Any] = Field(min_length=1)
     rule: str
-    result: Literal["CONFIRMED", "NOT_REPRODUCED", "INCONCLUSIVE"]
+    result: Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
     confidence: Literal["HIGH", "MEDIUM", "LOW"]
     # Severity of the DYN- finding a CONFIRMED verdict creates. Absent: the confidence decides.
-    severity: Literal["HIGH", "MEDIUM", "LOW"] | None = None
+    severity: Literal["HIGH", "MEDIUM", "LOW", "INFO"] | None = None
 
 
 class ProbeManifest(BaseModel):
@@ -223,16 +223,95 @@ class SessionOptions(BaseModel):
 
     capture_traffic: bool = False
     system_ca: bool = False   # install the proxy CA as a system CA (rootable emulator only)
+    # Malimite Agent on the device: "proxy" routes the app through the system proxy setting, "tunnel" sends all of its
+    # TCP through the agent's packet tunnel. None leaves it to the runner (MALIMITE_TRAFFIC_MODE).
+    traffic_mode: Literal["proxy", "tunnel"] | None = None
 
 
 class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     device_id: str = Field(min_length=1, max_length=200)
+    # guided: the console shows a checklist, one step per rule the probes cover. NOT_REPRODUCED needs a ticked
+    # step AND an event from a probe covering the rule (ADR-013). 'automated' is not offered yet.
+    mode: Literal["manual", "guided"] = "manual"
     package: str | None = Field(default=None, max_length=200)
     probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
     options: SessionOptions = Field(default_factory=SessionOptions)
     consent: ConsentIn
+    # A bypass probe (intrusiveness=bypass, e.g. net-pinning-bypass) disables a security control the app relies on.
+    # The plan requires a second confirmation on top of the consent gate: the request must set this, the consent
+    # record keeps it, and the runner refuses the bypass probe unless the start command carries it (PLAN.md 9, 11).
+    confirm_bypass: bool = False
+
+
+class ChecklistTick(BaseModel):
+    """The tester says they exercised the feature behind one rule. A tick alone never establishes coverage."""
+    model_config = ConfigDict(extra="forbid")
+
+    done: Annotated[bool, Strict()]
+
+
+# The first character is upper case; later ones may not be: the catalogs have rules like MASTG-TEST-0324b.
+_RULE_ID_RE = re.compile(r"^[A-Z][A-Za-z0-9-]{2,63}$")
+OverrideVerdict = Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
+
+
+class VerdictOverrideIn(BaseModel):
+    """A reviewer sets (verdict) or clears (verdict null) the dynamic verdict of one rule. Triage is not touched."""
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    verdict: OverrideVerdict | None
+    reason: str = Field(min_length=10, max_length=500)
+
+    @field_validator("rule_id")
+    @classmethod
+    def _rule_shape(cls, v: str) -> str:
+        return validate_rule_id(v)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def _reason_trimmed(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            # Typed by a reviewer, then shown in the UI, the report and SARIF: line breaks yes, control codes no.
+            if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
+                raise ValueError("reason must not contain control characters")
+        return v
+
+
+class EvidenceIn(BaseModel):
+    """A reviewer marks one captured flow as evidence for a rule, with an optional note. Never changes a verdict."""
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    flow_id: str = Field(min_length=1, max_length=128)
+    session_id: str = Field(min_length=1, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+    @field_validator("rule_id")
+    @classmethod
+    def _rule_shape(cls, v: str) -> str:
+        return validate_rule_id(v)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _note_trimmed(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            # Shown in the UI, the history and dynamic_summary.json: line breaks yes, control codes no.
+            if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
+                raise ValueError("note must not contain control characters")
+        return v
+
+
+def validate_rule_id(v: str) -> str:
+    """The static rule id; a DYN- prefix (the dynamic finding's own id) is stripped."""
+    v = v.removeprefix("DYN-")
+    if not _RULE_ID_RE.match(v):
+        raise ValueError("rule_id must look like MASTG-TEST-0232")
+    return v
 
 
 class RunnerTokenIn(BaseModel):
@@ -247,6 +326,77 @@ class RunnerTokenOut(BaseModel):
     token: str  # shown once; only its SHA-256 is stored
 
 
+class FridaPromptIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(default="A Malimite session needs a frida-server on this phone.", max_length=200)
+
+
+class AgentPairingIn(BaseModel):
+    """Server URLs the app should try, in order (the page's own origin first)."""
+    model_config = ConfigDict(extra="forbid")
+
+    urls: list[Annotated[str, Field(max_length=200, pattern=r"^https?://[^\s/?#]+$")]] = Field(min_length=1, max_length=4)
+
+
+class AgentDevice(BaseModel):
+    model_config = ConfigDict(extra="ignore")  # a newer app may report more; only these are kept
+
+    model: str = Field(default="", max_length=80)
+    android: str = Field(default="", max_length=20)
+    sdk: int = 0
+    abi: str = Field(default="", max_length=32)
+    agent_version: str = Field(default="", max_length=32)
+
+
+class AgentPairIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=64)
+    device: AgentDevice = Field(default_factory=AgentDevice)
+
+
+class AgentVpn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    active: bool = False
+    package: str | None = Field(default=None, max_length=200)
+    proxy: str | None = Field(default=None, max_length=80)
+    mode: Literal["proxy", "tunnel"] | None = None
+    error: str | None = Field(default=None, max_length=300)
+
+
+class AgentFrida(BaseModel):
+    """The frida-server the agent holds: downloaded from a release, or bundled in the APK."""
+    model_config = ConfigDict(extra="ignore")
+
+    version: str = Field(default="", max_length=20)
+    abi: str = Field(default="", max_length=32)
+    source: str = Field(default="", max_length=60)
+    port: int = Field(default=27042, ge=1, le=65535)
+    downloaded: bool = False
+    running: bool = False
+    error: str | None = Field(default=None, max_length=300)
+
+
+class AgentCa(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    present: bool = False
+    trust: Literal["system", "user"] | None = None
+
+
+class AgentStatusIn(BaseModel):
+    """The app's heartbeat. Its pairing block is ignored: the token already says which agent this is."""
+    model_config = ConfigDict(extra="ignore")
+
+    vpn: AgentVpn = Field(default_factory=AgentVpn)
+    ca: AgentCa = Field(default_factory=AgentCa)
+    frida: AgentFrida | None = None
+    modes: list[Literal["proxy", "tunnel"]] = Field(default_factory=lambda: ["proxy"], max_length=4)
+    agent_version: str = Field(default="", max_length=32)
+
+
 class DeviceOut(BaseModel):
     device_id: str
     runner_id: str
@@ -255,6 +405,21 @@ class DeviceOut(BaseModel):
     label: str
     serial: str
     busy_session_id: str | None = None
+    # Preflight info from the runner's hello (PROTOCOL.md section 4). None when the runner did not report it
+    # (an older runner); a string field may also be "unknown" when the runner could not find out.
+    adb_ok: bool | None = None
+    android_version: str | None = None
+    sdk: str | None = None
+    abi: str | None = None
+    root: str | None = None                 # adb | su | none | unknown
+    frida_server: str | None = None         # running version, none, or unknown
+    frida_client: str | None = None         # the pool client the runner would use, or none
+    frida_match: bool | None = None         # a matching client is available or installable
+    frida_client_status: Literal["available", "installable", "missing", "no_server"] | None = None
+    frida_server_binary: str | None = None  # managed mode: the binary the runner would push
+    frida_server_binary_error: str | None = None
+    agent_version: str | None = None        # Malimite Agent installed on the device, or None
+    agent_modes: list[str] | None = None    # capture modes it supports: proxy, tunnel
 
 
 class ProbeOut(BaseModel):
@@ -288,3 +453,4 @@ class SessionOut(BaseModel):
     finished_at: int | None
     error: str | None
     event_count: int = 0
+    checklist: dict[str, int] = Field(default_factory=dict)  # rule_id -> unix time of the tick (guided only)

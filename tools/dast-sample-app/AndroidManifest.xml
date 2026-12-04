@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deliberately weak demo wallet for Malimite end-to-end tests (static + dynamic). Never ship it. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.malimite.sample.wallet"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <!-- The root check looks for the Magisk app by package name. -->
+    <queries>
+        <package android:name="com.topjohnwu.magisk" />
+    </queries>
+
+    <application
+        android:label="Malimite Demo Wallet"
+        android:allowBackup="true"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config">
+
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Deep link: malimitewallet://transfer?to=<payee>&amount=<value>. Exported, no permission, no validation. -->
+        <activity android:name=".TransferActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="malimitewallet" android:host="transfer" />
+            </intent-filter>
+        </activity>
+
+        <!-- "Push" messages from any app: exported, no permission. -->
+        <receiver android:name=".PushReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="io.malimite.sample.wallet.PUSH" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

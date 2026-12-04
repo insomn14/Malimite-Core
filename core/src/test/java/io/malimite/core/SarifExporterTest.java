@@ -184,6 +184,20 @@ class SarifExporterTest {
         assertEquals("CONFIRMED", results.get(2).getJSONObject("properties").getString("dynamicVerdict"));
     }
 
+    @Test void overriddenVerdictIsEffectiveAndCarriesTheOverride(@TempDir Path tmp) throws Exception {
+        Files.writeString(tmp.resolve("dynamic_summary.json"),
+                "{\"schema_version\":1,\"verdicts\":[{\"rule_id\":\"MSTG-A\",\"verdict\":\"REFUTED\","
+                + "\"session_verdict\":\"CONFIRMED\",\"confidence\":\"HIGH\",\"reason\":\"x\",\"override\":"
+                + "{\"verdict\":\"REFUTED\",\"reason\":\"unused SDK\",\"actor\":\"api-key\",\"at\":5}}]}");
+        var report = reportWithVulnerabilities(List.of(finding(1, "MSTG-A", "covered", "HIGH", "open"),
+                finding(2, "DYN-MSTG-A", "dyn", "HIGH", "open")));
+        for (JSONObject r : malimite004Results(SarifExporter.export(report, tmp))) {
+            JSONObject props = r.getJSONObject("properties");
+            assertEquals("REFUTED", props.getString("dynamicVerdict"));
+            assertEquals("unused SDK", props.getJSONObject("dynamicVerdictOverride").getString("reason"));
+        }
+    }
+
     @Test void sarifWithoutSummaryHasNoProperties(@TempDir Path tmp) throws Exception {
         var report = reportWithVulnerabilities(List.of(finding(1, "MSTG-A", "x", "HIGH", "open")));
         assertFalse(malimite004Results(SarifExporter.export(report, tmp)).get(0).has("properties"));

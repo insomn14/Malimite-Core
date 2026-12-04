@@ -4,7 +4,7 @@ import json
 import sqlite3
 from unittest.mock import AsyncMock, patch
 
-from web.app import db
+from web.app import db, scanner
 from web.app.config import settings
 from web.tests import test_dynamic_sessions as base
 from web.tests.test_dynamic_flows import BUNDLE_SESSIONS, _flow_event
@@ -87,6 +87,39 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_each_static_occurrence_says_whether_its_own_location_ran(self):
+        with sqlite3.connect(self.db_path) as c:
+            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
+            for name, loc, kind in (("encrypt", "io.lab.Crypto.encrypt", "FUNCTION"), ("decrypt", "io.lab.Crypto.decrypt", "FUNCTION"),
+                                    ("Whole binary", "Whole binary", "BINARY")):
+                c.execute("INSERT INTO Vulnerabilities (RuleId, Title, Severity, AffectedType, AffectedName, EvidenceLocation, "
+                          "ExecutableName, CreatedAt) VALUES ('MASTG-TEST-0232','Broken mode','HIGH',?,?,?,?,1)", (kind, name, loc, EXE))
+
+        def events(s):
+            ev = _crypto_event(s, 1, "AES/ECB/PKCS5Padding")
+            ev["stack"] = ["javax.crypto.Cipher.getInstance(Cipher.java:-2)", "io.lab.Crypto.encrypt(?:12)"]
+            return [ev]
+        cm, ws, sid = self._session(events)
+        try:
+            body = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            v = next(x for x in body["verdicts"] if x["rule_id"] == "MASTG-TEST-0232")
+            self.assertEqual(v["occurrences"], {"total": 3, "attributable": 2, "triggered": 1})
+            with sqlite3.connect(self.db_path) as c:
+                refs = {r[0]: json.loads(r[1]) for r in c.execute(
+                    "SELECT AffectedName, DynEvidenceRef FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")}
+            self.assertEqual(refs["encrypt"]["occurrence"], {"attributable": True, "triggered": True, "events": [1],
+                                                             "frame": "io.lab.Crypto.encrypt(?:12)"})
+            self.assertFalse(refs["decrypt"]["occurrence"]["triggered"])
+            self.assertFalse(refs["Whole binary"]["occurrence"]["attributable"])
+            self.assertEqual(refs["decrypt"]["occurrences"]["triggered"], 1)
+            stored = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/verdicts").json()
+            occ = next(x for x in stored if x["rule_id"] == "MASTG-TEST-0232")["occurrences"]
+            self.assertEqual((occ["triggered"], occ["attributable"], len(occ["by_vuln"])), (1, 2, 3))
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(next(x for x in summary["verdicts"] if x["rule_id"] == "MASTG-TEST-0232")["occurrences"]["triggered"], 1)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_confirmed_verdict_without_a_static_row_becomes_a_dyn_finding_once(self):
         with sqlite3.connect(self.db_path) as c:
             c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
@@ -114,12 +147,24 @@ class FinalizeTests(base.DynamicSessionTestCase):
                     report.write_text(html, encoding="utf-8")
                     return True
                 return AsyncMock(side_effect=renderer)
-            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<html>no dynamic section</html>")):
+            meta = '<meta name="malimite-report-template" content="{}">'.format
+            want = int(scanner.HTML_REPORT_TEMPLATE_VERSION)
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<html>no template meta</html>")):
+                none = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render(meta(want - 1))):
                 old = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
-            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render("<script>var dynamicSec = ``;</script>")):
+            with patch("web.app.dynamic.finalize.scanner.regenerate_report", render(meta(want))):
                 new = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
-            self.assertIn("older", old["report_warning"])
+            self.assertIn("template unknown", none["report_warning"])
+            self.assertIn(f"report template {want - 1}, this server needs {want}", old["report_warning"])
             self.assertIsNone(new["report_warning"])
+            # GET /scans/{id} carries the same text (scanner.report_warning), for the UI next to the report and overrides.
+            with patch.object(scanner.settings, "scan_dir", self.scans):
+                self.assertIsNone(scanner.report_warning(base.SCAN))
+                report.write_text(meta(want - 1), encoding="utf-8")
+                self.assertIn("older malimite-cli.jar", scanner.report_warning(base.SCAN))
+                report.unlink()
+                self.assertIsNone(scanner.report_warning(base.SCAN))  # no report, nothing to warn about
         finally:
             cm.__exit__(None, None, None)
 
@@ -130,6 +175,38 @@ class FinalizeTests(base.DynamicSessionTestCase):
             rows = {v["rule_id"]: v for v in self.client.get(f"{BUNDLE_SESSIONS}/{sid}/verdicts").json()}
             self.assertEqual(rows["MASTG-TEST-0221"]["verdict"], "INCONCLUSIVE")
             self.assertNotIn("NOT_REPRODUCED", {v["verdict"] for v in rows.values()})
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_guided_tick_through_the_api_and_a_probe_event_give_not_reproduced(self):
+        # End to end: the tick is stored by PUT .../checklist (not patched); only the probe inputs are patched, to a
+        # duration-only NOT_REPRODUCED rule, so the test does not depend on the shipped manifests' wording.
+        nr = {"when": {"session_min_duration_s": 60}, "result": "NOT_REPRODUCED", "confidence": "LOW"}
+        usable = [{"id": "android.crypto.cipher-trace", "rules": ["MASTG-TEST-0221", "MASTG-TEST-0232"],
+                   "verdict": [dict(nr, rule="MASTG-TEST-0221"), dict(nr, rule="MASTG-TEST-0232")]}]
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            body = base._body(f"{runner_id}:emu-5554", mode="guided")
+            sid = self.client.post(BUNDLE_SESSIONS, json=body).json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            ws.send_json({"type": "event", "event": _crypto_event(sid, 1, "AES/GCM/NoPadding")})
+            ws.receive_json()
+            self._wait_state(sid, "running")
+            tick = self.client.put(f"{BUNDLE_SESSIONS}/{sid}/checklist/MASTG-TEST-0232", json={"done": True})
+            self.assertEqual(tick.status_code, 200, tick.text)
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "done"})
+            self._wait_state(sid, "done")
+            with sqlite3.connect(self.scans / base.SCAN / "dynamic.sqlite") as c:
+                c.execute("UPDATE dyn_sessions SET started_at = finished_at - 300 WHERE session_id = ?", (sid,))
+            with patch("web.app.dynamic.finalize._probe_inputs", lambda rows: (usable, [])):
+                out = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize").json()
+            got = {v["rule_id"]: v["verdict"] for v in out["verdicts"]}
+            # Ticked + a probe event: NOT_REPRODUCED. The same event without a tick: INCONCLUSIVE.
+            self.assertEqual(got, {"MASTG-TEST-0221": "INCONCLUSIVE", "MASTG-TEST-0232": "NOT_REPRODUCED"})
         finally:
             cm.__exit__(None, None, None)
 
@@ -165,9 +242,24 @@ class FinalizeTests(base.DynamicSessionTestCase):
             self.assertEqual(summary["session"]["session_id"], sid)
             self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 2)  # DES is a broken algorithm, ECB a broken mode
             self.assertIn("not proof", summary["disclaimer"])
+            # The report's cover and Dynamic section show the static engine and the consent's reference.
+            self.assertEqual(summary["session"]["static_engine"], "jadx")
+            self.assertEqual(summary["session"]["consent"]["scope_note"], "lab build")
             self.assertTrue(summary["network"])
             self.assertNotIn("req_headers", json.dumps(summary))
             self.regen.assert_awaited()
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_evidence_marked_before_finalize_stays_in_the_summary(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding"), _flow_event(s, 2, "f1")])
+        try:
+            r = self.client.post(f"/api/v1/scans/{base.SCAN}/dynamic/evidence",
+                                 json={"rule_id": "MASTG-TEST-0232", "flow_id": "f1", "session_id": sid})
+            self.assertEqual(r.status_code, 201, r.text)
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")  # writes a fresh summary
+            summary = json.loads((self.scans / base.SCAN / "dynamic_summary.json").read_text())
+            self.assertEqual(summary["evidence"]["MASTG-TEST-0232"][0]["flow_id"], "f1")
         finally:
             cm.__exit__(None, None, None)
 

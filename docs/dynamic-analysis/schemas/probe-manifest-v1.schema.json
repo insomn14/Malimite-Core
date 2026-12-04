@@ -72,6 +72,7 @@
         "result": {
           "enum": [
             "CONFIRMED",
+            "REFUTED",
             "NOT_REPRODUCED",
             "INCONCLUSIVE"
           ],
@@ -91,9 +92,10 @@
           "anyOf": [
             {
               "enum": [
-                "HIGH",
+                "INFO",
+                "LOW",
                 "MEDIUM",
-                "LOW"
+                "HIGH"
               ],
               "type": "string"
             },

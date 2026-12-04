@@ -1,0 +1,178 @@
+# Agent bridge: dynamic sessions without a runner next to the phone
+
+Status: design for D-A1/A3. A paired Malimite Agent (the malimite-android app) connects to the Malimite server
+over a WebSocket. The server starts a built-in runner, the **agent bridge runner**, whose backend drives the phone
+through that WebSocket instead of adb. Sessions, probes, events, verdicts and the web UI are unchanged: the bridge
+runner is a runner like any other, and the phones are its devices.
+
+```
+phone: Malimite Agent ══ WSS, agent token ══▶ malimite-web (AgentHub) ◀══ HTTP + WS, runner token ══ agent bridge runner
+  install APK (su), frida-server (su),          relays TCP streams to                       frida client ─▶ 127.0.0.1:<local>
+  session consent, TCP relay to its frida port  127.0.0.1:<local> listeners                 (a tunnel to the phone's frida-server)
+```
+
+Traffic capture through the bridge is section 7 (phase 2).
+
+## 1. Agent ⇄ web WebSocket
+
+`wss://<server>/api/v1/dynamic/agents/ws` (or `ws://` for an http server), header `Authorization: Bearer <agent
+token>` (the token from pairing). Unknown token: close 4401. Dynamic disabled: close 4404. A second connection for
+the same agent replaces the first. The app connects only while **Sessions from this server** is on (a switch in the
+app, on by default after pairing) and keeps the connection in a foreground service with a visible notification.
+
+Text frames are JSON objects with a `type`. Binary frames carry relayed TCP bytes (section 3).
+
+| Direction | `type` | Fields |
+|---|---|---|
+| agent → web | `hello` | `status`: the same object as `MALIMITE_AGENT` / heartbeat, plus `root` (bool: su works for the app), `sessions_enabled` (bool) |
+| agent → web | `status` | `status`: sent whenever it changes |
+| web → agent | `cmd` | `id` (string, unique per connection), `op`, `args` (object) |
+| agent → web | `result` | `id`, `ok` (bool), `data` (object, on success) or `error` (string, on failure) |
+| either | `ping` / `pong` | none; the web pings every 20 s, the agent answers; 3 missed pongs close the socket |
+
+### Commands (`op`)
+
+| `op` | `args` | `data` on success | Notes |
+|---|---|---|---|
+| `status` | none | `status` | |
+| `consent` | `session_id`, `package`, `summary` (string, ≤ 500 chars), `timeout_s` (≤ 120) | `{}` | Shows a full-screen prompt on the phone: Allow / Deny. Deny or timeout: `ok: false`, `error` says which. Every session asks. |
+| `install` | `url` (absolute, same origin as the server), `sha256`, `package`, `size` | `version_name` | Downloads with the agent's Bearer token, checks size and SHA-256, installs with `su -c pm install -r -t`. No root: `ok: false`, "Root is not granted to Malimite Agent". |
+| `frida_start` | none | `port`, `version` | Starts the agent's own frida-server (downloaded or bundled) on its configured port. Already listening: ok. |
+| `frida_stop` | none | `{}` | |
+| `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session, but like every command except `status` it is refused while sessions are switched off on the phone (the bridge is only connected while they are on). At most one prompt per 60 s is shown; a later one answers `{throttled: true}`. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
+| `app_uid` | `package` | `uid` | PackageManager, no root. |
+| `force_stop` | `package` | `{}` | `su -c am force-stop`. |
+| `tcp_open` | `stream` (uint32), `port` | `{}` | Connects to `127.0.0.1:port` on the phone. **Only the frida-server port the agent itself runs is allowed**; any other port: `ok: false`. |
+| `tcp_close` | `stream` | `{}` | Either side may send it (as a `cmd` from web, or as `{"type": "tcp_close", "stream": n}` from the agent when the phone side closes). |
+
+The agent refuses every command except `status` while sessions are switched off, and every command except `status`,
+`consent` and `frida_prompt` for a session that was not allowed on the phone (the web passes `session_id` in `args` of `install`,
+`frida_start`, `force_stop` and `tcp_open`, and the agent checks it against the last allowed one).
+
+## 2. Web ⇄ bridge runner (runner token)
+
+The bridge runner authenticates with a runner token like any runner (`Authorization: Bearer`). The web only accepts
+these calls from the runner whose id it started as the bridge runner.
+
+| Call | Body | Answer |
+|---|---|---|
+| `GET /api/v1/dynamic/bridge/agents` | | `[{agent_id, device: {model, android, sdk, abi, agent_version}, status, connected_at}]`, connected agents only |
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/cmd` | `{op, args, timeout_s}` | the agent's `result` (`ok`, `data`/`error`); 504 on timeout; 404 when the agent is not connected |
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/install` | `{apk_path, package, session_id}` | resolves `apk_path` (the path from the start command) to the scan's file, creates a one-time download URL valid for 10 minutes, sends `install`, returns the result |
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/tunnels` | `{port, session_id}` | `{local_port}`: a listener on `127.0.0.1` only; each accepted connection becomes a stream (`tcp_open`) |
+| `DELETE /api/v1/dynamic/bridge/agents/{agent_id}/tunnels/{local_port}` | | closes the listener and its streams |
+
+One-time APK download: `GET /api/v1/dynamic/agents/apk/{one_time_code}` with the agent's Bearer token. The code is
+bound to that agent and spent on use.
+
+## 3. TCP relay
+
+Binary frame: 4-byte big-endian stream id, then payload bytes (may be empty only as a keep-alive; ignored). Stream
+ids are chosen by the web (odd numbers, increasing). A stream ends with `tcp_close` from either side; the other side
+closes its socket. Back-pressure: the web stops reading the local socket while more than 1 MiB is queued for the
+agent; the agent does the same for 1 MiB queued for the web.
+
+## 4. Built-in bridge runner
+
+With `DYNAMIC_AGENT_BRIDGE=1` in web/.env, the web starts `python -m malimite_runner` as a child process at
+startup with `MALIMITE_BACKEND=agent`, `MALIMITE_WEB_URL=http://127.0.0.1:<its port>`, a runner token it creates for
+this purpose on each start (the previous bridge token is revoked), label `Malimite Agent bridge`, and:
+
+| web/.env | Passed as | Meaning |
+|---|---|---|
+| `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | The Python that runs the runner. It needs no `frida` module (each session uses a client from the pool); one that has it still works, and its version may serve as a pool entry |
+| `DYNAMIC_FRIDA_CLIENTS` | `MALIMITE_FRIDA_CLIENTS` | Frida client pool, one venv per version `<dir>/<version>/`. Default `~/.cache/malimite/frida-clients` |
+| `DYNAMIC_FRIDA_AUTO_INSTALL` | `MALIMITE_FRIDA_AUTO_INSTALL` | `true` (default): install a missing client version from PyPI on first use. `false`: such a device reports `frida_client_status: "missing"` and cannot start a session |
+| `DYNAMIC_FRIDA_MATCH` | `MALIMITE_FRIDA_MATCH` | `exact` (default) or `major` |
+| `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle (one serves every 17.x client) |
+| `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
+
+The web restarts the child if it exits (at most once a minute) and stops it on shutdown. Its log goes to
+`<scan_dir>/../agent-bridge.log`.
+
+## 5. Bridge runner backend (`MALIMITE_BACKEND=agent`)
+
+`AgentBridgeBackend` (runner/malimite_runner/backends/agent.py):
+
+- `list_devices` / `device_info`: one device per connected agent: serial `agent:<agent_id>`, label = model, platform
+  android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
+  `frida_server` = running version or `none`, `frida_client`, `frida_match` and `frida_client_status` for the
+  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`).
+- `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
+  `frida_start`.
+- `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
+  `runner.frida_client` event says which) → `tunnels` to the agent's frida port → the Frida worker connects to
+  `127.0.0.1:<local>` and does spawn/attach/script exactly as for `AndroidBackend.open_run` (shared code, not a copy).
+  No frida-server: the session fails with "This device has no frida-server. Install one in Malimite Agent › Frida
+  server." A `frida` module in the runner's own Python, if any, is not used.
+- `setup_traffic` / `teardown_traffic`: section 7.
+- `app_uid`: `app_uid` command. Teardown: close tunnels, `force_stop`.
+
+## 6. Security
+
+- The phone owner decides: sessions are off with one switch, and each session needs a tap on the phone.
+- The relay reaches only the agent's frida-server port, never other localhost services on the phone.
+- Tunnel listeners bind to 127.0.0.1 on the server; bridge calls need the bridge runner's token.
+- The APK URL is one-time, agent-bound and short-lived; the agent verifies size and SHA-256 before installing.
+- Root actions (install, frida, force-stop) use su and fail clearly without it.
+
+## 7. Traffic capture through the bridge (phase 2)
+
+A phone that reaches the server through a VPN (Tailscale, WireGuard, a corporate VPN) cannot also run Malimite
+Agent's capture VPN: Android allows one VPN at a time, and starting ours would cut the bridge. So the bridge
+captures with root instead, and leaves any VPN alone:
+
+```
+target app ──TCP──▶ iptables (nat OUTPUT, -m owner --uid-owner <app uid>) REDIRECT ──▶ agent listener 127.0.0.1:<L>
+agent: getsockopt SO_ORIGINAL_DST ──▶ new relay stream to the web target "socks" ──▶ SOCKS5 CONNECT <orig ip:port>
+web: 127.0.0.1:<runner mitmdump socks5 port>  ──▶ mitmproxy sees the flow; it is the target app's (only its uid is redirected)
+```
+
+Root is required. Without it `redirect_start` fails with "Traffic capture over the bridge needs root on the
+phone"; the session fails at start with that reason.
+
+### 7.1 Agent-initiated streams
+
+Section 3 streams are opened by the web (odd ids). For traffic the agent opens them (**even** ids, increasing):
+
+| Direction | `type` | Fields |
+|---|---|---|
+| agent → web | `tcp_connect` | `stream`, `target` (a name the web registered for this agent, e.g. `"socks"`) |
+| web → agent | `tcp_connected` | `stream`, `ok`, `error` (when not ok) |
+
+Bytes then flow as binary frames exactly as in section 3, ended by `tcp_close` from either side. The web connects
+only to targets the bridge runner registered (7.2), and only to `127.0.0.1`, with a 5 s timeout. It refuses
+(`ok: false`) an id in use, an unknown target and more than 64 open agent-initiated streams per connection; an id
+that is not an even uint32 above 0 is refused with `stream: null`.
+
+### 7.2 Bridge API additions (runner token)
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/targets` | `{name, port, session_id}` (`name`: `[a-z]{1,16}`) | `{}`; the agent may now `tcp_connect` to `name`, which the web maps to `127.0.0.1:port` |
+| `DELETE /api/v1/dynamic/bridge/agents/{agent_id}/targets/{name}` | | removes it and closes its streams |
+
+Targets end with the agent's connection.
+
+### 7.3 Agent commands
+
+| `op` | `args` | `data` | Notes |
+|---|---|---|---|
+| `redirect_start` | `session_id`, `package`, `target` (the 7.2 name, `"socks"`), `block_quic` (bool, default true) | `{port, uid}` | Needs root and the allowed session. Resolves the package's uid, starts a listener on `127.0.0.1:<ephemeral>`, and adds a chain `MALIMITE` (iptables and ip6tables, nat OUTPUT) that REDIRECTs that uid's TCP (except to 127.0.0.0/8 and ::1) to the listener, plus a filter-table rule that REJECTs that uid's UDP 443 so QUIC falls back to TCP. Each accepted connection: read `SO_ORIGINAL_DST` (IPv4) / `IP6T_SO_ORIGINAL_DST` (IPv6) with a small JNI helper; a connection whose original destination is the listener itself is closed (another app connecting directly). Then `tcp_connect` to the target, a SOCKS5 no-auth handshake with CONNECT to the original address (IPv4/IPv6 literal), and relay. |
+| `redirect_stop` | `session_id` | `{}` | Removes the chain and its jumps, closes the listener and streams. |
+| `system_ca_install` | `session_id`, `cert` (base64 DER, one X.509 certificate, ≤ 8 KiB) | `{name}` | Needs root. The agent writes it as `<subject_hash_old>.0` and runs a **fixed** script equivalent to the runner's `system_ca_script` (bind mounts over `/system/etc/security/cacerts` and the conscrypt APEX store, also inside zygote namespaces). No script text comes from the server. |
+| `system_ca_remove` | `session_id` | `{}` | The fixed teardown script. |
+
+The agent removes the `MALIMITE` chain, the reject rule and its CA mounts: on `redirect_stop`/`system_ca_remove`,
+when the bridge connection drops, when sessions are switched off, and when the service starts (leftovers from a
+crash). A target app must never be left without network.
+
+### 7.4 Bridge runner
+
+`AgentBridgeBackend.traffic_needs_socks = True`, so the session manager starts mitmdump with its SOCKS5 listener
+for every bridge capture (whatever `traffic_mode` says: the redirect captures all of the app's TCP).
+`setup_traffic`: `targets(name="socks", port=socks_port)` → `redirect_start` → `system_ca_install` when the session
+asked for a system CA → notes ("all of <package>'s TCP is redirected to the proxy by Malimite Agent (root); other
+apps and VPNs are untouched"). `teardown_traffic`: `redirect_stop`, `system_ca_remove`, delete the target; every
+step is tried. Flows from the SOCKS5 listener are tagged `app_owned` as today. The consent summary says that the
+app's traffic will be captured.

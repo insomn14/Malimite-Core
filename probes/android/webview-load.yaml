@@ -1,15 +1,43 @@
 id: android.webview.load
-version: 1.0.0
+version: 1.1.0
 platform: android
 title: Trace WebView.loadUrl targets (query string dropped)
 category: WEBVIEW
 phase: TRANSPORT
 intrusiveness: passive
 tests:
-  rules: [MASTG-TEST-0233, MASTG-TEST-0235, MASTG-TEST-0252]
+  # Not MASTG-TEST-0235 (cleartext allowed by configuration): a loadUrl call does not show the network
+  # security config let the request through, so no event could decide it.
+  rules: [MASTG-TEST-0233, MASTG-TEST-0252]
   assessment_controls: []
 script: webview-load.js
 params:
   max_events_per_sec: {type: int, default: 50}
 emits: [webview.load]
 requires: {frida: ">=16"}
+verdict:
+  # The app loads a cleartext URL at runtime, as the static rule excludes localhost and 127.0.0.1. MEDIUM:
+  # runtime shows the URL is used, not that it was hardcoded.
+  - when: {kind: webview.load, data.scheme: http, data.host: {matches: '^(?!(localhost|127\.0\.0\.1)(:|$))'}}
+    rule: MASTG-TEST-0233
+    result: CONFIRMED
+    confidence: MEDIUM
+    severity: MEDIUM
+  # A local file outside the app's bundled assets. MEDIUM: the call shows the app relies on file access, not
+  # that the WebView allowed it (file access is off by default from API 30).
+  - when: {kind: webview.load, data.scheme: file, data.path: {matches: '^(?!/android_(asset|res)/)'}}
+    rule: MASTG-TEST-0252
+    result: CONFIRMED
+    confidence: MEDIUM
+    severity: HIGH
+  # The probe saw the operation (its events give a guided session coverage), yet no event matched the CONFIRMED
+  # condition, which is checked first, so any matching event still wins. Never proof of safety: the risky path
+  # may simply not have run.
+  - when: {session_min_duration_s: 60}
+    rule: MASTG-TEST-0233
+    result: NOT_REPRODUCED
+    confidence: LOW
+  - when: {session_min_duration_s: 60}
+    rule: MASTG-TEST-0252
+    result: NOT_REPRODUCED
+    confidence: LOW

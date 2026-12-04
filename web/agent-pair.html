@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Pair Malimite Agent</title>
+<style>
+:root{--bg:#f7f6f3;--surface:#fff;--border:#e6e4df;--text:#2f3437;--muted:#6f6e69;--ink:#111;--on-ink:#fff;
+  --warn-bg:#fbf3db;--warn-text:#7a5300}
+@media (prefers-color-scheme:dark){:root{--bg:#191918;--surface:#232322;--border:#383836;--text:#e8e6e1;
+  --muted:#a09e98;--ink:#f1efea;--on-ink:#111;--warn-bg:#3a3018;--warn-text:#f0d58a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,sans-serif}
+main{max-width:30rem;margin:0 auto;padding:2.5rem 1rem}
+h1{font-size:1.4rem;margin:0 0 .4rem}
+p{margin:0 0 1rem}
+.muted{color:var(--muted);font-size:.9rem}
+.open{display:block;text-align:center;background:var(--ink);color:var(--on-ink);text-decoration:none;font-weight:600;
+  border-radius:12px;padding:1rem;margin:1.5rem 0 .75rem}
+.open:focus-visible{outline:3px solid var(--muted);outline-offset:3px}
+.note{background:var(--warn-bg);color:var(--warn-text);border-radius:10px;padding:.75rem 1rem}
+.link{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.75rem;
+  font:.8rem/1.4 ui-monospace,monospace;word-break:break-all;user-select:all}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>Pair this device</h1>
+  <div id="ok" hidden>
+    <p>Open the Malimite Agent app and confirm the pairing with this server.</p>
+    <p class="note" id="noapp" hidden>Malimite Agent is not installed. Install the Malimite Agent APK first, then
+      scan the QR code again.</p>
+    <a class="open" id="open" href="#">Open in Malimite Agent</a>
+    <p class="muted">Install the Malimite Agent APK first if the button does nothing. The code works once and expires
+      10 minutes after the QR code was shown.</p>
+    <p class="muted">Or copy this link and open it on the device:</p>
+    <div class="link" id="link"></div>
+  </div>
+  <p id="bad" hidden>This page needs the pairing code from the QR code. In Malimite, open Dynamic, Devices, Pair a
+    device, and scan the new code.</p>
+</main>
+<script>
+(() => {
+  const code = location.hash.slice(1);
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(code)) { document.getElementById('bad').hidden = false; return; }
+  // Same payload as the server's malimite://pair link, with the origin this phone just reached.
+  const d = btoa(JSON.stringify({v: 1, urls: [location.origin], code}))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const link = `malimite://pair?d=${d}`;
+  const back = `${location.origin}/agent/pair?noapp=1#${code}`;
+  document.getElementById('open').href = `intent://pair?d=${d}#Intent;scheme=malimite;package=io.malimite.agent;` +
+    `S.browser_fallback_url=${encodeURIComponent(back)};end`;
+  document.getElementById('link').textContent = link;
+  document.getElementById('noapp').hidden = !new URLSearchParams(location.search).has('noapp');
+  document.getElementById('ok').hidden = false;
+})();
+</script>
+</body>
+</html>

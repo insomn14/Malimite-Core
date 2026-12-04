@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 2
+DYNAMIC_SCHEMA_VERSION = 7
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS dyn_sessions (
   probes_json TEXT,
   options_json TEXT,
   consent_json TEXT,
+  checklist_json TEXT,
   created_at INTEGER,
   started_at INTEGER,
   finished_at INTEGER,
@@ -99,12 +100,55 @@ CREATE TABLE IF NOT EXISTS dyn_verdicts (
   vuln_id INTEGER,
   rule_id TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN
-    ('CONFIRMED', 'NOT_REPRODUCED', 'INCONCLUSIVE', 'NOT_TESTED')),
+    ('CONFIRMED', 'REFUTED', 'NOT_REPRODUCED', 'INCONCLUSIVE', 'NOT_TESTED')),
   reason TEXT,
   evidence_refs_json TEXT,
-  confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW'))
+  confidence TEXT CHECK (confidence IN ('HIGH', 'MEDIUM', 'LOW')),
+  occurrences_json TEXT  -- CONFIRMED only: {total, attributable, triggered, by_vuln: {id: occurrence}}
 );
+
+-- A reviewer's verdict for one rule of the scan (docs/dynamic-analysis/VERDICT_OVERRIDES.md). Append-only: a set and
+-- a clear (verdict NULL) both add a row; the rule's current override is its last row when that verdict is not NULL.
+CREATE TABLE IF NOT EXISTS dyn_verdict_overrides (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id TEXT NOT NULL,
+  verdict TEXT CHECK (verdict IN ('CONFIRMED', 'REFUTED', 'NOT_REPRODUCED', 'INCONCLUSIVE')),
+  reason TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dyn_verdict_overrides_rule ON dyn_verdict_overrides(rule_id, id);
+
+-- A reviewer attaches one captured flow to a rule as evidence (schema v7). Add-only. Marking never changes a
+-- verdict; it records why a flow matters. Unmarking deletes the row. One mark per (rule_id, flow_id).
+CREATE TABLE IF NOT EXISTS dyn_flow_evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id TEXT NOT NULL,
+  flow_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  note TEXT,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (rule_id, flow_id)
+);
+CREATE INDEX IF NOT EXISTS dyn_flow_evidence_rule ON dyn_flow_evidence(rule_id);
 """
+
+
+async def _allow_refuted(db: aiosqlite.Connection) -> None:
+    """Version 2 scans have a dyn_verdicts CHECK without REFUTED. SQLite cannot alter a CHECK, so the table is
+    rebuilt with the current definition and its rows copied, in one transaction."""
+    async with db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dyn_verdicts'") as cur:
+        row = await cur.fetchone()
+    if row is None or "'REFUTED'" in row[0]:
+        return
+    ddl = _DDL[_DDL.index("CREATE TABLE IF NOT EXISTS dyn_verdicts"):].split(";")[0]
+    await db.execute("BEGIN")
+    await db.execute("ALTER TABLE dyn_verdicts RENAME TO dyn_verdicts_v2")
+    await db.execute(ddl)
+    await db.execute("INSERT INTO dyn_verdicts SELECT * FROM dyn_verdicts_v2")
+    await db.execute("DROP TABLE dyn_verdicts_v2")
+    await db.commit()
 
 
 def dynamic_db_path(scan_dir: Path) -> Path:
@@ -123,6 +167,15 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
         for column in ("query", "flags_json"):
             if column not in have:
                 await db.execute(f"ALTER TABLE dyn_flows ADD COLUMN {column} TEXT")
+        # Version 3 scans have no guided-mode checklist on dyn_sessions.
+        async with db.execute("PRAGMA table_info(dyn_sessions)") as cur:
+            if "checklist_json" not in {row[1] for row in await cur.fetchall()}:
+                await db.execute("ALTER TABLE dyn_sessions ADD COLUMN checklist_json TEXT")
+        # Version 4 scans have no per-occurrence evidence. Added before the REFUTED rebuild, which copies SELECT *.
+        async with db.execute("PRAGMA table_info(dyn_verdicts)") as cur:
+            if "occurrences_json" not in {row[1] for row in await cur.fetchall()}:
+                await db.execute("ALTER TABLE dyn_verdicts ADD COLUMN occurrences_json TEXT")
+        await _allow_refuted(db)
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()
     return path

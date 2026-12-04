@@ -7,9 +7,11 @@ import json
 import time
 from typing import Any
 
+import aiosqlite
+
 from .. import scanner
 from ..config import settings
-from . import correlate, dyn_findings, flows, probes, sessions
+from . import correlate, dyn_findings, evidence, flows, occurrences, overrides, probes, sessions
 from .store import ensure_dynamic_store
 
 
@@ -43,7 +45,33 @@ def _probe_inputs(row_probes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]
     return usable, stale
 
 
+async def _attribute(db_path: str, verdicts: list[dict[str, Any]], usable: list[dict[str, Any]],
+                     events: list[dict[str, Any]]) -> dict[str, dict[int, dict[str, Any]]]:
+    """Per-occurrence evidence for each CONFIRMED rule that has static rows. Sets v["occurrences"] (the counts) and
+    returns {rule_id: {vuln id: occurrence}}."""
+    out: dict[str, dict[int, dict[str, Any]]] = {}
+    async with aiosqlite.connect(db_path) as db:
+        db.row_factory = aiosqlite.Row
+        for v in verdicts:
+            if v["verdict"] != "CONFIRMED":
+                continue
+            async with db.execute("SELECT id, AffectedType, AffectedName, EvidenceLocation FROM Vulnerabilities "
+                                  "WHERE RuleId = ? ORDER BY id", (v["rule_id"],)) as cur:
+                rows = [{"id": r["id"], "affected_type": r["AffectedType"], "affected_name": r["AffectedName"],
+                         "evidence_location": r["EvidenceLocation"]} for r in await cur.fetchall()]
+            if not rows:
+                continue  # a DYN- finding of its own; there is no static location to attribute
+            hits = correlate.confirming_events(v["rule_id"], usable, events)
+            out[v["rule_id"]], v["occurrences"] = occurrences.attribute(rows, hits)
+    return out
+
+
 async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
+    async with overrides.scan_lock(scan_id):
+        return await _finalize_locked(scan_id, session_id)
+
+
+async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
     scan_dir = settings.scan_dir / scan_id
     row = await sessions.get_session(scan_id, session_id)
     if row is None:
@@ -62,6 +90,7 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     have = {v["rule_id"] for v in verdicts}
     verdicts += [v for v in stale if v["rule_id"] not in have]
     counts = correlate.summarize(verdicts)
+    by_vuln = await _attribute(detail.db_path, verdicts, usable, events)
 
     all_flows = await flows.list_flows(scan_dir, session_id, -1, flows.MAX_PAGE)
     candidates = flows.analyze(all_flows, await flows.pin_events(scan_dir, session_id))
@@ -70,26 +99,29 @@ async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
         await db.execute("DELETE FROM dyn_verdicts WHERE session_id = ?", (session_id,))
         for v in verdicts:
             await db.execute(
-                "INSERT INTO dyn_verdicts (session_id, vuln_id, rule_id, verdict, reason, evidence_refs_json, confidence) "
-                "VALUES (?, NULL, ?, ?, ?, ?, ?)",
-                (session_id, v["rule_id"], v["verdict"], v["reason"], json.dumps(v["evidence"]), v["confidence"]))
+                "INSERT INTO dyn_verdicts (session_id, vuln_id, rule_id, verdict, reason, evidence_refs_json, confidence, "
+                "occurrences_json) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)",
+                (session_id, v["rule_id"], v["verdict"], v["reason"], json.dumps(v["evidence"]), v["confidence"],
+                 json.dumps(dict(v["occurrences"], by_vuln=by_vuln[v["rule_id"]])) if "occurrences" in v else None))
         await db.commit()
 
-    updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts)
-    net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
-                                                     candidates, all_flows)
-    catalog = probes.load_catalog()
-    titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
-    own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
-                                                     row.get("package") or "", verdicts, titles)
-    dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+    try:
+        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
+        net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
+                                                         candidates, all_flows)
+        catalog = probes.load_catalog()
+        titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
+        own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
+                                                         row.get("package") or "", verdicts, titles)
+        dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+    finally:
+        # apply_verdicts took the overrides off the rows; they must go back even if a later step failed.
+        await overrides.reapply(scan_dir, detail.db_path)
+        # write_summary wrote a fresh summary without the reviewer's evidence; fold it back in before the report.
+        await evidence.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
-    # A malimite-cli.jar built before the Dynamic section existed writes a report without it, and says nothing.
-    report_html = scan_dir / "report.html"
-    stale_jar = report_ok and report_html.is_file() and \
-        "dynamicSec" not in report_html.read_text(encoding="utf-8", errors="replace")
     return {"session_id": session_id, "verdict_counts": counts, "verdicts": verdicts,
             "findings_updated": updated, "network_findings": net, "verdict_findings": own, "network_candidates": len(candidates),
             "report_regenerated": report_ok,
-            "report_warning": ("The report was written by an older cli/target/malimite-cli.jar without the Dynamic "
-                               "Verification section. Rebuild it: mvn -pl cli -am package -DskipTests") if stale_jar else None}
+            # A malimite-cli.jar older than this server writes a report without the newer sections, and says nothing.
+            "report_warning": scanner.report_warning(scan_id) if report_ok else None}

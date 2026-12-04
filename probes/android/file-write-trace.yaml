@@ -1,5 +1,5 @@
 id: android.storage.file-write
-version: 1.0.0
+version: 1.1.0
 platform: android
 title: Trace files opened for writing
 category: STORAGE
@@ -13,3 +13,18 @@ params:
   max_events_per_sec: {type: int, default: 50}
 emits: [storage.file.write]
 requires: {frida: ">=16"}
+verdict:
+  # A file opened for writing on external storage (shared or app-specific), which other apps or a user with
+  # the device can read. Writes inside the app's private data directory do not count.
+  - when: {kind: storage.file.write, data.path: {matches: '^/(sdcard|storage|mnt/sdcard|mnt/media_rw)/'}}
+    rule: MASTG-TEST-0202
+    result: CONFIRMED
+    confidence: HIGH
+    severity: MEDIUM
+  # The probe saw the operation (its events give a guided session coverage), yet no event matched the CONFIRMED
+  # condition, which is checked first, so any matching event still wins. Never proof of safety: the risky path
+  # may simply not have run.
+  - when: {session_min_duration_s: 60}
+    rule: MASTG-TEST-0202
+    result: NOT_REPRODUCED
+    confidence: LOW

@@ -2,6 +2,7 @@
 recorded events through runner/malimite_runner's FakeBackend. Covers the consent gate, scope lock,
 runner-offline handling, ownership of events, state transitions, SSE resume, and startup recovery."""
 import json
+import time
 import sys
 import tempfile
 import unittest
@@ -116,6 +117,54 @@ class RunnerTokenAndSocketTests(DynamicSessionTestCase):
             status = self.client.get("/api/v1/dynamic/status").json()
             self.assertTrue(status["enabled"])
             self.assertEqual(len(status["devices"]), 1)
+            # An older runner sends no preflight info: the fields are present and None.
+            self.assertIsNone(devices[0]["frida_server"])
+            self.assertIsNone(devices[0]["frida_match"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_a_devices_message_replaces_the_runners_device_list(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            ws.send_json({"type": "devices", "devices": [{"serial": "agent:a-1", "label": "Xiaomi", "platform": "android"},
+                                                         "junk"]})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})  # the handler runs in order; this waits for the first
+            for _ in range(50):
+                ids = [d["device_id"] for d in self.client.get("/api/v1/dynamic/devices").json()]
+                if ids == [f"{runner_id}:agent:a-1"]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(ids, [f"{runner_id}:agent:a-1"])
+            ws.send_json({"type": "devices", "devices": []})
+            for _ in range(50):
+                if not self.client.get("/api/v1/dynamic/devices").json():
+                    break
+                time.sleep(0.02)
+            self.assertEqual(self.client.get("/api/v1/dynamic/devices").json(), [])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_preflight_info_from_hello_is_kept_and_wrong_types_are_dropped(self):
+        runner_id, token = self._runner()
+        info = {"adb_ok": True, "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "su",
+                "frida_server": "16.5.1", "frida_client": "17.5.2", "frida_match": False,
+                "frida_server_binary": None, "frida_server_binary_error": "x" * 1000,
+                "agent_version": "0.2.0", "agent_modes": ["tunnel", "evil", "proxy"]}
+        bad = {"serial": "emu-2", "label": "Bad", "platform": "android", "root": {"x": 1}, "frida_match": "yes",
+               "abi": ["x86"], "sdk": True, "agent_modes": "tunnel"}
+        cm, ws = self._connect(token, devices=(dict(DEVICE, **info), bad))
+        try:
+            devices = {d["serial"]: d for d in self.client.get("/api/v1/dynamic/devices").json()}
+            got = devices[DEVICE["serial"]]
+            for key in ("adb_ok", "android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_match"):
+                self.assertEqual(got[key], info[key], key)
+            self.assertEqual(len(got["frida_server_binary_error"]), 400)
+            self.assertEqual((got["agent_version"], got["agent_modes"]), ("0.2.0", ["proxy", "tunnel"]))
+            self.assertIsNone(devices["emu-2"]["agent_modes"])
+            self.assertIsNone(devices["emu-2"]["sdk"])   # True is not turned into "True"
+            self.assertEqual((devices["emu-2"]["root"], devices["emu-2"]["frida_match"], devices["emu-2"]["abi"]),
+                             (None, None, None))
         finally:
             cm.__exit__(None, None, None)
 
@@ -157,6 +206,28 @@ class SessionCreationTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_bypass_probe_needs_confirmation_and_the_command_carries_it(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            dev = f"{runner_id}:emu-5554"
+            # Without confirm_bypass the session is refused and nothing is sent to the runner.
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, probes=[{"id": "android.net.pinning-bypass"}]))
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("confirm_bypass", r.json()["detail"])
+            # With it, the start command carries bypass_confirmed and the probe's intrusiveness, and the consent
+            # records the confirmation.
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, probes=[{"id": "android.net.pinning-bypass"}], confirm_bypass=True))
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertTrue(r.json()["consent"]["bypass_confirmed"])
+            cmd = ws.receive_json()
+            self.assertTrue(cmd["bypass_confirmed"])
+            self.assertEqual(cmd["probes"][0]["intrusiveness"], "bypass")
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_unknown_probe_and_bad_param_are_refused(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
@@ -169,6 +240,98 @@ class SessionCreationTests(DynamicSessionTestCase):
                                             probes=[{"id": "android.crypto.cipher-trace",
                                                      "params": {"max_events_per_sec": "lots"}}]))
             self.assertEqual(r.status_code, 400)
+        finally:
+            cm.__exit__(None, None, None)
+
+
+class GuidedModeTests(DynamicSessionTestCase):
+    RULE = "MASTG-TEST-0232"  # covered by android.crypto.cipher-trace
+
+    def _create(self, ws, runner_id, **over):
+        r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554", **over))
+        if r.status_code == 201:
+            ws.receive_json()  # the start command
+        return r
+
+    def _tick(self, sid, rule, done=True):
+        return self.client.put(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/checklist/{rule}", json={"done": done})
+
+    def test_mode_is_validated_and_stored(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            for bad in ("automated", "GUIDED", "", 1, None):
+                with self.subTest(mode=bad):
+                    self.assertEqual(self._create(ws, runner_id, mode=bad).status_code, 422)
+            r = self._create(ws, runner_id)
+            self.assertEqual((r.json()["mode"], r.json()["checklist"]), ("manual", {}))
+            first = r.json()["session_id"]
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{first}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": first, "state": "done"})
+            self._wait_state(first, "done")
+            r = self._create(ws, runner_id, mode="guided")
+            self.assertEqual(r.status_code, 201, r.text)
+            listed = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions").json()
+            self.assertEqual(sorted(s["mode"] for s in listed), ["guided", "manual"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_checklist_ticks_are_stored_and_validated(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id, mode="guided").json()["session_id"]
+            # preparing: the app is not instrumented yet, so a tick cannot claim the feature ran under the probes
+            early = self._tick(sid, self.RULE)
+            self.assertEqual(early.status_code, 409)
+            self.assertIn("running", early.json()["detail"])
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            self._wait_state(sid, "running")
+            r = self._tick(sid, self.RULE)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(list(r.json()["checklist"]), [self.RULE])
+            self.assertEqual(list(self._tick(sid, "MASTG-TEST-0221").json()["checklist"]), [self.RULE, "MASTG-TEST-0221"])
+            self.assertEqual(list(self._tick(sid, self.RULE, done=False).json()["checklist"]), ["MASTG-TEST-0221"])
+            self.assertEqual(self._tick(sid, "MASTG-TEST-0287").status_code, 404)  # not covered by this probe
+            self.assertEqual(self._tick("nope", self.RULE).status_code, 404)
+            bad = self.client.put(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/checklist/{self.RULE}",
+                                  json={"done": "yes"})
+            self.assertEqual(bad.status_code, 422)
+            # Ended: the checklist is frozen, so a tick cannot be added after the fact.
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "done"})
+            self._wait_state(sid, "done")
+            ended = self._tick(sid, self.RULE)
+            self.assertEqual(ended.status_code, 409)
+            self.assertIn("ended", ended.json()["detail"])
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_ticks_are_accepted_while_paused_and_stopping(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id, mode="guided").json()["session_id"]
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            self._wait_state(sid, "running")
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/pause")
+            ws.receive_json()
+            self.assertEqual(self._tick(sid, self.RULE).status_code, 200)
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/stop")
+            ws.receive_json()
+            self.assertEqual(self._wait_state(sid, "stopping")["state"], "stopping")
+            self.assertEqual(self._tick(sid, "MASTG-TEST-0221").status_code, 200)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_a_manual_session_has_no_checklist(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            sid = self._create(ws, runner_id).json()["session_id"]
+            self.assertEqual(self._tick(sid, self.RULE).status_code, 409)
         finally:
             cm.__exit__(None, None, None)
 
@@ -408,8 +571,10 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
     def test_probe_listing_filters_by_intrusiveness(self):
         rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
         self.assertEqual(rows, [])
+        bypass = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "bypass"}).json()
+        self.assertEqual([r["id"] for r in bypass], ["android.net.pinning-bypass"])
         rows = self.client.get("/api/v1/dynamic/probes").json()
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 8)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
 
 

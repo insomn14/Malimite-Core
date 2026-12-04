@@ -5,6 +5,7 @@ exposes nothing beyond the status flag. The REST routers get the API-key check f
 runner socket is not under that check: a runner authenticates with its own token.
 """
 import asyncio
+import hashlib
 import json
 from typing import Any
 
@@ -13,12 +14,16 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import flows, probes, runners, sessions
-from .models import (DeviceOut, DynamicStatus, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate)
+from . import agent_hub, agents, evidence, flows, overrides, probes, qr, runners, sessions
+from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
+                     FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
+                     validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
 ws_router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
+# The Android agent authenticates with a pairing code, then with its own token; not with the API key.
+agent_router = APIRouter(prefix="/api/v1/dynamic/agents", tags=["dynamic"])
 
 
 _background: set[asyncio.Task] = set()
@@ -35,8 +40,42 @@ def _gate() -> None:
         raise HTTPException(status_code=404, detail="Dynamic analysis is disabled (DYNAMIC_ENABLED=false)")
 
 
+def request_actor() -> str:
+    """Who a session's consent and a verdict override are recorded for. The auth layer has one API key and no user
+    names, so it is the key's fingerprint ("api-key:" and 8 hex digits of its SHA-256, which tells keys apart after
+    a rotation; it does not reveal a strong key, but a short guessable one could be found by trying guesses against it), or "unauthenticated" on a server without API_KEY. Rows written before this
+    say just "api-key"."""
+    if not settings.api_key:
+        return "unauthenticated"
+    return "api-key:" + hashlib.sha256(settings.api_key.encode("utf-8")).hexdigest()[:8]
+
+
 def _raise(exc: sessions.SessionError) -> None:
     raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+_INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary",
+             "agent_version")
+_INFO_BOOL = ("adb_ok", "frida_match")
+
+
+def _device_info(d: dict[str, Any]) -> dict[str, Any]:
+    """The optional preflight fields a runner reported. Anything of the wrong type is dropped, not trusted."""
+    out: dict[str, Any] = {}
+    for k in _INFO_STR:
+        v = d.get(k)
+        if isinstance(v, bool):  # bool is an int subclass; True must not become "True"
+            continue
+        if isinstance(v, (str, int)):
+            out[k] = str(v)[:80]
+    out.update({k: d[k] for k in _INFO_BOOL if isinstance(d.get(k), bool)})
+    if d.get("frida_client_status") in ("available", "installable", "missing", "no_server"):
+        out["frida_client_status"] = d["frida_client_status"]
+    if isinstance(d.get("frida_server_binary_error"), str):
+        out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
+    if isinstance(d.get("agent_modes"), list):
+        out["agent_modes"] = [m for m in ("proxy", "tunnel") if m in d["agent_modes"]]
+    return out
 
 
 def _device_list() -> list[dict[str, Any]]:
@@ -46,8 +85,18 @@ def _device_list() -> list[dict[str, Any]]:
             busy = next((sid for sid, did in sessions._active_device.items() if did == d["device_id"]), None)
             out.append(DeviceOut(device_id=d["device_id"], runner_id=conn.runner_id, runner_label=conn.label,
                                  platform=d.get("platform") or "android", label=d.get("label") or "device",
-                                 serial=d.get("serial") or "", busy_session_id=busy).model_dump())
+                                 serial=d.get("serial") or "", busy_session_id=busy,
+                                 **_device_info(d)).model_dump())
     return out
+
+
+def _runner_frida(conn: runners.RunnerConn | None) -> dict[str, Any]:
+    """The runner's Frida client pool as it reported it in hello; frida_pool (the directory) only for the web's own
+    bridge runner, whose setting the web knows."""
+    bridge = conn is not None and conn.runner_id == agent_hub._bridge_runner
+    return {"frida_clients": conn.frida_clients if conn else None,
+            "frida_auto_install": conn.frida_auto_install if conn else None,
+            "frida_pool": settings.dynamic_frida_clients if bridge else None}
 
 
 @router.get("/status", response_model=DynamicStatus)
@@ -57,7 +106,7 @@ async def dynamic_status() -> DynamicStatus:
     return DynamicStatus(
         enabled=True,
         runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True,
-                  "devices": len(c.devices)} for c in runners.all_live()],
+                  "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
         devices=_device_list())
 
 
@@ -71,8 +120,8 @@ async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
 @router.get("/runners")
 async def list_runners() -> list[dict[str, Any]]:
     _gate()
-    live = {c.runner_id for c in runners.all_live()}
-    return [dict(r, connected=r["runner_id"] in live) for r in runners.list_runner_records()]
+    return [dict(r, connected=runners.get(r["runner_id"]) is not None, **_runner_frida(runners.get(r["runner_id"])))
+            for r in runners.list_runner_records()]
 
 
 @router.get("/devices")
@@ -158,7 +207,7 @@ async def runner_socket(ws: WebSocket) -> None:
 async def create_session(scan_id: str, body: SessionCreate) -> dict[str, Any]:
     _gate()
     try:
-        return await sessions.create_and_start(scan_id, body, actor="api-key")
+        return await sessions.create_and_start(scan_id, body, actor=request_actor())
     except sessions.SessionError as exc:
         _raise(exc)
 
@@ -202,6 +251,16 @@ async def pause_session(scan_id: str, session_id: str) -> dict[str, Any]:
 @scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/resume")
 async def resume_session(scan_id: str, session_id: str) -> dict[str, Any]:
     return await _control(scan_id, session_id, "resume")
+
+
+@scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/checklist/{rule_id}")
+async def tick_checklist(scan_id: str, session_id: str, rule_id: str, body: ChecklistTick) -> dict[str, Any]:
+    """Guided mode: tick (done=true) or untick the step for one rule. Coverage also needs a probe event."""
+    _gate()
+    try:
+        return await sessions.set_checklist(scan_id, session_id, rule_id, body.done)
+    except sessions.SessionError as exc:
+        _raise(exc)
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/events")
@@ -320,8 +379,162 @@ async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     scan_dir = await _session_dir(scan_id, session_id)
     async with sessions._connect(scan_dir) as db:
         db.row_factory = sessions.aiosqlite.Row
-        async with db.execute("SELECT rule_id, verdict, reason, evidence_refs_json, confidence FROM dyn_verdicts "
+        async with db.execute("SELECT rule_id, verdict, reason, evidence_refs_json, confidence, occurrences_json "
+                              "FROM dyn_verdicts "
                               "WHERE session_id = ? ORDER BY rule_id", (session_id,)) as cur:
             rows = await cur.fetchall()
     return [{"rule_id": r["rule_id"], "verdict": r["verdict"], "reason": r["reason"], "confidence": r["confidence"],
-             "evidence": json.loads(r["evidence_refs_json"] or "[]")} for r in rows]
+             "evidence": json.loads(r["evidence_refs_json"] or "[]"),
+             "occurrences": json.loads(r["occurrences_json"]) if r["occurrences_json"] else None} for r in rows]
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/overrides", status_code=201)
+async def set_override(scan_id: str, body: VerdictOverrideIn) -> dict[str, Any]:
+    """Set (verdict) or clear (verdict null) the reviewer's verdict for one rule. Triage is not changed."""
+    _gate()
+    try:
+        return await overrides.set_override(scan_id, body.rule_id, body.verdict, body.reason, actor=request_actor())
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/overrides")
+async def list_overrides(scan_id: str) -> list[dict[str, Any]]:
+    _gate()
+    try:
+        return await overrides.list_current(scan_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/evidence", status_code=201)
+async def mark_evidence(scan_id: str, body: EvidenceIn) -> dict[str, Any]:
+    """Attach one captured flow to a rule as evidence, with an optional note. Does not change any verdict."""
+    _gate()
+    try:
+        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note,
+                                   actor=request_actor())
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.delete("/scans/{scan_id}/dynamic/evidence")
+async def unmark_evidence(scan_id: str, rule_id: str = Query(..., max_length=80),
+                          flow_id: str = Query(..., max_length=128)) -> dict[str, Any]:
+    """Remove a flow's evidence mark for a rule."""
+    _gate()
+    try:
+        rule_id = validate_rule_id(rule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.unmark(scan_id, rule_id, flow_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/evidence")
+async def list_evidence(scan_id: str, rule_id: str | None = Query(None, max_length=80)) -> dict[str, Any]:
+    """Evidence flows for one rule, or {by_rule: {...}} for the whole scan."""
+    _gate()
+    if rule_id is not None:
+        try:
+            rule_id = validate_rule_id(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.list_evidence(scan_id, rule_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/history")
+async def verdict_history(scan_id: str, rule_id: str | None = Query(None, max_length=80)) -> dict[str, Any]:
+    """One rule's session verdicts and overrides, newest first; without rule_id, a line per rule."""
+    _gate()
+    if rule_id is not None:
+        try:
+            rule_id = validate_rule_id(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await overrides.history(scan_id, rule_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+# ── Malimite Agent (Android app) ───────────────────────────────────────────────
+
+@router.post("/agents/pairing", status_code=201)
+async def create_agent_pairing(body: AgentPairingIn) -> dict[str, Any]:
+    """A one-time pairing code as a malimite://pair link, the /agent/pair page URL and a QR code of that page (SVG).
+    Valid for 10 minutes."""
+    _gate()
+    out = agents.create_pairing(body.urls)
+    try:
+        return dict(out, qr_svg=qr.svg(out["page_url"]))
+    except ValueError:  # a version 10 QR code holds a server address of up to 179 characters
+        raise HTTPException(status_code=422, detail="The server address is too long for a pairing QR code.")
+
+
+@router.get("/agents")
+async def list_agents() -> list[dict[str, Any]]:
+    _gate()
+    return [dict(a, bridge=agent_hub.bridge_state(a["agent_id"])) for a in agents.list_agents()]
+
+
+FRIDA_LINK = "malimite://frida"
+
+
+@router.get("/agents/frida-link")
+async def agent_frida_link() -> dict[str, str]:
+    """The deep link that opens Malimite Agent's Frida server screen, and a QR code of it (SVG)."""
+    _gate()
+    return {"link": FRIDA_LINK, "qr_svg": qr.svg(FRIDA_LINK)}
+
+
+@router.post("/agents/{agent_id}/frida-prompt")
+async def agent_frida_prompt(agent_id: str, body: FridaPromptIn | None = None) -> dict[str, bool]:
+    """Ask a bridge-connected agent to show its "Install a frida-server" notification. 409 when it is not connected.
+    {sent: false, throttled: true} when the agent showed one less than 60 s ago and so shows nothing now."""
+    _gate()
+    throttled = await agent_hub.frida_prompt(agent_id, (body or FridaPromptIn()).reason)
+    return {"sent": not throttled, "throttled": throttled}
+
+
+@router.delete("/agents/{agent_id}", status_code=204)
+async def delete_agent(agent_id: str) -> None:
+    _gate()
+    if not agents.remove(agent_id):
+        raise HTTPException(status_code=404, detail="agent not found")
+    await agent_hub.disconnect(agent_id)
+
+
+@agent_router.post("/pair")
+async def agent_pair(body: AgentPairIn) -> dict[str, str]:
+    _gate()
+    got = agents.redeem(body.code, body.device.model_dump())
+    if got is None:
+        raise HTTPException(status_code=403, detail="This pairing code is unknown, used or expired. Show a new QR code.")
+    return {"agent_id": got[0], "token": got[1]}
+
+
+@agent_router.post("/heartbeat")
+async def agent_heartbeat(body: AgentStatusIn, authorization: str = Header("")) -> dict[str, bool]:
+    _gate()
+    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
+    if agent_id is None:
+        raise HTTPException(status_code=401, detail="unknown agent token")
+    agents.heartbeat(agent_id, body.model_dump())
+    return {"ok": True}
+
+
+@agent_router.post("/unpair", status_code=204)
+async def agent_unpair(authorization: str = Header("")) -> None:
+    """The app forgets its pairing and tells the server, so the device leaves Paired agents too."""
+    _gate()
+    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
+    if agent_id is None:
+        raise HTTPException(status_code=401, detail="unknown agent token")
+    agents.remove(agent_id)
+    await agent_hub.disconnect(agent_id)

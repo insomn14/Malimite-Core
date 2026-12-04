@@ -1430,6 +1430,8 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 /* In-app confirm / prompt / alert dialog (replaces the browser's native ones) */
 .ui-dlg-ov{z-index:400}
 .ui-dlg{width:min(440px,100%)}
+.ui-dlg.ui-dlg-wide{width:min(680px,100%)}
+.ui-dlg-wide .ui-dlg-body{overflow-y:auto}
 .ui-dlg-body{display:flex;gap:.9rem;padding:1.3rem 1.4rem 1rem}
 .ui-dlg-ico{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent-s,#eef2ff);color:var(--accent)}
 .ui-dlg-ico.danger{background:#fee2e2;color:var(--red)}
@@ -1439,15 +1441,58 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .ui-dlg-txt p{margin:0;font-size:.85rem;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
 .ui-dlg-txt .ctl{width:100%;margin-top:.7rem}
 .ui-dlg-err{margin-top:.35rem;font-size:.74rem;color:#b91c1c}
+.ui-dlg-check{display:flex;gap:.6rem;align-items:flex-start;margin-top:.7rem;padding:.6rem .7rem;border:1px solid var(--border-strong,#8b909a);border-radius:8px;font-size:.84rem;cursor:pointer}
+.ui-dlg-check input{margin-top:.15rem}
+.ui-dlg-lbl{display:block;margin-top:.8rem;font-size:.8rem;font-weight:600}
+.ui-dlg-list{margin:.4rem 0 0;padding-left:1.1rem;font-size:.84rem}
+.ui-dlg-list li{margin:.25rem 0}
 .btn.btn-danger-solid{background:var(--red);color:#fff}.btn.btn-danger-solid:hover{filter:brightness(.92)}
 @media(max-width:600px){.cfgp-grid{grid-template-columns:1fr}}
 
 /* Dynamic tab (D1) */
 .dyn-stack{display:flex;flex-direction:column;gap:1rem}
+.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dyn-sessions,.dyn-stack.is-focus>.dyn-verdicts{display:none}
+.dyn-focus-bar{display:none;font-size:.8rem;color:var(--muted);gap:.5rem;align-items:center;flex-wrap:wrap}
+.dyn-stack.is-focus .dyn-focus-bar{display:flex}
+.dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
+.dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
+.dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.dyn-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
+.dyn-icpt{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;letter-spacing:.02em;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff}
+.dyn-icpt::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.dyn-flow-detail-head{display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.dyn-flow-ev{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.dyn-ev-chip{display:inline-flex;align-items:center;gap:.4rem;font-size:.78rem;padding:.2rem .55rem;border-radius:6px;border:1px solid var(--border);background:var(--surface-2,rgba(0,0,0,.03))}
+.dyn-chip{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .55rem;border:1px solid var(--border);border-radius:6px;font-size:.76rem;color:var(--text);background:var(--surface);max-width:100%;overflow-wrap:anywhere}
+.dyn-kbd{font:inherit;font-size:.7rem;padding:0 .3rem;border:1px solid currentColor;border-radius:4px;margin-left:.35rem;opacity:.85}
+.dynlc{display:grid;grid-template-columns:230px minmax(0,1fr) 280px;gap:1rem;align-items:start}
+@media(max-width:1100px){.dynlc{grid-template-columns:minmax(0,1fr)}}
+.dynlc-side h4{margin:0 0 .5rem;font-size:.85rem}
+.dynlc-item{padding:.45rem 0;border-top:1px solid var(--border);font-size:.82rem}
+.dynlc-item:first-of-type{border-top:0}
+.dynlc-item .n{float:right;font-variant-numeric:tabular-nums;font-weight:700}
+.dynlc-sub{display:block;font-size:.74rem;color:var(--muted);margin-top:.1rem}
+.dynl{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:1rem;align-items:start}
+@media(max-width:900px){.dynl{grid-template-columns:1fr}}
+.dynl-step{border:0;padding:0;margin:0 0 1.1rem;min-width:0}
+.dynl-step legend{display:flex;align-items:center;gap:.5rem;font-weight:700;margin-bottom:.6rem;padding:0}
+.dynl-n{display:inline-flex;align-items:center;justify-content:center;width:1.4rem;height:1.4rem;border-radius:50%;background:var(--accent);color:#fff;font-size:.75rem}
+.dynl-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.6rem}
+.dynl-card{display:flex;gap:.6rem;align-items:flex-start;padding:.7rem .8rem;border:1px solid var(--border-strong,#8b909a);border-radius:10px;cursor:pointer;font-size:.88rem}
+.dynl-card:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent);background:#f7f7ff}
+.dynl-card.is-off{opacity:.55;cursor:not-allowed}
+.dynl-card input{margin-top:.2rem}
+.dynl-sub{display:block;font-size:.76rem;color:var(--muted);margin-top:.2rem}
+.dynl-plan{position:sticky;top:1rem}
+.dynl-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.75rem 0}
+.dynl-dl dt{color:var(--muted)}
+.dynl-dl dd{margin:0;overflow-wrap:anywhere}
+.dynl-k{font-size:.8rem;font-weight:700;margin-top:.5rem}
+.dynl-bar{height:6px;border-radius:999px;background:#e5e7eb;margin:.4rem 0 .25rem;overflow:hidden}
+.dynl-bar span{display:block;height:100%;background:var(--accent)}
 .dyn-probes{display:flex;flex-direction:column;gap:.5rem;margin-top:.25rem}
 .dyn-probe{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;cursor:pointer}
 .dyn-probe input{margin-top:.2rem}
-.dyn-consent{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
 .dyn-table-wrap{overflow-x:auto}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -1464,18 +1509,93 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;flex:1 1 200px;min-width:0}
 .dyn-detail{display:none;margin-top:.4rem}
 .dyn-ev.open .dyn-detail{display:block}
+.dyn-pair{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:start;margin-top:.5rem}
+.dyn-pair-qr svg{display:block;width:200px;height:200px;border-radius:6px}
+.dyn-frida-fix{display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-start;margin-top:.6rem;color:var(--text)}
+.dyn-frida-qr:empty{display:none}
+.dyn-frida-qr svg{display:block;width:96px;height:96px;border-radius:4px;background:#fff}
+.dyn-pair-steps{margin:0;padding-left:1.2rem;font-size:.86rem;display:flex;flex-direction:column;gap:.4rem}
+@media(max-width:640px){.dyn-pair{grid-template-columns:1fr}.dyn-pair-qr svg{margin:0 auto}}
 .dyn-pre{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:.5rem;font-size:.8rem;white-space:pre-wrap;word-break:break-word;margin:.35rem 0;max-height:260px;overflow:auto}
 .badge-dyn{border:1px solid var(--border);background:var(--surface);color:var(--muted);font-weight:600}
 .badge-dyn-confirmed{color:#b91c1c;border-color:#b91c1c}
 .badge-dyn-inconcl{color:#92400e;border-color:#b45309}
 .badge-dyn-notrepro{color:#374151;border-color:#6b7280}
 .badge-dyn-nottested{color:#4b5563;border-style:dashed;border-color:#8b909a}
+.badge-dyn-refuted{color:#0f5132;border-color:#198754}
+.dynv-panel.is-refuted{border-color:#a3cfbb;background:#f0f8f4}
 .dynv-panel{border:1px solid var(--border);border-radius:8px;padding:.7rem .85rem;background:var(--bg)}
 .dynv-panel.is-confirmed{border-color:#fca5a5;background:#fef2f2}
 .dynv-head{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;font-size:.85rem}
 .dynv-head .dyn-spacer{flex:1}
 .dynv-note{font-size:.82rem;margin-top:.45rem}
 .dynv-meta{font-size:.74rem;color:var(--muted);margin-top:.4rem}
+.dynv-occ{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.3rem;font-size:.8rem}
+.dynv-occ li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.35rem}
+.dynv-occ li .ico{margin-top:.15rem}
+.dynv-occ .loc{overflow-wrap:anywhere}
+/* Verdict overrides and history (D3) */
+.dyn-over-mark{background:var(--surface);color:var(--accent);border:1px dashed var(--accent);font-weight:700}
+.dynv-over{border-left:3px solid var(--accent);padding-left:.5rem}
+.dynv-actions{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.55rem}
+.assess-dyn{margin-top:.6rem}.assess-dyn.is-seen{border-color:#c7d2fe;background:#f5f7ff}
+.assess-dyn-list{list-style:none;margin:.5rem 0 0;padding:0;display:flex;flex-direction:column;gap:.35rem;font-size:.8rem}
+.assess-dyn-list li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;border:1px solid var(--border);border-radius:6px;padding:.35rem .5rem;background:var(--surface)}
+.dynb-banner .ico{flex:none}
+#dynb-overlay .ae-table .badge-dyn{white-space:nowrap}
+.dyn-ov-pick{border:0;padding:0;margin:.8rem 0 0;display:flex;flex-direction:column;gap:.4rem;min-width:0}
+.dyn-ov-pick legend{font-size:.8rem;font-weight:600;margin-bottom:.35rem;padding:0}
+.dyn-ov-opt{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem .65rem;border:1px solid var(--border);border-radius:8px;cursor:pointer;font-size:.84rem}
+.dyn-ov-opt:has(input:checked){border-color:var(--accent);background:var(--bg)}
+.dyn-ov-opt input{margin-top:.2rem}
+textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resize:vertical;margin-top:.35rem}
+.dynh{margin-top:.55rem}
+.dynh-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;font-size:.8rem}
+.dynh-list li{display:grid;grid-template-columns:10rem minmax(0,1fr);gap:.6rem;padding:.45rem 0;border-top:1px solid var(--border)}
+.dynh-list li:first-child{border-top:0}
+.dynh-when{color:var(--muted);font-size:.74rem;padding-top:.1rem}
+.dynh-list .dynv-meta{margin-top:.15rem;overflow-wrap:anywhere}
+@media(max-width:640px){.dynh-list li{grid-template-columns:1fr;gap:.2rem}}
+.dynh-tog{display:inline-flex;align-items:center;gap:.3rem;font-size:.82rem;padding:.15rem .2rem;color:var(--text)}
+.dynh-tog .ico{transition:transform .12s;color:var(--muted)}
+.dynh-tog[aria-expanded="true"] .ico{transform:rotate(90deg)}
+.dyn-table tr.dynh-row td{white-space:normal;background:var(--bg)}
+.dyn-table td.dyng-frida{white-space:normal;min-width:9rem;max-width:15rem}
+/* Global Dynamic page: Devices and Probes */
+#dyng-page{max-width:1400px}
+#dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
+#dyng-tabs{align-self:flex-start}
+#dyng-view{display:flex;flex-direction:column;gap:1rem;min-width:0}
+.dyng-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem}
+.dyng-tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.85rem 1rem}
+.dyng-tile .k{font-size:.78rem;color:var(--muted)}
+.dyng-tile .v{font-size:1.5rem;font-weight:750;margin-top:.2rem}
+.dyng-tile .v small{font-size:.85rem;font-weight:600;color:var(--muted)}
+.dyng-tile .s{font-size:.74rem;color:var(--muted);margin-top:.15rem}
+.dyng-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:1rem;align-items:start}
+@media(max-width:900px){.dyng-split{grid-template-columns:1fr}}
+.dyng-table tr.dyng-row{cursor:pointer}
+.dyng-table tr.dyng-row:hover,.dyng-table tr.dyng-row.sel{background:#f5f6ff}
+.dyng-rules{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.74rem;line-height:1.5}
+.dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.6rem 0}
+.dyng-detail dt{color:var(--muted)}
+.dyng-detail dd{margin:0;overflow-wrap:anywhere}
+.dyng-detail-x{display:none;float:right;margin:-.3rem -.4rem 0 .5rem}
+@media(max-width:900px){
+  /* Narrow screens: the detail floats over the table instead of stacking under it, and only after a row is picked. */
+  .dyng-detail{display:none;position:fixed;right:16px;bottom:16px;z-index:90;width:min(380px,calc(100vw - 32px));max-height:min(70vh,calc(100vh - 84px));overflow:auto;margin:0;box-shadow:0 12px 32px rgba(0,0,0,.22)}
+  .dyng-detail.open{display:block}
+  .dyng-detail-x{display:inline-flex}
+}
+.dyng-pf{list-style:none;margin:.6rem 0 0;padding:0;display:flex;flex-direction:column;gap:.6rem;font-size:.86rem}
+.dyng-pf li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.4rem}
+.dyng-pf li .ico{margin-top:.15rem}
+.dyng-pf strong{display:block}
+.dyng-pf .d{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.dyng-pf .ok strong,.dyng-pf .ok .ico{color:var(--green)}
+.dyng-pf .warn strong,.dyng-pf .warn .ico{color:var(--medium)}
+.dyng-pf .unk .ico{color:var(--muted)}
+.dyng-warn{color:var(--medium)}
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -1514,6 +1634,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
   <a class="nav-link" href="#/" data-route="home">Home</a>
   <a class="nav-link" href="#/scans" data-route="scans">Scans</a>
   <a class="nav-link" href="#/learned" data-route="learned">Learned Rules</a>
+  <a class="nav-link" href="#/dynamic" data-route="dynamic" id="nav-dynamic" hidden>Dynamic</a>
   <a class="nav-link" href="#/config" data-route="config">Config</a>
   <span class="nav-spacer"></span>
   <span class="nav-apikey">
@@ -3697,6 +3818,9 @@ function cmBodyHtml(m) {
 
 // Promise-based replacements for confirm()/prompt()/alert(): resolves true/false (confirm), the trimmed
 // string or null (input), or undefined (alert). Esc/backdrop cancel; Enter confirms.
+// Optional: `html` (markup the caller already escaped) replaces the message; `checks` (labels as escaped markup)
+// are boxes that must all be ticked before OK is enabled; `input.label` names the text field; `accept(overlay)` reads
+// fields of `html` on OK and returns an error string (shown, dialog stays open) or the value to resolve with.
 function uiDialog(o) {
   return new Promise(resolve => {
     const prev = document.activeElement;
@@ -3704,13 +3828,16 @@ function uiDialog(o) {
     const ov = document.createElement('div');
     ov.className = 'ae-overlay ui-dlg-ov';
     ov.innerHTML = `
-      <div class="cm-modal ui-dlg" role="alertdialog" aria-modal="true" aria-labelledby="${uid}-t" aria-describedby="${uid}-m">
+      <div class="cm-modal ui-dlg${o.wide ? ' ui-dlg-wide' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="${uid}-t" aria-describedby="${uid}-m">
         <div class="ui-dlg-body">
-          <div class="ui-dlg-ico${o.danger ? ' danger' : ''}">${ico(o.danger ? 'trash' : (o.alert ? 'alert' : 'info'))}</div>
+          <div class="ui-dlg-ico${o.danger ? ' danger' : ''}">${ico(o.icon || (o.danger ? 'trash' : (o.alert ? 'alert' : 'info')))}</div>
           <div class="ui-dlg-txt">
             <h3 id="${uid}-t">${esc(o.title || '')}</h3>
-            <p id="${uid}-m">${esc(o.message || '')}</p>
-            ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/><div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
+            ${o.html ? `<div id="${uid}-m">${o.html}</div>` : `<p id="${uid}-m">${esc(o.message || '')}</p>`}
+            ${(o.checks || []).map((c, i) => `<label class="ui-dlg-check"><input type="checkbox" data-check="${i}"><span>${c}</span></label>`).join('')}
+            ${o.input?.label ? `<label class="ui-dlg-lbl" for="${uid}-i">${esc(o.input.label)}</label>` : ''}
+            ${o.input ? `<input class="ctl" id="${uid}-i" value="${escAttr(o.input.value || '')}" placeholder="${escAttr(o.input.placeholder || '')}" autocomplete="off" spellcheck="false"/>` : ''}
+            ${o.input || o.accept ? `<div class="ui-dlg-err" id="${uid}-e" role="alert"></div>` : ''}
           </div>
         </div>
         <div class="cm-foot">
@@ -3719,7 +3846,10 @@ function uiDialog(o) {
         </div>
       </div>`;
     document.body.appendChild(ov);
-    const inp = ov.querySelector('input');
+    const inp = ov.querySelector('#' + uid + '-i');
+    const okBtn = ov.querySelector('[data-r=ok]'), boxes = [...ov.querySelectorAll('[data-check]')];
+    const allTicked = () => boxes.every(b => b.checked);
+    if (boxes.length) { okBtn.disabled = true; boxes.forEach(b => b.addEventListener('change', () => { okBtn.disabled = !allTicked(); })); }
     const done = v => {
       document.removeEventListener('keydown', onKey, true);
       ov.remove();
@@ -3727,6 +3857,12 @@ function uiDialog(o) {
       resolve(v);
     };
     const accept = () => {
+      if (!allTicked()) return;
+      if (o.accept) {
+        const r = o.accept(ov);
+        if (typeof r === 'string') { document.getElementById(uid + '-e').textContent = r; return; }
+        return done(r);
+      }
       if (!inp) return done(o.alert ? undefined : true);
       const v = inp.value.trim();
       if (!v && !o.input.allowEmpty) { document.getElementById(uid + '-e').textContent = 'This field cannot be empty.'; inp.focus(); return; }
@@ -3735,9 +3871,9 @@ function uiDialog(o) {
     const cancel = () => done(o.alert ? undefined : (inp ? null : false));
     function onKey(e) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
-      else if (e.key === 'Enter' && !(e.target.tagName === 'BUTTON')) { e.preventDefault(); accept(); }
+      else if (e.key === 'Enter' && !['BUTTON', 'TEXTAREA'].includes(e.target.tagName)) { e.preventDefault(); accept(); }
       else if (e.key === 'Tab') {   // keep focus inside the dialog
-        const f = [...ov.querySelectorAll('input,button')];
+        const f = [...ov.querySelectorAll('input,textarea,button')];
         const i = f.indexOf(document.activeElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
         else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
@@ -3748,8 +3884,9 @@ function uiDialog(o) {
     ov.querySelector('[data-r=ok]').onclick = accept;
     const c = ov.querySelector('[data-r=cancel]'); if (c) c.onclick = cancel;
     // Destructive prompts start on Cancel so a stray Enter can't delete anything.
-    (inp || (o.danger && c) || ov.querySelector('[data-r=ok]')).focus();
-    if (inp) inp.select();
+    (boxes[0] || inp || ov.querySelector('.ui-dlg-txt input:checked') || ov.querySelector('.ui-dlg-txt input, .ui-dlg-txt textarea')
+      || (o.danger && c) || okBtn).focus();
+    if (inp && !boxes.length) inp.select();
   });
 }
 const uiConfirm = (message, o = {}) => uiDialog({title: 'Are you sure?', confirmLabel: 'Confirm', ...o, message});
@@ -4154,8 +4291,10 @@ async function renderTab(id, tab, detail, nav = {}) {
    request goes through api() or headers(), so the X-Api-Key check applies here too. */
 const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
+                  session: null, verdicts: null, overrides: null, recTimer: null, focusOff: false,
                   error: null, filter: '', ctl: null, probes: null,
-                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null };
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null,
+                  tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
 const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'device_lost'];
@@ -4163,6 +4302,8 @@ const DYN_ACTIVE = ['created', 'preparing', 'running', 'paused', 'stopping', 'de
 async function loadDynamicStatus() {
   try { dynGlobal.enabled = !!(await api('/dynamic/status')).enabled; }
   catch (_) { dynGlobal.enabled = false; }
+  const link = document.getElementById('nav-dynamic');
+  if (link) link.hidden = !dynGlobal.enabled;   // the global Dynamic page exists only when the server enables it
   return dynGlobal.enabled;
 }
 function dynamicAvailable(detail) {
@@ -4175,6 +4316,7 @@ function dynBadge(state) {
 // session has given it a verdict yet. Anything but CONFIRMED is not an all-clear.
 const DYN_VERDICT = {
   CONFIRMED:      {icon: '🎯', cls: 'badge-dyn-confirmed', line: 'Behavior observed at runtime.'},
+  REFUTED:        {icon: '⊘',  cls: 'badge-dyn-refuted',   line: 'Runtime evidence contradicts this finding.'},
   NOT_REPRODUCED: {icon: '○',  cls: 'badge-dyn-notrepro',  line: 'Not observed in a session long enough to count.'},
   INCONCLUSIVE:   {icon: '◌',  cls: 'badge-dyn-inconcl',   line: 'The session could not decide either way.'},
   NOT_TESTED:     {icon: '◌',  cls: 'badge-dyn-nottested', line: 'Never verified in a session.'},
@@ -4183,22 +4325,163 @@ function dynVerdictChip(verdict) {
   const m = DYN_VERDICT[verdict] || DYN_VERDICT.INCONCLUSIVE;
   return `<span class="badge badge-dyn ${m.cls}" title="Dynamic verdict for this rule">${m.icon} ${esc(String(verdict).replace('_', ' '))}</span>`;
 }
+// Verdict overrides and history (D3). An override is a reviewer's verdict for one rule of this scan. It becomes the
+// effective verdict (DynVerdict) but never changes triage, and the session's own verdict stays visible next to it.
+const DYN_OVERRIDE_LINES = {
+  CONFIRMED:      'The behavior happens in this app.',
+  REFUTED:        'The evidence shows this finding does not apply.',
+  NOT_REPRODUCED: 'Checked and not seen. Not proof that it cannot happen.',
+  INCONCLUSIVE:   'It cannot be decided either way.',
+};
+const dynOverMark = () => '<span class="badge dyn-over-mark" title="A reviewer set this verdict">Overridden</span>';
+const dynWhen = sec => sec ? new Date(sec * 1000).toLocaleString() : '';
+const dynVerdictName = v => v ? String(v).replace('_', ' ') : 'none';
+function dynReasonError(r) {
+  return r.length < 10 ? `The reason needs at least 10 characters (${r.length} so far).`
+    : r.length > 500 ? `The reason can be at most 500 characters (${r.length} now).` : null;
+}
+// Set (verdict) or clear (verdict null) the override of `rule`; cardRule is the card the dialog was opened from.
+// A refused save opens the dialog again with what was typed and the server's message.
+async function dynOverride(id, cardRule, clear = false) {
+  const rule = dynBaseRule(cardRule), cur = vulnDyn.over[rule] || null;
+  const name = 'dyn-ov-' + Math.random().toString(36).slice(2, 7);
+  let pick = cur?.verdict || '', reason = '', err = '';
+  for (;;) {
+    const r = await uiDialog({
+      title: clear ? 'Clear the override?' : cur ? 'Change the override' : 'Override the dynamic verdict',
+      icon: clear ? 'x' : 'shield', wide: !clear, confirmLabel: clear ? 'Clear override' : 'Save override',
+      html: `<p>${clear
+          ? `The effective verdict of <span class="mono">${esc(rule)}</span> goes back to ${cur?.session_verdict ? `the latest session's (${esc(dynVerdictName(cur.session_verdict))})` : 'none: no session decided this rule'}. The override stays in the history.`
+          : `Your verdict for <span class="mono">${esc(rule)}</span> becomes the effective verdict of every finding of this rule. The session's own verdict is kept and shown next to it.`}</p>
+        ${clear ? '' : `<fieldset class="dyn-ov-pick"><legend>Verdict</legend>${Object.entries(DYN_OVERRIDE_LINES).map(([k, line]) => `
+          <label class="dyn-ov-opt"><input type="radio" name="${name}" value="${k}" ${k === pick ? 'checked' : ''}>
+            <span>${dynVerdictChip(k)}<span class="dynlc-sub">${esc(line)}</span></span></label>`).join('')}</fieldset>`}
+        <label class="ui-dlg-lbl" for="${name}-r">Reason <span class="muted" style="font-weight:400">(required, 10 to 500 characters)</span></label>
+        <textarea class="ctl dyn-ov-reason" id="${name}-r" rows="3" maxlength="500" spellcheck="true">${esc(reason)}</textarea>
+        <p class="dynv-meta">Triage does not change: status, severity and AI Fix stay as they are.</p>
+        ${err ? `<div class="alert alert-error" style="margin-top:.5rem">${esc(err)}</div>` : ''}`,
+      accept: ov => {
+        const verdict = clear ? null : ov.querySelector(`input[name="${name}"]:checked`)?.value;
+        const why = ov.querySelector('.dyn-ov-reason').value.trim();
+        if (verdict === undefined) return 'Pick a verdict.';
+        const bad = dynReasonError(why);
+        if (bad) { ov.querySelector('.dyn-ov-reason').focus(); return bad; }
+        return {verdict, reason: why};
+      },
+    });
+    if (!r) return;
+    try {
+      const res = await api(`/scans/${id}/dynamic/overrides`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({rule_id: rule, verdict: r.verdict, reason: r.reason})});
+      vulnDyn.reportWarning = res.report_warning || null;
+      dynReportWarnSync();
+      break;
+    } catch (e) { pick = r.verdict || pick; reason = r.reason; err = e.message; }
+  }
+  await dynRefreshRuleCards(id, cardRule);
+}
+// Re-render the cards of one rule (its static card and its DYN- card) in place: the filters and the open state stay.
+async function dynRefreshRuleCards(id, cardRule) {
+  const rule = dynBaseRule(cardRule);
+  delete vulnDyn.over[rule];   // renderVulnCard sets it again when the rule is still overridden
+  try {
+    for (const g of groupFindingsByRule(await api('/scans/' + id + '/vulnerabilities'))) {
+      if (dynBaseRule(g.rule_id) !== rule) continue;
+      const old = document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(g.rule_id || '')}"]`);
+      const body = old?.querySelector('.vuln-body');
+      if (!body) continue;
+      const i = +body.id.slice('vbody-'.length);
+      const t = document.createElement('div');
+      t.innerHTML = renderVulnCard(g, i, id);
+      const card = t.firstElementChild;
+      card.style.display = old.style.display;
+      old.replaceWith(card);
+      if (!body.hidden) toggleVuln(i);
+    }
+  } catch (e) { uiAlert('The override was saved, but the findings could not be reloaded: ' + e.message); return; }
+  document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(cardRule)}"] [data-dyn-ov]`)?.focus();
+}
+// A rule's history, newest first: every finalized session's verdict and every override (set or cleared).
+function dynHistoryHtml(h, id) {
+  if (!h?.entries?.length) return '<p class="muted" style="margin:0;font-size:.8rem">No session or reviewer has given this rule a verdict yet.</p>';
+  return `<ol class="dynh-list">${h.entries.map(e => e.kind === 'override' ? `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ${e.verdict ? `${dynVerdictChip(e.verdict)} <strong>Override</strong>` : '<strong>Override cleared</strong>'} by ${esc(e.actor || 'unknown')}
+      <div class="dynv-meta">${esc(e.reason || '')}</div></div></li>` : e.kind === 'evidence' ? `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ◎ <strong>Evidence</strong> flow <span class="mono">${esc(String(e.flow_id || '').slice(0, 12))}</span> marked by ${esc(e.actor || 'unknown')}
+      ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
+      ${e.note ? `<div class="dynv-meta">${esc(e.note)}</div>` : ''}</div></li>` : `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ${dynVerdictChip(e.verdict)} Session <span class="mono">${esc(String(e.session_id || '').slice(0, 8))}</span>
+      ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
+      <div class="dynv-meta">${[e.device_label, e.mode, e.confidence ? e.confidence + ' confidence' : '',
+          e.evidence_count ? `${e.evidence_count} event${e.evidence_count === 1 ? '' : 's'}` : '',
+          e.occurrences?.attributable ? `ran at ${e.occurrences.triggered} of ${e.occurrences.attributable} locations` : '']
+        .filter(Boolean).map(esc).join(' · ')}</div>
+      ${e.reason ? `<div class="dynv-meta">${esc(e.reason)}</div>` : ''}</div></li>`).join('')}</ol>`;
+}
+// A History toggle (aria-controls names the box); the history is fetched the first time it opens.
+async function dynHistoryToggle(btn, id, rule) {
+  const box = document.getElementById(btn.getAttribute('aria-controls'));
+  if (!box) return;
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', String(open));
+  box.hidden = !open;
+  const out = box.querySelector('.dynh-body') || box;
+  if (!open || box.dataset.loaded) return;
+  out.innerHTML = '<p class="muted" style="margin:0;font-size:.8rem">Loading the history…</p>';
+  try {
+    out.innerHTML = dynHistoryHtml(await api(`/scans/${id}/dynamic/history?rule_id=${encodeURIComponent(dynBaseRule(rule))}`), id);
+    box.dataset.loaded = '1';
+  } catch (e) { out.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+// Scan › Dynamic: every rule with a session verdict or an override, from the history summary.
+function dynVerdictsCard(id, hist) {
+  const rules = hist?.rules || [];
+  if (!rules.length) return '';
+  return `
+      <div class="card dyn-verdicts" id="dyn-verdicts">
+        <h3>Verdicts</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">One verdict per rule: a reviewer's override if there is one, else the latest finalized session's. Open a rule to see its history.</p>
+        <div class="dyn-table-wrap"><table class="dyn-table">
+          <thead><tr><th>Rule</th><th>Effective verdict</th><th>Sessions</th><th>Last session said</th></tr></thead>
+          <tbody>${rules.map((r, i) => `
+            <tr data-rule="${escAttr(r.rule_id)}">
+              <td><button type="button" class="btn-link dynh-tog" aria-expanded="false" aria-controls="dynvh-${i}" onclick="dynHistoryToggle(this,'${id}','${escAttr(r.rule_id)}')">${ico('arrowRight')}<span class="mono">${esc(r.rule_id)}</span></button>
+                <span class="muted" style="font-size:.8rem">${esc(dynLaunch.titles.get(r.rule_id) || '')}</span></td>
+              <td>${r.effective ? dynVerdictChip(r.effective) : '<span class="muted">none</span>'} ${r.override ? dynOverMark() : ''}</td>
+              <td>${esc(String(r.sessions ?? 0))}</td>
+              <td>${r.last_session_verdict ? dynVerdictChip(r.last_session_verdict) : '<span class="muted">none</span>'}</td>
+            </tr>
+            <tr class="dynh-row" id="dynvh-${i}" hidden><td colspan="4"><div class="dynh-body"></div></td></tr>`).join('')}</tbody></table></div>
+      </div>`;
+}
 // Only the DYN- prefix is removed. A letter suffix is a separate catalog rule, sometimes the opposite of its base
 // (MASTG-TEST-0324b "Root Detection Absent" vs 0324 "References to Root Detection"), so a probe verifies it only
 // when its manifest names it.
 function dynBaseRule(ruleId) { return String(ruleId || '').replace(/^DYN-/, ''); }
 // Filled by tabVulnerabilities: whether dynamic sessions can run for this scan, and which probes cover each rule.
-const vulnDyn = { available: false, byRule: {} };
-function verifyDynamically(scanId, ruleId) {
+const vulnDyn = { available: false, byRule: {}, over: {}, reportWarning: null };   // over: rule -> its current override, from the cards
+function verifyDynamically(scanId, ruleId, probeIds = null) {
   const rule = dynBaseRule(ruleId);
-  dynView.prefill = {rule, probes: (vulnDyn.byRule[rule] || []).map(p => p.id)};
+  dynView.prefill = {rule, probes: probeIds || (vulnDyn.byRule[rule] || []).map(p => p.id)};
   goTab(scanId, 'dynamic');
+}
+// report.html written by an older malimite-cli.jar lacks the override lines (scanner.report_warning on the server).
+function dynReportWarnHtml() {
+  return vulnDyn.reportWarning ? `<div class="alert alert-warn" style="margin-bottom:.75rem">${ico('alert')} ${esc(vulnDyn.reportWarning)}</div>` : '';
+}
+function dynReportWarnSync() {
+  const slot = document.getElementById('vuln-report-warn');
+  if (slot) slot.innerHTML = dynReportWarnHtml();
 }
 function dynTime(ms) {
   return ms ? new Date(ms).toLocaleTimeString() : '';
 }
 function abortDynamicStream() {
   if (dynView.ctl) { dynView.ctl.abort(); dynView.ctl = null; }
+  if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
   if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
 }
 
@@ -4209,32 +4492,82 @@ async function tabDynamic(el, id, detail) {
   }
   if (dynView.scanId !== id) {
     abortDynamicStream();
-    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
+    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, evidence: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
-  const [devices, probes, sessions] = await Promise.all([
-    api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`)]);
+  const [devices, probes, sessions, findings, agents, hist, runnerList] = await Promise.all([
+    api('/dynamic/devices'), api('/dynamic/probes'), api(`/scans/${id}/dynamic/sessions`),
+    api(`/scans/${id}/vulnerabilities`).catch(() => []),   // only feeds the plan; a scan without findings still launches
+    api('/dynamic/agents').catch(() => []),                // only explains a missing device
+    api(`/scans/${id}/dynamic/history`).catch(() => null),  // the Verdicts card; left out when it fails
+    api('/dynamic/runners').catch(() => [])]);             // the Frida client pool path in a fix message
   dynView.probes = probes;
+  dynLaunch.runners = runnerList;
+  dynLaunch.package = detail.bundle_id || '';
+  dynLaunch.openRules = new Set(findings.filter(f => !['false_positive', 'fixed'].includes(f.status || 'open'))
+    .map(f => dynBaseRule(f.rule_id)));
+  dynLaunch.titles = new Map(findings.map(f => [dynBaseRule(f.rule_id), f.title]));
   const pre = dynView.prefill;  // set by "Verify dynamically" on a finding; used once
   dynView.prefill = null;
-  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre);
+  el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents, hist);
+  dynPlanUpdate(id);
   if (pre) {
     document.getElementById('dyn-launch')?.scrollIntoView({block: 'start'});
-    document.getElementById('dyn-device')?.focus();
+    document.querySelector('input[name="dyn-dev"]:checked, input[name="dyn-dev"]:not(:disabled)')?.focus();
   }
   if (dynView.sid) await dynOpenConsole(id, dynView.sid);
 }
 
-function dynHtml(id, devices, probes, sessions, detail, pre = null) {
-  const deviceOpts = devices.length
-    ? devices.map(d => `<option value="${escAttr(d.device_id)}"${d.busy_session_id ? ' disabled' : ''}>${esc(d.label)} (${esc(d.runner_label)})${d.busy_session_id ? ' · busy' : ''}</option>`).join('')
-    : '';
-  const probeRows = probes.map(p => `
-    <label class="dyn-probe">
-      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${!pre || pre.probes.includes(p.id) ? 'checked' : ''} onchange="dynFormCheck('${id}')">
-      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
-      <span class="muted"> · ${esc(p.intrusiveness)} · ${esc(p.phase)}</span></span>
+// Session launcher state for the scan on screen: its package and the rules of its open findings (for the plan).
+const dynLaunch = {package: '', openRules: new Set(), titles: new Map()};
+const DYN_PRESETS = [
+  ['findings', 'From static findings', "Picks the probes that can verify this scan's open findings."],
+  ['all', 'All probes', 'Every probe in the catalog.'],
+  ['custom', 'Custom', 'Your own choice in the list below.'],
+];
+// Guided: a checklist in the console, one step per rule. A rule counts as covered only when its step is ticked AND a
+// probe covering it emitted an event; only then can a quiet probe give NOT_REPRODUCED (ADR-013).
+const DYN_MODES = [
+  ['manual', 'Manual', 'Use the app freely. Silence stays inconclusive; nothing is reported as not reproduced.'],
+  ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. A rule can be reported as not reproduced only when its step is ticked, its probe recorded an event and the session ran long enough. That is still not proof of safety.'],
+];
+function dynPresetProbes(key, probes) {
+  // A bypass probe disables a security control, so it is never auto-selected: the tester ticks it by hand and
+  // confirms it at Review. Neither preset includes it.
+  const auto = probes.filter(p => p.intrusiveness !== 'bypass');
+  if (key === 'findings') return auto.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
+  if (key === 'all') return auto.map(p => p.id);
+  return null;   // custom: keep what is ticked
+}
+
+function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null) {
+  dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
+  const firstReady = (devices.find(d => !d.busy_session_id && !dynFridaBlock(d)) || devices.find(d => !d.busy_session_id))?.device_id;
+  const fridaNote = d => ({available: ' · Frida client ready', installable: ' · Frida client installs on first session',
+    missing: ' · no Frida client', no_server: ' · no frida-server'})[d.frida_client_status] || '';
+  const deviceCards = devices.map(d => `
+    <label class="dynl-card${d.busy_session_id ? ' is-off' : ''}">
+      <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === firstReady ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
+      <span><strong>${esc(d.label)}</strong> <span class="badge badge-queued">${esc(d.platform)}</span>
+        <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')}${d.agent_version ? ' · Malimite Agent ' + esc(d.agent_version) : ''}${esc(fridaNote(d))} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
     </label>`).join('');
+  const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
+  const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
+  const presetCards = DYN_PRESETS.map(([k, label, desc]) => `
+    <label class="dynl-card">
+      <input type="radio" name="dyn-preset" value="${k}" ${k === preset ? 'checked' : ''} onchange="dynPreset('${id}', this.value)">
+      <span><strong>${esc(label)}</strong>${k === 'findings' ? ' <span class="badge badge-queued">Recommended</span>' : ''}
+        <span class="dynl-sub">${esc(desc)}</span></span>
+    </label>`).join('');
+  const probeRows = probes.map(p => {
+    const open = p.rules.filter(r => dynLaunch.openRules.has(r)).length;
+    return `
+    <label class="dyn-probe">
+      <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${ticked.has(p.id) ? 'checked' : ''} onchange="dynProbeToggled('${id}')">
+      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
+      <span class="muted"> · ${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness${open ? ` · verifies ${open} open finding rule${open === 1 ? '' : 's'}` : ''}</span></span>
+    </label>`;
+  }).join('');
   const sessionRows = sessions.length
     ? sessions.map(s => `
       <tr class="dyn-row${s.session_id === dynView.sid ? ' sel' : ''}" data-sid="${escAttr(s.session_id)}" onclick="dynOpen('${id}','${s.session_id}')">
@@ -4246,101 +4579,375 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null) {
         <td class="muted">${esc(dynTime(s.created_at ? s.created_at * 1000 : 0))}</td>
       </tr>`).join('')
     : '<tr><td colspan="6" class="muted">No sessions yet.</td></tr>';
-  const noRunner = !devices.length ? `
+  const bridged = agents.filter(a => a.bridge);
+  const noRunner = !devices.length && agents.length ? `
+    <div class="alert alert-info">
+      No device is connected, but ${agents.length === 1 ? 'a device is' : `${agents.length} devices are`} paired with Malimite Agent.
+      ${bridged.length
+        ? 'The agent is connected, but this server\'s bridge runner is not. Check <span class="mono">agent-bridge.log</span> next to the scan directory.'
+        : 'Sessions through the agent need two things: <strong>Sessions from this server</strong> switched on in the app, and <span class="mono">DYNAMIC_AGENT_BRIDGE=1</span> in web/.env on this server (then restart it).'}
+      Or start a runner on the machine that has the device.
+      <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
+      <div id="dyn-token"></div>
+    </div>` : !devices.length ? `
     <div class="alert alert-info">
       No device is connected. Start a runner on the machine that has the device. The runner connects out to this server.
       <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
       <div id="dyn-token"></div>
     </div>` : '';
   return `
-    <div class="dyn-stack">
-      <div class="card">
-        <h3>Devices</h3>
-        ${noRunner}
-        ${devices.length ? `<div class="muted">${devices.length} device(s) connected. Package: <span class="mono">${esc(detail.bundle_id || '')}</span></div>` : ''}
-      </div>
+    <div class="dyn-stack" id="dyn-stack">
+      <div class="dynl">
       <div class="card" id="dyn-launch">
-        <h3>Start a session</h3>
-        ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .5rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
-        <p class="muted" style="margin:.25rem 0 .75rem">Runs the app on the device with passive probes. Probes observe, they do not change behavior. Nothing is sent to the app's network or changed on the device beyond installing this APK.</p>
-        <div class="field"><label>Device</label>
-          <select id="dyn-device" onchange="dynFormCheck('${id}')" ${devices.length ? '' : 'disabled'}>
-            <option value="">${devices.length ? 'Choose a device' : 'No device connected'}</option>${deviceOpts}
-          </select></div>
-        <div class="field"><label>Probes</label><div class="dyn-probes">${probeRows}</div></div>
-        <div class="field"><label>Network</label>
-          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynFormCheck('${id}')">
-            <span><strong>Capture HTTP(S) traffic</strong><span class="muted"> through a local proxy. This routes <em>all</em> traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.</span></span></label>
-          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled>
+        <h3>New dynamic session</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem">Run <span class="mono">${esc(detail.bundle_id || '')}</span> on a device, load probes, and verify static findings against real behavior. Probes observe; the app gets real answers.</p>
+        ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .75rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
+        <fieldset class="dynl-step"><legend><span class="dynl-n">1</span> Device</legend>
+          ${devices.length ? `<div class="dynl-cards">${deviceCards}</div>` : noRunner}
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probes</legend>
+          <div class="dynl-cards">${presetCards}</div>
+          <div class="dyn-probes" style="margin-top:.75rem">${probeRows}</div>
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Capture</legend>
+          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynPlanUpdate('${id}')">
+            <span><strong>Capture HTTP(S) traffic</strong><span class="muted" id="dyn-traffic-scope"></span></span></label>
+          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-tunnel" disabled onchange="dynPlanUpdate('${id}')">
+            <span>Capture all of the app's traffic <span class="muted" id="dyn-tunnel-why"></span></span></label>
+          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')">
             <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
-        </div>
-        <label class="dyn-consent">
-          <input type="checkbox" id="dyn-consent" onchange="dynFormCheck('${id}')">
-          <span>I am authorized to test this app on this device. I understand the session installs the APK and records runtime behavior, and that events are stored for this scan. If traffic capture is on, I understand all of the device's HTTP(S) traffic goes through the proxy until the session ends.</span>
-        </label>
-        <div style="margin-top:.75rem"><button type="button" class="btn btn-primary" id="dyn-start" disabled onclick="dynStart('${id}')">Start session</button></div>
-        <div id="dyn-msg"></div>
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">4</span> Mode</legend>
+          <div class="dynl-cards">${DYN_MODES.map(([k, label, desc]) => `
+            <label class="dynl-card">
+              <input type="radio" name="dyn-mode" value="${k}" ${k === 'manual' ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
+              <span><strong>${esc(label)}</strong><span class="dynl-sub">${esc(desc)}</span></span>
+            </label>`).join('')}</div>
+        </fieldset>
       </div>
-      <div class="card">
+      <aside class="card dynl-plan" id="dyn-plan" aria-live="polite"></aside>
+      </div>
+      <div class="card dyn-sessions">
         <h3>Sessions</h3>
         <div class="dyn-table-wrap"><table class="dyn-table">
           <thead><tr><th>State</th><th>Session</th><th>Device</th><th>Probes</th><th>Events</th><th>Created</th></tr></thead>
           <tbody>${sessionRows}</tbody></table></div>
       </div>
+      ${dynVerdictsCard(id, hist)}
       ${dynView.sid ? dynConsoleShell(id) : ''}
     </div>`;
 }
 
+// The live console (mockup screen 3). While the open session is live the Dynamic tab is in focus mode: the
+// launcher and the sessions table are hidden so the console gets the room. Verdicts are not guessed while
+// recording; the findings panel shows activity and gets the real verdicts at Finalize.
 function dynConsoleShell(id) {
   return `
+    <div class="dyn-focus-bar">Focus mode · session <span class="mono" id="dyn-focus-sid"></span> is live
+      <button type="button" class="btn-link" onclick="dynFocusOff()">Show the launcher and sessions</button></div>
     <div class="card" id="dyn-console">
-      <div class="dyn-console-head">
-        <h3 style="margin:0">Live console</h3>
+      <div class="dyn-strip">
+        <span class="dyn-rec" id="dyn-rec" hidden></span>
+        <span class="dyn-icpt" id="dyn-icpt" hidden></span>
+        <span class="dyn-chip" id="dyn-frida" role="status" hidden></span>
         <span id="dyn-state"></span>
         <span class="muted mono" id="dyn-sid"></span>
+        <span id="dyn-chips" style="display:contents"></span>
+      </div>
+      <div class="dyn-console-head">
+        <h3 style="margin:0">Live console</h3>
         <span class="dyn-spacer"></span>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause</button>
         <button type="button" class="btn btn-ghost btn-sm" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-stop" onclick="dynControl('${id}','stop')">Stop</button>
+        <button type="button" class="btn btn-danger-solid btn-sm" id="dyn-stop" onclick="dynStopDetach('${id}')" aria-keyshortcuts="Alt+Shift+X"
+          title="Stop the session and detach. Alt+Shift+X stops at once, without asking.">Stop &amp; detach<kbd class="dyn-kbd">Alt+Shift+X</kbd></button>
         <button type="button" class="btn btn-primary btn-sm" id="dyn-finalize" onclick="dynFinalize('${id}')" title="Compute verdicts for this finished session, update the findings and refresh the report">Finalize</button>
       </div>
       <div id="dyn-error"></div>
-      <div class="dyn-views" role="group" aria-label="Console view">
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-events" aria-pressed="${dynView.view === 'events'}" onclick="dynSetView('${id}','events')">Events</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-traffic" aria-pressed="${dynView.view === 'traffic'}" onclick="dynSetView('${id}','traffic')">Traffic</button>
-      </div>
-      <div id="dyn-pane-events" ${dynView.view === 'events' ? '' : 'hidden'}>
-        <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
-        <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
-      </div>
-      <div id="dyn-pane-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
-        <div class="dyn-filter"><input type="search" id="dyn-flow-q" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
-        <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
-        <div id="dyn-flow-detail"></div>
-        <div id="dyn-net"></div>
+      <div class="dynlc">
+        <aside class="dynlc-side" aria-label="Probes in this session"><h4>Probes</h4><div id="dyn-side-probes"></div></aside>
+        <div style="min-width:0">
+          <div class="dyn-views" role="group" aria-label="Console view">
+            <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-events" aria-pressed="${dynView.view === 'events'}" onclick="dynSetView('${id}','events')">Events</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="dyn-view-traffic" aria-pressed="${dynView.view === 'traffic'}" onclick="dynSetView('${id}','traffic')">Traffic</button>
+          </div>
+          <div id="dyn-pane-events" ${dynView.view === 'events' ? '' : 'hidden'}>
+            <div class="dyn-filter"><input type="search" id="dyn-filter" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
+            <div id="dyn-events" class="dyn-events" aria-live="polite"></div>
+          </div>
+          <div id="dyn-pane-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
+            <div class="dyn-filter"><input type="search" id="dyn-flow-q" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
+            <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
+            <div id="dyn-flow-detail"></div>
+            <div id="dyn-net"></div>
+          </div>
+        </div>
+        <aside class="dynlc-side" aria-label="Findings this session can verify"><h4>Findings this session can verify</h4><div id="dyn-side-rules"></div></aside>
       </div>
     </div>`;
 }
 
-function dynFormCheck(id) {
-  const btn = document.getElementById('dyn-start');
-  if (!btn) return;
-  const device = document.getElementById('dyn-device')?.value;
-  const consent = document.getElementById('dyn-consent')?.checked;
-  const probes = [...document.querySelectorAll('input[name="dyn-probe"]:checked')].length;
-  const sys = document.getElementById('dyn-sysca');
-  if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
-  btn.disabled = !(device && consent && probes);
+function dynFocusOff() {
+  dynView.focusOff = true;
+  document.getElementById('dyn-stack')?.classList.remove('is-focus');
 }
 
-async function dynStart(id) {
+// Device, package, mode and the consent record, from the session row.
+function dynConsoleHeader() {
+  const s = dynView.session, box = document.getElementById('dyn-chips');
+  if (!s || !box) return;
+  const c = s.consent || {};
+  const when = c.ts ? new Date(c.ts * 1000).toLocaleTimeString() : '';
+  box.innerHTML = [
+    s.device_label ? `<span class="dyn-chip" title="Device">${ico('cpu')} ${esc(s.device_label)}</span>` : '',
+    s.package ? `<span class="dyn-chip mono" title="Package">${esc(s.package)}</span>` : '',
+    `<span class="dyn-chip" title="Mode">${esc(s.mode || 'manual')}</span>`,
+    c.accepted ? `<span class="dyn-chip" title="Consent record">Consent: ${esc(c.actor || '')}${when ? ' · ' + esc(when) : ''}${c.scope_note ? ' · ' + esc(c.scope_note) : ''}</span>` : '',
+  ].join('');
+  const f = document.getElementById('dyn-focus-sid');
+  if (f) f.textContent = s.session_id.slice(0, 8);
+}
+
+// The REC chip: recording time since the session started running; PAUSED while paused; gone once it ends.
+function dynRec(state) {
+  const chip = document.getElementById('dyn-rec');
+  if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
+  if (!chip) return;
+  const live = state === 'running' || state === 'paused';
+  chip.hidden = !live;
+  if (!live) return;
+  chip.classList.toggle('is-paused', state === 'paused');
+  const start = (dynView.session?.started_at || Math.floor(Date.now() / 1000)) * 1000;
+  const tick = () => {
+    const s = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    const hms = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, '0')).join(':');
+    chip.textContent = `${state === 'paused' ? 'PAUSED' : 'RECORDING'} ${hms}`;
+  };
+  tick();
+  if (state === 'running') dynView.recTimer = setInterval(tick, 1000);
+}
+
+// The INTERCEPTING strip (mockup screen 3): shown, next to the REC chip, while the session is live AND it was
+// started with traffic capture. Like the REC chip it is hidden once the session ends and the proxy is reverted.
+function dynIntercept(state) {
+  const chip = document.getElementById('dyn-icpt');
+  if (!chip) return;
+  const live = state === 'running' || state === 'paused';
+  const on = live && !!dynView.session?.capture_traffic;
+  chip.hidden = !on;
+  if (on) chip.textContent = `INTERCEPTING HTTPS${state === 'paused' ? ' · PAUSED' : ''}`;
+}
+
+// Left: the session's probes with their event counts. Right: the rules they cover, with activity until
+// Finalize and the stored verdict after it.
+function dynRenderSide() {
+  const pBox = document.getElementById('dyn-side-probes'), rBox = document.getElementById('dyn-side-rules');
+  const s = dynView.session;
+  if (!s || (!pBox && !rBox)) return;
+  const catalog = new Map((dynView.probes || []).map(p => [p.id, p]));
+  const count = new Map();
+  for (const e of dynView.events) {
+    const pid = String(e.probe_id || '').split('@')[0];
+    if (pid) count.set(pid, (count.get(pid) || 0) + 1);
+  }
+  const probes = (s.probes || []).map(p => catalog.get(p.id) || {id: p.id, title: p.id, rules: [], intrusiveness: ''});
+  if (pBox) pBox.innerHTML = probes.map(p => `
+    <div class="dynlc-item"><span class="n" title="Events from this probe">${count.get(p.id) || 0}</span>${esc(p.title)}
+      <span class="dynlc-sub">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span></div>`).join('')
+    || '<p class="muted">No probe.</p>';
+  if (!rBox) return;
+  const rules = [...new Set(probes.flatMap(p => p.rules))].sort();
+  const guided = s.mode === 'guided', live = ['running', 'paused', 'stopping'].includes(dynView.state), ticks = s.checklist || {};
+  const note = (dynView.verdicts ? '' : '<p class="dynlc-sub" style="margin:0 0 .4rem">Verdicts are computed when you Finalize; until then this shows activity, not results.</p>')
+    + (guided ? `<p class="dynlc-sub" style="margin:0 0 .4rem">Guided checklist: tick a step after you exercised that feature. A rule counts as covered only when it is ticked <em>and</em> its probe recorded an event.${live ? '' : DYN_ACTIVE.includes(dynView.state) ? ' The checklist opens once the app is running under the probes.' : ' The session has ended, so the checklist is frozen.'}</p>` : '');
+  rBox.innerHTML = note + (rules.map(r => {
+    const title = dynLaunch.titles.get(r);
+    const v = dynView.verdicts?.get(r);
+    const by = probes.filter(p => p.rules.includes(r));
+    const n = by.reduce((a, p) => a + (count.get(p.id) || 0), 0);
+    const occ = v?.occurrences?.attributable ? ` <span class="dynlc-sub">Ran at ${v.occurrences.triggered} of ${v.occurrences.attributable} location${v.occurrences.attributable === 1 ? '' : 's'}</span>` : '';
+    const over = dynView.overrides?.get(r);
+    const status = (v ? dynVerdictChip(v.verdict) + occ
+      : `<span class="dynlc-sub">${n ? `Observing · ${n} event${n === 1 ? '' : 's'} from ${by.map(p => esc(p.title)).join(', ')}` : 'No events yet'}</span>`)
+      + (over ? `<span class="dynlc-sub">Overridden: <strong>${esc(dynVerdictName(over))}</strong></span>` : '');
+    const step = guided ? `<label class="dyn-opt" style="margin-top:.3rem;font-size:.8rem"><input type="checkbox" data-rule="${escAttr(r)}"
+        ${ticks[r] ? 'checked' : ''} ${live && !dynView.tickPending.has(r) ? '' : 'disabled'} onchange="dynTick(this)"><span>Exercise the feature behind ${esc(title || r)}${ticks[r] && !n ? ' <span class="dynlc-sub">Ticked, but no probe event yet: not covered.</span>' : ''}</span></label>` : '';
+    return `<div class="dynlc-item"><span class="mono" style="font-size:.74rem">${esc(r)}</span>
+      <span class="dynlc-sub">${title ? esc(title) : 'No static finding in this scan'}</span>${status}${step}</div>`;
+  }).join('') || '<p class="muted">These probes verify no rule; their events are observations.</p>');
+}
+
+// Guided checklist: the tick is stored with the session; the server refuses it once the session has ended.
+// The box stays disabled while its request is in flight, and the PUT's checklist is the one kept: a session row
+// fetched meanwhile (dynOpenConsole) does not overwrite it.
+async function dynTick(box) {
+  const id = dynView.scanId, sid = dynView.sid, rule = box.dataset.rule, done = box.checked, s = dynView.session;
+  if (!s || dynView.tickPending.has(rule)) return;
+  const before = {...(s.checklist || {})};
+  s.checklist = {...before};
+  if (done) s.checklist[rule] = Math.floor(Date.now() / 1000); else delete s.checklist[rule];
+  dynView.tickPending.add(rule);
+  dynView.tickGen++;
+  try {
+    dynRenderSide();
+    const row = await api(`/scans/${id}/dynamic/sessions/${sid}/checklist/${encodeURIComponent(rule)}`,
+      {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({done})});
+    if (dynView.session?.session_id === sid) dynView.session.checklist = row.checklist || {};
+  } catch (e) {
+    if (dynView.session?.session_id === sid) dynView.session.checklist = before;
+    const err = document.getElementById('dyn-error');
+    if (err) err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  } finally {
+    dynView.tickPending.delete(rule);
+    dynRenderSide();
+  }
+}
+
+// Stop & detach asks first; Alt+Shift+X is the kill switch and does not.
+async function dynStopDetach(id, ask = true) {
+  if (!dynView.sid || !DYN_ACTIVE.includes(dynView.state)) return;
+  if (ask && !await uiDialog({
+    title: 'Stop and detach?', danger: true, confirmLabel: 'Stop & detach', icon: 'stop',
+    message: 'The probes are unloaded and the app is detached. If traffic was captured, the device proxy and the CA are removed. Events recorded so far are kept.',
+  })) return;
+  await dynControl(id, 'stop');
+}
+document.addEventListener('keydown', ev => {
+  if (ev.altKey && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && ev.code === 'KeyX' && document.getElementById('dyn-console')
+      && dynView.sid && DYN_ACTIVE.includes(dynView.state)) {
+    ev.preventDefault();
+    dynStopDetach(dynView.scanId, false);
+  }
+});
+
+function dynChosen() {
+  const dev = document.querySelector('input[name="dyn-dev"]:checked');
+  const ids = new Set([...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => i.value));
+  return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
+          probes: (dynView.probes || []).filter(p => ids.has(p.id)),
+          traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked,
+          tunnel: !!document.getElementById('dyn-tunnel')?.checked,
+          agent: dev ? (dynLaunch.devices?.get(dev.value) || {}) : {},
+          mode: document.querySelector('input[name="dyn-mode"]:checked')?.value === 'guided' ? 'guided' : 'manual'};
+}
+
+function dynPreset(id, key) {
+  const want = dynPresetProbes(key, dynView.probes || []);
+  if (want) document.querySelectorAll('input[name="dyn-probe"]').forEach(i => { i.checked = want.includes(i.value); });
+  dynPlanUpdate(id);
+}
+
+function dynProbeToggled(id) {   // a hand-picked list is a custom plan
+  const custom = document.querySelector('input[name="dyn-preset"][value="custom"]');
+  if (custom) custom.checked = true;
+  dynPlanUpdate(id);
+}
+
+// A device offered by the server's own bridge runner: Malimite Agent captures with a root redirect, not its VPN.
+function dynIsBridge(dev) { return dev?.runner_label === 'Malimite Agent bridge'; }
+
+function dynPlanUpdate(id) {
+  const plan = document.getElementById('dyn-plan');
+  if (!plan) return;
+  // Malimite Agent on the chosen device routes only this app, and can tunnel apps that ignore the system proxy.
+  const devNow = dynLaunch.devices?.get(document.querySelector('input[name="dyn-dev"]:checked')?.value) || {};
+  const sys = document.getElementById('dyn-sysca');
+  if (sys) {
+    const was = sys.disabled;
+    sys.disabled = !document.getElementById('dyn-traffic')?.checked;
+    if (sys.disabled) sys.checked = false;
+    // A bridge phone needs root for capture anyway, and without a system CA no HTTPS is readable: on by default.
+    else if (was && dynIsBridge(devNow)) sys.checked = true;
+  }
+  const canTunnel = (devNow.agent_modes || []).includes('tunnel');
+  const tun = document.getElementById('dyn-tunnel');
+  if (tun) {
+    tun.disabled = !canTunnel || !document.getElementById('dyn-traffic')?.checked;
+    if (tun.disabled) tun.checked = false;
+    document.getElementById('dyn-tunnel-why').textContent = canTunnel
+      ? '(Malimite Agent packet tunnel: also apps that ignore the proxy setting, such as Flutter apps)'
+      : devNow.agent_version ? '(needs Malimite Agent 0.2.0 or later on this device)' : '(needs Malimite Agent on this device)';
+  }
+  const scope = document.getElementById('dyn-traffic-scope');
+  if (scope) scope.textContent = dynIsBridge(devNow)
+    ? ' through the server\'s proxy. Malimite Agent redirects only this app\'s connections with root; other apps and any VPN on the phone are left alone. Secrets are masked before they are stored. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
+    : devNow.agent_version
+    ? ' through a local proxy. Malimite Agent routes only this app; the rest of the device keeps its network. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
+    : ' through a local proxy. Without Malimite Agent this routes all traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.';
+  const c = dynChosen(), open = dynLaunch.openRules;
+  const covered = new Set(c.probes.flatMap(p => p.rules).filter(r => open.has(r)));
+  const rank = {passive: 0, active: 1, bypass: 2};
+  const maxIntr = c.probes.reduce((m, p) => (rank[p.intrusiveness] > rank[m] ? p.intrusiveness : m), 'passive');
+  const preset = document.querySelector('input[name="dyn-preset"]:checked')?.value;
+  const pct = open.size ? Math.round(100 * covered.size / open.size) : 0;
+  const fridaBlock = c.dev ? dynFridaBlock(devNow, dynLaunch.runners) : '';
+  plan.innerHTML = `
+    <h3 style="margin:0">Session plan</h3>
+    <dl class="dynl-dl">
+      <dt>App</dt><dd class="mono">${esc(dynLaunch.package)}</dd>
+      <dt>Device</dt><dd>${c.dev ? esc(c.devName) : '<span class="muted">none</span>'}</dd>
+      <dt>Preset</dt><dd>${esc((DYN_PRESETS.find(x => x[0] === preset) || [])[1] || '')}</dd>
+      <dt>Probes</dt><dd>${c.probes.length}</dd>
+      <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
+      <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
+        c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
+      <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
+    </dl>
+    <div class="dynl-k">Static findings this plan can verify</div>
+    <div class="dynl-bar" role="img" aria-label="${covered.size} of ${open.size} open rules"><span style="width:${pct}%"></span></div>
+    <div class="dynl-sub">${open.size
+      ? `${covered.size} of ${open.size} open rule${open.size === 1 ? '' : 's'} can be verified.${open.size > covered.size ? ` The other ${open.size - covered.size} have no matching probe.` : ''}`
+      : 'This scan has no open findings.'}</div>
+    ${fridaBlock ? `<div class="alert ${devNow.frida_client_status === 'no_server' ? 'alert-error' : 'alert-warn'}" id="dyn-frida-block" role="alert" style="margin-top:.9rem;font-size:.82rem">
+        ${esc(fridaBlock)}${devNow.frida_client_status === 'no_server' ? dynFridaFixHtml(devNow) : ''}</div>`
+      : devNow.frida_client_status === 'installable' ? `<div class="alert alert-info" id="dyn-frida-install" style="margin-top:.9rem;font-size:.82rem">Frida client ${esc(devNow.frida_client || devNow.frida_server || '')} will be installed first (~1 min).</div>` : ''}
+    <button type="button" class="btn btn-primary" id="dyn-start" style="width:100%;margin-top:.9rem" ${c.dev && c.probes.length && !fridaBlock ? '' : 'disabled'} onclick="dynReview('${id}')">${ico('play')} Review &amp; start…</button>
+    <div class="dynl-sub" style="margin-top:.4rem">You confirm authorization on the next step. Nothing runs on the device before that.</div>
+    <div id="dyn-msg"></div>`;
+  dynFridaQrFill(plan);
+}
+
+// The consent step: says exactly what will happen, and Start stays disabled until every box is ticked.
+async function dynReview(id) {
+  const c = dynChosen();
+  if (!c.dev || !c.probes.length || dynFridaBlock(c.agent)) return;
+  const pkg = dynLaunch.package;
+  const intrusive = c.probes.filter(p => p.intrusiveness !== 'passive');
+  const items = [
+    `Install and launch <strong class="mono">${esc(pkg)}</strong> on <strong>${esc(c.devName)}</strong>.`,
+    `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
+    c.traffic && dynIsBridge(c.agent) ? `Redirect all of <strong class="mono">${esc(pkg)}</strong>'s TCP connections to the server's proxy with Malimite Agent (root) until the session ends${c.sysca ? ', with the proxy CA mounted as a system CA' : ''}. Other apps and any VPN on the phone are left alone. Secrets are masked before they are stored.` : '',
+    c.traffic && c.agent.agent_version && !dynIsBridge(c.agent) ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
+    c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
+    `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
+    c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
+  ].filter(Boolean);
+  const bypass = c.probes.filter(p => p.intrusiveness === 'bypass');
+  const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
+  if (intrusive.length) checks.push(`<strong>I understand ${intrusive.length === 1 ? 'one probe changes' : intrusive.length + ' probes change'} app behavior</strong> (${intrusive.map(p => esc(p.title)).join(', ')}). It can trigger fraud or RASP alerts and change what the app does.`);
+  // Second confirmation for a bypass probe (the first is the consent gate itself): its own required check, which
+  // the API records in the consent and the runner re-checks before loading the probe.
+  if (bypass.length) checks.push(`<strong>I confirm the bypass probe${bypass.length === 1 ? '' : 's'}</strong> (${bypass.map(p => esc(p.title)).join(', ')}) will <strong>disable certificate pinning</strong> so this app's TLS traffic can be captured. This is a deliberate security bypass.`);
+  const note = await uiDialog({
+    title: 'Confirm you are authorized to test this app', icon: 'shield', confirmLabel: 'Start session', wide: true,
+    html: `<p style="margin:0">If you continue, Malimite will:</p><ul class="ui-dlg-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>`,
+    checks, input: {label: 'Engagement or ticket reference (optional)', placeholder: 'e.g. ENG-2291', allowEmpty: true},
+  });
+  if (note === null) return;   // cancelled
+  await dynStart(id, note);
+}
+
+async function dynStart(id, scopeNote = '') {
   const msg = document.getElementById('dyn-msg');
+  const c = dynChosen();
   const body = {
-    device_id: document.getElementById('dyn-device').value,
-    probes: [...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => ({id: i.value})),
-    options: {capture_traffic: !!document.getElementById('dyn-traffic')?.checked,
-              system_ca: !!document.getElementById('dyn-sysca')?.checked},
-    consent: {accepted: true, statement_version: '2026-11', scope_note: ''},
+    device_id: c.dev?.value,
+    mode: c.mode,
+    probes: c.probes.map(p => ({id: p.id})),
+    options: {capture_traffic: c.traffic, system_ca: c.sysca,
+      ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
+    consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
+    ...(c.probes.some(p => p.intrusiveness === 'bypass') ? {confirm_bypass: true} : {}),
   };
   try {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -4362,7 +4969,9 @@ async function dynControl(id, op) {
   if (!dynView.sid) return;
   try {
     const s = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/${op}`, {method: 'POST'});
-    dynSetState(s.state, s.error);
+    // The stream can deliver the end state (done after stop) before this reply, which still says "stopping".
+    // A finished session is final: a late reply never moves it back.
+    if (!['done', 'error', 'aborted'].includes(dynView.state)) dynSetState(s.state, s.error);
   } catch (e) {
     document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
@@ -4374,8 +4983,10 @@ async function dynFinalize(id) {
   if (btn) btn.disabled = true;
   try {
     const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/finalize`, {method: 'POST'});
+    dynView.verdicts = new Map((r.verdicts || []).map(v => [v.rule_id, v]));
+    dynRenderSide();
     const c = r.verdict_counts || {}, n = r.network_findings || {};
-    box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>`;
+    box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.REFUTED || 0)} refuted, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>${r.report_warning ? `<div class="alert alert-warn" style="margin-top:.5rem">${esc(r.report_warning)}</div>` : ''}`;
     dynNetLoad(id);
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
@@ -4388,11 +4999,444 @@ async function dynNewToken() {
   const box = document.getElementById('dyn-token');
   try {
     const t = await api('/dynamic/runners/token', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({label: 'runner'})});
-    const cmd = `MALIMITE_RUNNER_TOKEN=${t.token} MALIMITE_WEB_URL=${location.origin} MALIMITE_FRIDA_SERVER=/path/to/frida-server malimite-runner`;
-    box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now.</p><pre class="dyn-pre">${esc(cmd)}</pre>`;
+    // The API key is never put in the command: only its variable name, for the user to fill in.
+    const cmd = `MALIMITE_WEB_URL=${location.origin} MALIMITE_RUNNER_TOKEN=${t.token} MALIMITE_FRIDA_SERVER=/path/to/frida-servers`
+      + (apiKey() ? ' MALIMITE_API_KEY=YOUR_API_KEY' : '') + ' malimite-runner';
+    box.innerHTML = `<p class="muted" style="margin:.5rem 0">Shown once. Copy it now and run it on the machine that has the device
+      (after <span class="mono">pip install './runner[android]'</span>).</p><pre class="dyn-pre" id="dyn-token-cmd">${esc(cmd)}</pre>
+      <p class="muted" style="margin:.35rem 0 0;font-size:.8rem">MALIMITE_FRIDA_SERVER is one frida-server binary, or a directory of release files
+      named <span class="mono">frida-server-&lt;version&gt;-android-&lt;arch&gt;</span>; the runner picks the one matching the device ABI.
+      Each session uses a Frida client that matches the device's frida-server, from the pool in <span class="mono">~/.cache/malimite/frida-clients</span>
+      (MALIMITE_FRIDA_CLIENTS); a missing version is installed from PyPI on first use unless MALIMITE_FRIDA_AUTO_INSTALL=0.
+      ${apiKey() ? 'Replace YOUR_API_KEY with this server\'s API key. ' : ''}See docs/dynamic-analysis/RUNNER.md.</p>`;
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ── Global Dynamic page (#/dynamic/<sub>): devices and the probe catalog, shared by every scan.
+   Sessions belong to a scan and start from its Dynamic tab. Agents arrive with D4. */
+const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
+const DYNG_SUB_LS = 'malimite.dynSub';
+const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
+const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
+
+route('dynamic', async function(sub) {
+  render('<div class="page-wrap"><div class="loading"><div class="spinner"></div></div></div>');
+  if (!await loadDynamicStatus()) {
+    render(`<div class="page-wrap"><section class="panel"><div class="empty-state"><strong>Dynamic analysis is off</strong>
+      This server runs without DYNAMIC_ENABLED=true, so there are no devices or sessions.</div></section></div>`);
+    return;
+  }
+  let saved = null;
+  try { saved = localStorage.getItem(DYNG_SUB_LS); } catch (_) { /* optional */ }
+  const want = [sub, saved].find(k => DYNG_SUBS.some(([s]) => s === k)) || 'devices';
+  try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
+  let status, probes;
+  try {
+    [status, probes, status.agents] = await Promise.all([api('/dynamic/status'), api('/dynamic/probes'),
+      api('/dynamic/agents').catch(() => [])]);
+  }
+  catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
+  const counts = {devices: status.devices.length, probes: probes.length};
+  render(`<div class="page-wrap" id="dyng-page">
+    <div class="page-head">
+      <div class="page-head-main">
+        <div class="page-ico">${ico('crosshair')}</div>
+        <div><h1 class="page-title">Dynamic</h1>
+          <div class="page-sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; sessions run from a scan's Dynamic tab.</div></div>
+      </div>
+    </div>
+    <div class="seg" id="dyng-tabs" role="tablist" aria-label="Dynamic sections">${DYNG_SUBS.map(([k, label], i) =>
+      `<button type="button" role="tab" id="dyng-tab-${k}" data-dyngsub="${k}" aria-controls="dyng-view" aria-selected="${k === want}"
+         tabindex="${k === want ? 0 : -1}" class="${k === want ? 'active' : ''}" aria-keyshortcuts="${i + 1}" title="${label} (${i + 1})">${label}<span class="n">${counts[k]}</span></button>`).join('')}</div>
+    <div id="dyng-view" role="tabpanel" aria-labelledby="dyng-tab-${want}"></div>
+  </div>`);
+  document.getElementById('app').classList.add('main-wide');   // the device and probe tables need the width; render() resets it
+  const page = document.getElementById('dyng-page');
+  const go = k => { location.hash = '#/dynamic/' + k; };
+  page.querySelector('#dyng-tabs').addEventListener('click', ev => { const b = ev.target.closest('[data-dyngsub]'); if (b) go(b.dataset.dyngsub); });
+  page.querySelector('#dyng-tabs').addEventListener('keydown', ev => {   // roving tabindex: arrows/Home/End
+    const keys = DYNG_SUBS.map(s => s[0]), i = keys.indexOf(want);
+    const j = ev.key === 'ArrowRight' ? (i + 1) % keys.length : ev.key === 'ArrowLeft' ? (i + keys.length - 1) % keys.length
+      : ev.key === 'Home' ? 0 : ev.key === 'End' ? keys.length - 1 : -1;
+    if (j < 0 || j === i) return;
+    ev.preventDefault();
+    go(keys[j]);
+    requestAnimationFrame(() => document.getElementById('dyng-tab-' + keys[j])?.focus());
+  });
+  const view = page.querySelector('#dyng-view');
+  if (want === 'devices') dyngDevices(view, status); else dyngProbes(view, probes);
+});
+
+// 1, 2 … switch sub-views anywhere on the page, except while typing. Registered once; it acts only while the page is shown.
+document.addEventListener('keydown', ev => {
+  if (!document.getElementById('dyng-page') || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (/^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName) || ev.target.isContentEditable) return;
+  const k = /^[1-9]$/.test(ev.key) ? DYNG_SUBS[Number(ev.key) - 1]?.[0] : null;
+  if (!k || document.getElementById('dyng-tab-' + k)?.getAttribute('aria-selected') === 'true') return;
+  ev.preventDefault();
+  location.hash = '#/dynamic/' + k;
+});
+
+const dyngDevView = {sel: null, open: false};
+const DYNG_ROOT = new Map([['adb', 'adbd as root'], ['su', 'su (uid 0)'], ['adb-available', 'adb root available'], ['none', 'Not rooted']]);
+const dyngKnown = v => v != null && v !== '' && v !== 'unknown';
+const dyngVal = v => dyngKnown(v) ? esc(String(v)) : '<span class="muted">unknown</span>';
+
+/* Frida client pool (PROTOCOL.md section 4): the runner runs each session with a client matching the device's
+   frida-server, installed on first use when allowed. Only "missing" and "no_server" block a session. */
+const DYN_FRIDA_LINK = 'malimite://frida';
+const DYN_FRIDA_CHIP = {
+  available: ['badge-done', 'client ready', 'A matching Frida client is in the runner\'s pool.'],
+  installable: ['badge-queued', 'client will be installed on first session', 'The runner installs the matching Frida client from PyPI when a session starts (about a minute).'],
+  missing: ['badge-running', 'client missing', ''],
+  no_server: ['badge-error', 'no frida-server', ''],
+};
+function dynFridaPool(d, runners) {
+  const r = (runners || []).find(x => x.runner_id === d.runner_id);
+  return r?.frida_pool || '~/.cache/malimite/frida-clients';
+}
+// The frida-server flavor (Official, Florida, strongR…) is known only for a bridge phone, from its agent's status.
+function dynFridaFlavor(d, agents) {
+  if (!dynIsBridge(d)) return '';
+  const a = (agents || []).find(x => 'agent:' + x.agent_id === d.serial);
+  return a?.status?.frida?.source || '';
+}
+// The text that blocks Start, or '' when the device can run a session.
+function dynFridaBlock(d, runners) {
+  if (d.frida_client_status === 'missing') return `No Frida client ${d.frida_server || ''} for this device's frida-server, and automatic install is off. Turn on automatic install or add a venv under ${dynFridaPool(d, runners)}/${d.frida_server || '<version>'}.`;
+  if (d.frida_client_status === 'no_server') return 'This device has no frida-server. Install one with Malimite Agent on the phone (its Frida server screen), or start frida-server on the device yourself.';
+  return '';
+}
+// The no_server fix: a deep link to Malimite Agent's Frida server screen, a QR code of it, and for a phone on the
+// agent bridge a button that shows a notification on the phone. The QR is filled in by dynFridaQrFill.
+function dynFridaFixHtml(d) {
+  const agent = dynIsBridge(d) && String(d.serial || '').startsWith('agent:') ? d.serial.slice(6) : '';
+  return `<div class="dyn-frida-fix">
+    <div class="dyn-frida-qr" aria-hidden="true"></div>
+    <div>
+      <a class="btn btn-outline btn-sm" href="${DYN_FRIDA_LINK}">Open Malimite Agent's Frida screen</a>
+      <div class="muted" style="font-size:.78rem;margin-top:.3rem">The link works when this page is open on the phone. Or scan the code with the phone's camera.</div>
+      ${agent ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:.4rem" data-agent="${escAttr(agent)}" onclick="dynFridaPrompt(this, this.dataset.agent)">${ico('send')} Send prompt to phone</button><span class="muted dyn-frida-sent" role="status" style="font-size:.78rem;margin-left:.4rem"></span>` : ''}
+    </div>
+  </div>`;
+}
+let dynFridaQrSvg = null;
+async function dynFridaQrFill(root) {
+  const boxes = [...(root || document).querySelectorAll('.dyn-frida-qr')];
+  if (!boxes.length) return;
+  try { dynFridaQrSvg = dynFridaQrSvg || (await api('/dynamic/agents/frida-link')).qr_svg; }
+  catch (_) { boxes.forEach(b => b.remove()); return; }   // the link still works without the code
+  boxes.forEach(b => { b.innerHTML = dynFridaQrSvg; });   // server-built SVG of a fixed link
+}
+async function dynFridaPrompt(btn, agentId) {
+  const out = btn.nextElementSibling;
+  btn.disabled = true;
+  try {
+    const r = await api(`/dynamic/agents/${encodeURIComponent(agentId)}/frida-prompt`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    out.textContent = r?.throttled ? 'Not sent: the phone got a prompt less than a minute ago. Check its notifications.'
+      : 'Sent. Check the phone\'s notifications.';
+  } catch (e) {
+    out.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function dyngFridaCell(d, runners = [], agents = []) {
+  const chip = DYN_FRIDA_CHIP[d.frida_client_status];
+  if (chip) {
+    const flavor = dynFridaFlavor(d, agents);
+    const server = d.frida_client_status === 'no_server' ? '<span class="muted">none running</span>'
+      : dyngKnown(d.frida_server) ? `<span class="mono">${esc(d.frida_server)}</span>${flavor ? ' · ' + esc(flavor) : ''}` : dyngVal(null);
+    const why = chip[2] || dynFridaBlock(d, runners);
+    const fix = d.frida_client_status === 'missing'
+      ? `<div class="dyng-warn" style="font-size:.76rem;overflow-wrap:anywhere;margin-top:.2rem">Turn on automatic install or add a venv under <span class="mono">${esc(dynFridaPool(d, runners))}/${esc(d.frida_server || '')}</span></div>` : '';
+    return `${server}<div><span class="badge ${chip[0]}" title="${escAttr(why)}">${esc(chip[1])}</span></div>${fix}`;
+  }
+  if (!dyngKnown(d.frida_server)) return dyngVal(null);
+  if (d.frida_server === 'none') return '<span class="muted">not running</span>';
+  if (d.frida_match === true) return `${esc(d.frida_server)} <span class="muted">(matches)</span>`;
+  if (d.frida_match === false) return `<span class="dyng-warn">${esc(d.frida_server)} (runner ${esc(d.frida_client || '?')})</span>`;
+  return esc(d.frida_server);
+}
+
+// [state, title, detail]; state is 'ok', 'warn' or 'unk'. Only what the runner reported; nothing is inferred.
+function dyngPreflight(d, runners = []) {
+  if (d.adb_ok == null) return [['unk', 'No preflight info', 'This runner is older and does not report it. Update the runner.']];
+  const out = [];
+  if (d.adb_ok === true) out.push(['ok', 'adb reachable', `${d.serial || d.device_id} · Android ${dyngKnown(d.android_version) ? d.android_version : '?'} (SDK ${dyngKnown(d.sdk) ? d.sdk : '?'})`]);
+  else out.push(['warn', 'adb did not answer', 'getprop failed or timed out, so the other checks were skipped. Check adb devices on the runner machine.']);
+  if (d.root === 'adb' || d.root === 'su') out.push(['ok', 'Root: ' + DYNG_ROOT.get(d.root), 'Managed frida-server and system CA mode can work.']);
+  else if (d.root === 'adb-available') out.push(['ok', 'Root: adb root available', 'adbd is not root right now. A session in managed mode runs adb root first, which restarts adbd and drops existing adb forwards and reverses.']);
+  else if (d.root === 'none') out.push(['warn', 'Not rooted', 'Managed frida-server and system CA mode need root. Start frida-server yourself and set MALIMITE_FRIDA_PORT, or use a rootable emulator.']);
+  else out.push(['unk', 'Root: unknown', 'The root check did not finish.']);
+  const client = dyngKnown(d.frida_client) && d.frida_client !== 'none' ? d.frida_client : null;
+  const push = d.frida_server_binary ? `the runner starts ${d.frida_server_binary}.` : '';
+  const fs = d.frida_client_status;
+  if (d.frida_server_binary_error) out.push(['warn', 'No frida-server to start', d.frida_server_binary_error]);
+  // A runner with a Frida client pool reports frida_client_status; an older one only frida_client and frida_match.
+  if (fs === 'available') out.push(['ok', `frida-server ${d.frida_server}, Frida client ${client || d.frida_server} ready`, 'The runner uses this client from its pool for sessions on this device.']);
+  else if (fs === 'installable') out.push(['ok', `frida-server ${d.frida_server}, Frida client ${client || d.frida_server} not installed yet`, 'The runner installs it from PyPI when the first session starts (about a minute).']);
+  else if (fs === 'missing') out.push(['warn', `frida-server ${d.frida_server}: no matching Frida client`, dynFridaBlock(d, runners)]);
+  else if (fs === 'no_server') out.push(['warn', 'No frida-server on this device', dynFridaBlock(d, runners)]);
+  else if (d.frida_client === 'none') out.push(['warn', 'Runner has no frida module', 'Install it on the runner machine: pip install \'./runner[android]\'.']);
+  if (fs) { /* reported above */ }
+  else if (d.frida_match === true) out.push(['ok', `frida-server ${d.frida_server} running`, `Matches the runner (${client}).`]);
+  else if (d.frida_match === false) out.push(push ? ['ok', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions differ; ' + push]
+    : ['warn', `frida-server ${d.frida_server} running, runner has ${client}`, 'Versions must match exactly. Replace frida-server or change the runner\'s frida module.']);
+  else if (d.frida_server === 'none') out.push(push ? ['ok', 'frida-server not running yet', 'When a session starts, ' + push]
+    : ['warn', 'No frida-server running', 'Start frida-server on the device and forward its port (MALIMITE_FRIDA_PORT), or set MALIMITE_FRIDA_SERVER.']);
+  else if (dyngKnown(d.frida_server)) out.push(['unk', `frida-server ${d.frida_server} running`, 'The runner\'s frida version is unknown, so a match cannot be checked.']);
+  else out.push(['unk', 'frida-server: unknown', push ? 'When a session starts, ' + push : 'Reading the running version needs root.']);
+  if (d.agent_version) out.push(['ok', `Malimite Agent ${d.agent_version}`, (d.agent_modes || []).includes('tunnel')
+    ? 'Traffic capture routes only the app under test, and can tunnel apps that ignore the proxy setting.'
+    : 'Traffic capture routes only the app under test. Update the agent to 0.2.0 or later for tunnel mode.']);
+  else out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
+  if (dyngKnown(d.abi)) out.push(['ok', 'ABI ' + d.abi, 'frida-server and native code must be built for this ABI.']);
+  else out.push(['unk', 'ABI: unknown', '']);
+  return out;
+}
+
+function dyngPreflightHtml(d, runners = []) {
+  const icon = {ok: 'check', warn: 'alert', unk: 'info'};
+  const label = {ok: 'OK', warn: 'Warning', unk: 'Unknown'};
+  return `<h3 style="margin:0">Preflight · ${esc(d.label)}</h3>
+    ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:.6rem 0 0;font-size:.84rem">
+      <strong>Sessions cannot start on this device: it has no frida-server.</strong> Install one with Malimite Agent: its Frida
+      server screen downloads the right build for this phone and starts it. Without the agent, start frida-server on the device yourself.
+      ${dynFridaFixHtml(d)}</div>` : ''}
+    <ul class="dyng-pf" aria-label="Preflight checks for ${escAttr(d.label)}">${dyngPreflight(d, runners).map(([st, t, detail]) =>
+      `<li class="${st}" data-pf="${st}">${ico(icon[st])}<div><strong><span class="sr-only">${label[st]}: </span>${esc(t)}</strong>${detail ? `<div class="d">${esc(detail)}</div>` : ''}</div></li>`).join('')}</ul>
+    <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
+}
+
+// The agent's bridge socket (AGENT_BRIDGE.md): while it is up, the server's bridge runner offers the phone as a device.
+function dyngBridgeCell(b) {
+  if (!b) return '<span class="muted">Not connected</span>';
+  if (!b.sessions_enabled) return '<span class="dyng-warn">Connected (sessions off)</span>';
+  return `Connected (sessions on)${b.root ? '' : '<div class="dyng-warn">Root not granted</div>'}${b.runner ? '' : '<div class="muted">bridge runner not running</div>'}`;
+}
+
+// Malimite Agent (the malimite-android app). Paired agents report their VPN and CA state; a runner uses the agent
+// on the same device to route only the app under test to its proxy.
+function dyngAgentsHtml(agents) {
+  if (!agents.length) return '';
+  const ago = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
+    return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
+  const rows = agents.map(a => {
+    const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {}, fr = st.frida;
+    return `<tr>
+      <td><strong>${esc(d.model || 'Android device')}</strong><div class="muted mono">${esc(a.agent_id)}</div></td>
+      <td>${d.android ? `Android ${esc(d.android)}` : dyngVal(null)}<div class="muted">agent ${esc(st.agent_version || d.agent_version || '?')}</div></td>
+      <td>${vpn.active ? `On for <span class="mono">${esc(vpn.package || '')}</span><div class="muted">${vpn.mode === 'tunnel' ? 'all traffic (tunnel)' : 'HTTP via proxy setting'}</div>` : vpn.error ? `<span class="dyng-warn">${esc(vpn.error)}</span>` : 'Off'}${(st.modes || []).includes('tunnel') ? '' : '<div class="muted">no tunnel mode</div>'}</td>
+      <td>${fr ? `<span class="mono">${esc(fr.version)}</span>${fr.running ? ' · running' : ''}<div class="muted">${esc(fr.source || '')}${fr.port && fr.port !== 27042 ? ' · port ' + esc(String(fr.port)) : ''}</div>` : '<span class="muted">None yet</span>'}</td>
+      <td>${ca.trust ? `Trusted (${esc(ca.trust)})` : ca.present ? '<span class="dyng-warn">Received, not trusted</span>' : '<span class="muted">Not received yet</span>'}</td>
+      <td>${dyngBridgeCell(a.bridge)}</td>
+      <td>${esc(ago(a.last_seen))}</td>
+      <td><button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(a.agent_id)}')">Unpair</button></td>
+    </tr>`;
+  }).join('');
+  return `<h3 style="margin:1.25rem 0 0">Paired agents</h3>
+    <div class="dyn-table-wrap" style="margin-top:.5rem"><table class="dyn-table" id="dyng-agents">
+      <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>frida-server</th><th>Proxy CA</th><th>Sessions</th><th>Last seen</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
+}
+
+async function dynPairAgent() {
+  let p;
+  try {
+    p = await api('/dynamic/agents/pairing', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: [location.origin]})});
+  } catch (e) { uiAlert(e.message, 'Pairing failed'); return; }
+  const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const port = location.port || (location.protocol === 'https:' ? '443' : '80');
+  await uiDialog({title: 'Pair a device', icon: 'plug', alert: true, confirmLabel: 'Done', wide: true, html: `
+    <div class="dyn-pair">
+      <div class="dyn-pair-qr">${p.qr_svg}</div>
+      <ol class="dyn-pair-steps">
+        <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
+        ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
+          <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
+        <li>In Malimite Agent, tap <strong>Scan or paste QR code</strong> and point it at this code. The phone's own
+          camera works too: it opens a page with an <strong>Open in Malimite Agent</strong> button. Over USB:
+          <pre class="dyn-pre">adb shell am start -a android.intent.action.VIEW -d '${esc(p.link)}'</pre></li>
+        <li>Confirm the pairing in the app.</li>
+      </ol>
+    </div>
+    <p class="muted" style="font-size:.8rem;margin:.5rem 0 0">The code works once and expires in 10 minutes. The device then
+      reports its status here; a runner on the computer that has the device uses the agent to route only the app under
+      test to its proxy.</p>`});
+  router();
+}
+
+async function dynUnpairAgent(id) {
+  if (!await uiConfirm('The device stops reporting here. Pair it again with a new code to bring it back.',
+    {title: 'Unpair this device?', confirmLabel: 'Unpair', danger: true})) return;
+  try { await api(`/dynamic/agents/${encodeURIComponent(id)}`, {method: 'DELETE'}); router(); }
+  catch (e) { uiAlert(e.message, 'Unpair failed'); }
+}
+
+function dyngDevices(view, status) {
+  const ready = status.devices.filter(d => !d.busy_session_id).length;
+  const busy = status.devices.length - ready;
+  const connected = status.runners.filter(r => r.connected);
+  const st = dyngDevView;
+  if (!status.devices.some(d => d.device_id === st.sel)) st.sel = status.devices[0]?.device_id || null;
+  const rows = status.devices.map(d => `
+    <tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
+      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}</div></td>
+      <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
+      <td class="mono">${dyngVal(d.abi)}</td>
+      <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
+      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}</td>
+      <td>${esc(d.runner_label || '')}</td>
+      <td>${d.busy_session_id
+        ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
+        : '<span class="badge badge-done">Ready</span>'}</td>
+    </tr>`).join('');
+  const sel = status.devices.find(d => d.device_id === st.sel);
+  view.innerHTML = `
+    <div class="dyng-tiles">
+      <div class="dyng-tile"><div class="k">Runner</div>
+        <div class="v">${connected.length}<small> connected</small></div>
+        <div class="s">${connected.length ? esc(connected.map(r => r.label).join(', ')) : 'none: start one on the machine that has the device'}</div></div>
+      <div class="dyng-tile"><div class="k">Devices ready</div>
+        <div class="v">${ready}<small> of ${status.devices.length}</small></div>
+        <div class="s">${busy} busy</div></div>
+      <div class="dyng-tile"><div class="k">Active sessions</div>
+        <div class="v">${busy}</div>
+        <div class="s">one per device</div></div>
+    </div>
+    <div class="${sel ? 'dyng-split' : ''}">
+    <div class="card" style="min-width:0">
+      <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
+        <h3 style="margin:0">Devices</h3><span class="dyn-spacer" style="flex:1"></span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="router()">${ico('refresh')} Refresh</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="dynNewToken()">Create runner token</button>
+      </div>
+      <div id="dyn-token"></div>
+      ${status.devices.length ? `<div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table" id="dyng-devices">
+        <thead><tr><th>Device</th><th>Android</th><th>ABI</th><th>Root</th><th>frida-server</th><th>Runner</th><th>State</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>`
+        : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
+      <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
+      ${dyngAgentsHtml(status.agents || [])}
+    </div>
+    ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite" style="margin:0">
+      <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel, status.runners)}</aside>` : ''}
+    </div>`;
+  dynFridaQrFill(view);
+  const table = view.querySelector('#dyng-devices');
+  if (!table) return;
+  const pick = tr => {
+    if (!tr) return;
+    st.sel = tr.dataset.device;
+    st.open = true;
+    dyngDevices(view, status);
+    if (matchMedia('(max-width:900px)').matches) view.querySelector('#dyng-preflight .dyng-detail-x')?.focus();
+    else view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
+  };
+  const panel = view.querySelector('#dyng-preflight');
+  const close = () => {
+    st.open = false;
+    panel.classList.remove('open');
+    view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
+  };
+  panel?.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
+  panel?.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  table.addEventListener('click', ev => pick(ev.target.closest('tr[data-device]')));
+  table.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('tr[data-device]')); } });
+}
+
+function dyngProbes(view, probes) {
+  const opts = (key, all) => [...new Set(probes.map(p => p[key]))].sort()
+    .map(v => `<option value="${escAttr(v)}">${esc(v)}</option>`).join('');
+  view.innerHTML = `
+    <div class="dyng-split">
+      <div class="card">
+        <div class="toolbar">
+          <div class="search-ctl">${ico('search')}<input class="ctl" id="dyng-q" type="search" placeholder="Search name, id or rule id" aria-label="Search probes"></div>
+          <select class="ctl" id="dyng-platform" aria-label="Platform"><option value="">All platforms</option>${opts('platform')}</select>
+          <select class="ctl" id="dyng-phase" aria-label="Phase"><option value="">All phases</option>${opts('phase')}</select>
+          <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${opts('intrusiveness')}</select>
+          <span class="muted" id="dyng-count" role="status" aria-live="polite"></span>
+        </div>
+        <div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table">
+          <thead><tr><th>Probe</th><th>Phase</th><th>Platform</th><th>Intrusiveness</th><th>Rules</th></tr></thead>
+          <tbody id="dyng-rows"></tbody></table></div>
+      </div>
+      <aside class="card dyng-detail" id="dyng-detail" aria-live="polite"></aside>
+    </div>`;
+  const st = dyngProbeView;
+  for (const [id, key] of [['dyng-q', 'q'], ['dyng-platform', 'platform'], ['dyng-phase', 'phase'], ['dyng-intr', 'intr']]) {
+    const el = document.getElementById(id);
+    el.value = st[key];
+    el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { st[key] = el.value; dyngProbeRows(probes); });
+  }
+  const tbody = document.getElementById('dyng-rows');
+  const overlay = () => matchMedia('(max-width:900px)').matches;
+  const pick = tr => {
+    if (!tr) return;
+    st.sel = tr.dataset.probe;
+    st.open = true;
+    dyngProbeRows(probes);
+    if (overlay()) document.querySelector('#dyng-detail .dyng-detail-x')?.focus();
+  };
+  const detail = document.getElementById('dyng-detail');
+  const close = () => {
+    st.open = false;
+    detail.classList.remove('open');
+    document.querySelector(`#dyng-rows tr[data-probe="${CSS.escape(st.sel || '')}"]`)?.focus();
+  };
+  detail.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
+  detail.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  tbody.addEventListener('click', ev => pick(ev.target.closest('tr[data-probe]')));
+  tbody.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' || ev.key === ' ') { const tr = ev.target.closest('tr[data-probe]'); if (tr) { ev.preventDefault(); pick(tr); } }
+  });
+  dyngProbeRows(probes);
+}
+
+function dyngProbeRows(probes) {
+  const st = dyngProbeView, q = st.q.trim().toLowerCase();
+  const shown = probes.filter(p => (!st.platform || p.platform === st.platform) && (!st.phase || p.phase === st.phase)
+    && (!st.intr || p.intrusiveness === st.intr)
+    && (!q || [p.title, p.id, ...p.rules].some(s => String(s).toLowerCase().includes(q))));
+  if (!shown.some(p => p.id === st.sel)) st.sel = shown[0]?.id || null;
+  document.getElementById('dyng-count').textContent = `${shown.length} of ${probes.length} probes`;
+  document.getElementById('dyng-rows').innerHTML = shown.length ? shown.map(p => `
+    <tr class="dyng-row${p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${p.id === st.sel}">
+      <td><strong>${esc(p.title)}</strong><div class="muted mono">${esc(p.id)} · v${esc(p.version)}</div></td>
+      <td>${esc(p.phase)}</td>
+      <td>${esc(p.platform)}</td>
+      <td title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)}</td>
+      <td class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="muted">No probe matches.</td></tr>';
+  const p = probes.find(x => x.id === st.sel);
+  const detail = document.getElementById('dyng-detail');
+  detail.classList.toggle('open', !!(p && st.open));
+  detail.innerHTML = p ? `
+    <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button>
+    <h3 style="margin:0">${esc(p.title)}</h3>
+    <div style="margin-top:.4rem;display:flex;gap:.35rem;flex-wrap:wrap">
+      <span class="badge badge-queued" title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span>
+      <span class="badge badge-queued">${esc(p.phase)}</span><span class="badge badge-queued">${esc(p.platform)}</span>
+    </div>
+    <dl>
+      <dt>ID</dt><dd class="mono">${esc(p.id)}</dd>
+      <dt>Version</dt><dd>${esc(p.version)}</dd>
+      <dt>Verifies</dt><dd class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">No rule: its events are observations only</span>'}</dd>
+      ${p.assessment_controls.length ? `<dt>Controls</dt><dd class="dyng-rules">${p.assessment_controls.map(esc).join('<br>')}</dd>` : ''}
+      <dt>Emits</dt><dd class="dyng-rules">${p.emits.map(esc).join('<br>')}</dd>
+      ${Object.keys(p.params || {}).length ? `<dt>Parameters</dt><dd>${Object.entries(p.params).map(([k, v]) =>
+        `<span class="mono">${esc(k)}</span> <span class="muted">(${esc(v.type)}, default ${esc(String(v.default))})</span>`).join('<br>')}</dd>` : ''}
+      <dt>SHA-256</dt><dd class="mono" title="${escAttr(p.sha256)}">${esc(p.sha256.slice(0, 16))}…</dd>
+    </dl>
+    <p class="muted" style="font-size:.78rem;margin:0">Observe only. The script is pinned by this hash; the runner refuses a script that does not match it.</p>`
+    : '<p class="muted">No probe selected.</p>';
 }
 
 function dynSetFilter(v) {
@@ -4413,6 +5457,10 @@ function dynSetState(state, error) {
   const err = document.getElementById('dyn-error');
   if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
   const active = DYN_ACTIVE.includes(state);
+  if (dynView.session?.mode === 'guided') dynRenderSide();
+  dynRec(state);
+  dynIntercept(state);
+  document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
     const b = document.getElementById(sel);
@@ -4484,14 +5532,76 @@ async function dynFlowOpen(id, flowId) {
       `${k}: ${typeof v === 'object' ? `[masked, ${v.len} chars, sha256:${v.sha256_8}]` : v}`).join('\n');
     box.innerHTML = `
       <div class="card" style="margin-top:.5rem">
-        <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
+        <div class="dyn-flow-detail-head">
+          <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${id}','${escAttr(flowId)}')">◎ Mark as evidence</button>
+        </div>
         <div class="muted">Status ${esc(f.status == null ? '-' : f.status)}${f.cleartext ? ' · cleartext' : ''} · request ${esc(f.size_req ?? 0)} B · response ${esc(f.size_resp ?? 0)} B. Masked values are not recoverable here by design.</div>
+        <div id="dyn-flow-ev"></div>
         <div class="vuln-section-title">Request headers</div><pre class="dyn-pre">${esc(hdr(f.req_headers))}</pre>
         <div class="vuln-section-title">Response headers</div><pre class="dyn-pre">${esc(hdr(f.resp_headers))}</pre>
       </div>`;
+    dynFlowEvidence(id, flowId);
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+// The marks this flow already carries, with an Unmark button each. Marking a flow attaches it to a rule that has
+// a finding; the mark shows on that finding's Dynamic verification panel and never changes the verdict.
+async function dynEvidenceMap(id) {
+  if (dynView.evidence) return dynView.evidence;
+  const map = {};
+  try {
+    const byRule = (await api(`/scans/${id}/dynamic/evidence`)).by_rule || {};
+    for (const [rule, list] of Object.entries(byRule)) for (const e of list) (map[e.flow_id] ||= []).push({...e, rule_id: rule});
+  } catch (_) { /* older store: no evidence */ }
+  dynView.evidence = map;
+  return map;
+}
+
+async function dynFlowEvidence(id, flowId) {
+  const box = document.getElementById('dyn-flow-ev');
+  if (!box) return;
+  const marks = (await dynEvidenceMap(id))[flowId] || [];
+  box.innerHTML = marks.length ? `<div class="dyn-flow-ev">${marks.map(m =>
+    `<span class="dyn-ev-chip">◎ ${esc(m.rule_id)}${m.note ? ' · ' + esc(m.note) : ''}
+      <button type="button" class="btn-link" onclick="dynUnmarkEvidence('${id}','${escAttr(m.rule_id)}','${escAttr(flowId)}')">Unmark</button></span>`).join('')}</div>` : '';
+}
+
+async function dynMarkEvidence(id, flowId) {
+  const rules = [...dynLaunch.titles.entries()];
+  if (!rules.length) { await uiDialog({alert: true, icon: 'alert', title: 'No findings to attach to',
+    message: 'This scan has no findings, so there is no rule to attach this flow to as evidence.'}); return; }
+  const opts = rules.map(([r, t]) => `<option value="${escAttr(r)}">${esc(r)}${t ? ' — ' + esc(t) : ''}</option>`).join('');
+  const res = await uiDialog({
+    title: 'Mark flow as evidence', icon: 'info', confirmLabel: 'Mark as evidence', wide: true,
+    html: `<p style="margin:0 0 .5rem">Attach this flow to a rule that has a finding in this scan. It is recorded as evidence and shown on the finding; it does not change the verdict.</p>
+      <label class="ui-dlg-lbl" for="dyn-ev-rule">Rule</label>
+      <select class="ctl" id="dyn-ev-rule">${opts}</select>
+      <label class="ui-dlg-lbl" for="dyn-ev-note" style="margin-top:.5rem">Note (optional)</label>
+      <textarea class="ctl" id="dyn-ev-note" rows="2" placeholder="Why this flow is evidence for the rule"></textarea>`,
+    accept: ov => {
+      const rule = ov.querySelector('#dyn-ev-rule')?.value;
+      if (!rule) return 'Pick a rule.';
+      return {rule, note: (ov.querySelector('#dyn-ev-note')?.value || '').trim()};
+    },
+  });
+  if (!res) return;
+  try {
+    await api(`/scans/${id}/dynamic/evidence`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rule_id: res.rule, flow_id: flowId, session_id: dynView.sid, note: res.note})});
+    dynView.evidence = null;
+    dynFlowEvidence(id, flowId);
+  } catch (e) { await uiDialog({alert: true, icon: 'alert', title: 'Could not mark as evidence', message: e.message}); }
+}
+
+async function dynUnmarkEvidence(id, ruleId, flowId) {
+  try {
+    await api(`/scans/${id}/dynamic/evidence?rule_id=${encodeURIComponent(ruleId)}&flow_id=${encodeURIComponent(flowId)}`, {method: 'DELETE'});
+    dynView.evidence = null;
+    dynFlowEvidence(id, flowId);
+  } catch (e) { await uiDialog({alert: true, icon: 'alert', title: 'Could not unmark', message: e.message}); }
 }
 
 async function dynNetLoad(id) {
@@ -4517,7 +5627,20 @@ async function dynOpenConsole(id, sid) {
       if (page.length < 500) break;
     }
   }
+  const gen = dynView.tickGen;
   const row = await api(base);
+  // A tick sent while this row was on its way is newer than the row's checklist: keep the local one.
+  if ((dynView.tickPending.size || gen !== dynView.tickGen) && dynView.session?.session_id === row.session_id) {
+    row.checklist = dynView.session.checklist;
+  }
+  dynView.session = row;
+  dynView.verdicts = null;
+  dynView.overrides = null;
+  if (row.state === 'done' || row.state === 'error') {
+    try { dynView.verdicts = new Map((await api(`${base}/verdicts`)).map(v => [v.rule_id, v])); } catch (_) { /* none yet */ }
+    try { dynView.overrides = new Map((await api(`/scans/${id}/dynamic/overrides`)).map(o => [o.rule_id, o.verdict])); } catch (_) { /* none */ }
+  }
+  dynConsoleHeader();
   dynSetState(row.state, row.error);
   dynRenderEvents();
   if (dynView.view === 'traffic') dynFlowsStart(id);
@@ -4531,7 +5654,26 @@ function dynAdd(ev) {
   if (ev.seq > dynView.lastSeq) dynView.lastSeq = ev.seq;
 }
 
+// runner.frida_client: the runner installing or picking the session's Frida client (PROTOCOL.md section 4).
+function dynFridaEventText(d) {
+  const v = d?.version ? ' ' + d.version : '';
+  if (d?.state === 'installing') return `Installing Frida client${v} from PyPI…`;
+  if (d?.state === 'ready') return `Frida client${v} ready (${d.match === 'major' ? 'same major version as the frida-server' : 'exact match'})`;
+  if (d?.state === 'failed') return `Frida client${v} could not be installed${d.error ? ': ' + d.error : ''}`;
+  return `Frida client${v}: ${d?.state || 'unknown'}`;
+}
+
 function dynRenderEvents() {
+  dynRenderSide();
+  const fe = dynView.events.findLast(e => e.kind === 'runner.frida_client');
+  const fchip = document.getElementById('dyn-frida');
+  if (fchip) {
+    fchip.hidden = !fe;
+    if (fe) {
+      fchip.textContent = dynFridaEventText(fe.data);
+      fchip.style.color = fe.data?.state === 'failed' ? 'var(--red)' : fe.data?.state === 'ready' ? 'var(--green)' : '';
+    }
+  }
   const box = document.getElementById('dyn-events');
   if (!box) return;
   const f = dynView.filter.trim().toLowerCase();
@@ -4547,7 +5689,7 @@ function dynRenderEvents() {
         <span class="mono">${esc(e.kind)}</span>
         <span class="muted mono">${esc(e.probe_id || e.source)}</span>
         ${e.severity_hint ? sevBadge(e.severity_hint) : ''}
-        <span class="dyn-preview muted">${esc(JSON.stringify(e.data).slice(0, 140))}</span>
+        <span class="dyn-preview muted">${esc(e.kind === 'runner.frida_client' ? dynFridaEventText(e.data) : JSON.stringify(e.data).slice(0, 140))}</span>
       </div>
       <div class="dyn-detail">
         <pre class="dyn-pre">${esc(JSON.stringify(e.data, null, 2))}</pre>
@@ -5581,6 +6723,7 @@ function extractErrorReason(log) {
 }
 
 /* ── summary tab ── */
+let vulnPendingFrom = 'Decompiled';   // where vulnPendingQ came from, for the "opened from …" line
 let vulnPendingSev = null;   // severity to pre-filter the Vulnerabilities tab with (set from Summary)
 let vulnPendingQ = null;     // text to pre-fill its search box with (set from Decompiled: a resource's / class's findings)
 window.openVulnsAt = function(id, sev) { vulnPendingSev = sev || null; goTab(id, 'vulnerabilities'); };
@@ -6028,19 +7171,50 @@ function decClassSet(classes) {
   return s;
 }
 
+/* Where the palette can open: the Decompiled tab of a finished scan (code, strings, resources, plus the Dynamic
+   entries when the scan can run sessions), the global Dynamic page and a scan's Dynamic tab (Dynamic entries only). */
+function goCtx() {
+  if (decSt && document.getElementById('dec-root') && decSt.detail && decSt.detail.state === 'done')
+    return {id: decSt.id, dec: true, dyn: dynamicAvailable(decSt.detail)};
+  if (document.getElementById('dyng-page')) return {id: null, dec: false, dyn: true};
+  const tc = document.getElementById('tab-content'), parts = location.hash.split(/[/?]/);
+  if (sdLive && tc?.dataset.scan === sdLive.id && parts[1] === 'scan' && parts[3] === 'dynamic' && dynamicAvailable(sdLive.detail))
+    return {id: sdLive.id, dec: false, dyn: true};
+  return null;
+}
+// Run fn(el) once `sel` is on the page (a tab renders after an API call), for up to about 3 seconds.
+function goWhen(sel, fn, tries = 60) {
+  const el = document.querySelector(sel);
+  if (el) fn(el); else if (tries > 0) setTimeout(() => goWhen(sel, fn, tries - 1), 50);
+}
+// The scan's sessions and its findings with a dynamic verdict, fetched once per palette.
+function goDynLoad(g) {
+  if (!g.dyn || !g.id) { g.dynData = {st: 'ok', sessions: [], findings: []}; return; }
+  g.dynData = {st: 'load'};
+  Promise.all([api(`/scans/${g.id}/dynamic/sessions`), api(`/scans/${g.id}/vulnerabilities`)]).then(([sessions, vulns]) => {
+    if (goSt !== g) return;
+    const findings = groupFindingsByRule(vulns.filter(v => v.dyn_verdict)).map(gr => gr.representative);
+    g.dynData = {st: 'ok', sessions, findings};
+    goRender();
+  }).catch(e => { if (goSt === g) { g.dynData = {st: 'err', msg: e.message}; goRender(); } });
+}
+
 function goOpen() {
-  if (!decSt || !document.getElementById('dec-root') || !decSt.detail || decSt.detail.state !== 'done') return;
+  const ctx = goCtx();
+  if (!ctx) return;
   if (goSt) { const q = document.getElementById('go-q'); if (q) { q.focus(); q.select(); } return; }
+  const what = ctx.dec ? 'a class, entry point, string or resource' : 'a Dynamic page, session or finding';
   const ov = document.createElement('div');
   ov.className = 'go-ov'; ov.id = 'go-ov';
   ov.innerHTML = `<div class="go-dlg" role="dialog" aria-modal="true" aria-labelledby="go-title">
     <h2 class="sr-only" id="go-title">Go to…</h2>
     <div class="go-in">${ico('search')}<input id="go-q" type="text" role="combobox" aria-expanded="true" aria-controls="go-list" aria-autocomplete="list" aria-haspopup="listbox"
-      aria-label="Go to a class, entry point, string or resource" placeholder="Go to a class, entry point, string or resource…" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+      aria-label="Go to ${what}" placeholder="Go to ${what}…" autocomplete="off" autocapitalize="off" spellcheck="false"/>
       <button type="button" class="go-x" id="go-x" aria-label="Close" title="Close (Esc)"><span class="go-k">Esc</span><span class="go-c" aria-hidden="true">✕</span></button></div>
     <div class="go-list" id="go-list" role="listbox" aria-label="Results"></div>
     <div class="sr-only" id="go-live" role="status" aria-live="polite"></div></div>`;
-  const g = goSt = {id: decSt.id, ov, opener: document.activeElement, q: '', raw: '', res: {}, opts: [], active: '', seq: 0, lseq: 0, t1: 0, t2: 0, inert: []};
+  const g = goSt = {id: ctx.id, dec: ctx.dec, dyn: ctx.dyn, ov, opener: document.activeElement, q: '', raw: '', res: {}, opts: [], active: '', seq: 0, lseq: 0, t1: 0, t2: 0, inert: []};
+  goDynLoad(g);
   document.body.appendChild(ov);
   for (const c of [...document.body.children]) if (c !== ov && !c.inert) { c.inert = true; g.inert.push(c); }   // nothing behind the dialog is reachable
   const input = ov.querySelector('#go-q'), list = ov.querySelector('#go-list');
@@ -6109,7 +7283,7 @@ function goInput(text) {
   g.raw = text; g.seq++; g.lseq++;
   const q = text.trim().toLowerCase();
   g.q = q;
-  if (!q) { g.res = {}; goRender(); return; }
+  if (!q || !g.dec) { g.res = {}; goRender(); return; }   // the Dynamic entries are filtered locally, in goRender
   for (const k of ['cls', 'ep', 'str', 'res']) g.res[k] = g.res[k] && g.res[k].st === 'ok' ? {...g.res[k], stale: true} : {st: 'load'};
   goRender();
   g.t1 = setTimeout(() => goLocal(q), GO_LOCAL_MS);
@@ -6159,12 +7333,14 @@ function goRender() {
   const group = (key, title, count, body, stale) => `<div role="group" aria-labelledby="go-h-${key}" class="go-g${stale ? ' go-stale' : ''}"><div class="go-gh" id="go-h-${key}">${title}${count != null ? `<span class="n">${count.toLocaleString()}</span>` : ''}</div>${body}</div>`;
   const msg = (r, what, ok) => r.st === 'load' ? `<div class="go-msg">Searching ${what}…</div>` : r.st === 'err' ? `<div class="go-msg go-err">Couldn’t search ${what}: ${esc(r.msg || 'request failed')}</div>` : ok();
   let html = '';
-  const subs = DEC_SUBS.filter(([, label]) => !q || label.toLowerCase().includes(q));
+  const subs = g.dec ? DEC_SUBS.filter(([, label]) => !q || label.toLowerCase().includes(q)) : [];
   if (subs.length) {
     html += group('sub', 'Go to', null, subs.map(([k, label]) => opt('sub', {t: 'sub', sub: k},
       `<span class="go-i">${ico('arrowRight')}</span><span class="go-t">Go to <b>${esc(label)}</b></span><span class="go-m">${esc((document.getElementById('dec-n-' + k) || {}).textContent || '')}</span>`)).join(''));
   }
-  if (!q) html += '<div class="go-msg">Type to search classes, entry points, strings and resources.</div>';
+  if (g.dyn) html += goDynHtml(g, q, opt, group, msg);
+  if (!g.dec) { /* Dynamic entries only */ }
+  else if (!q) html += '<div class="go-msg">Type to search classes, entry points, strings and resources.</div>';
   else {
     const c = g.res.cls || {st: 'load'}, e = g.res.ep || {st: 'load'}, s = g.res.str || {st: 'load'}, r = g.res.res || {st: 'load'};
     html += group('cls', 'Classes', c.st === 'ok' ? c.total : null, msg(c, 'classes', () => c.items.length
@@ -6187,8 +7363,35 @@ function goRender() {
   g.opts = opts;
   list.innerHTML = html;
   goSetActive(opts.some(o => o.id === g.active) ? g.active : (opts[0] ? opts[0].id : ''), false);
-  const pending = q && ['cls', 'ep', 'str', 'res'].some(k => !g.res[k] || g.res[k].st === 'load' || g.res[k].stale);
+  const pending = (q && g.dec && ['cls', 'ep', 'str', 'res'].some(k => !g.res[k] || g.res[k].st === 'load' || g.res[k].stale))
+    || (g.dyn && g.dynData?.st === 'load');
   g.ov.querySelector('#go-live').textContent = !q ? `${opts.length} places to go` : pending ? 'Searching…' : opts.length ? `${opts.length} results` : 'No results';
+}
+
+/* The Dynamic groups (mockup 17 Go to): its pages, the scan's sessions and the findings that have a dynamic verdict.
+   All local: the list is fetched once when the palette opens and filtered by plain substring here. */
+const GO_MAX_DYN = 8;
+function goDynHtml(g, q, opt, group, msg) {
+  const has = (...xs) => !q || xs.some(x => String(x || '').toLowerCase().includes(q));
+  const pages = [['devices', 'Devices'], ['probes', 'Probes']].filter(([, l]) => has(l, 'dynamic'));
+  const newOk = g.id && has('New session', 'dynamic', 'launcher');
+  let html = '';
+  if (pages.length || newOk) html += group('dyn', 'Dynamic', null, pages.map(([k, l]) => opt('dyn', {t: 'dyng', sub: k},
+      `<span class="go-i">${ico('crosshair')}</span><span class="go-t">${esc(l)}</span><span class="go-m">Dynamic</span>`)).join('')
+    + (newOk ? opt('dyn', {t: 'dnew'}, `<span class="go-i">${ico('plus')}</span><span class="go-t">New session</span><span class="go-m">this scan</span>`) : ''));
+  if (!g.id || (g.dec && !q)) return html;   // in Decompiled, sessions and findings appear once you type
+  const d = g.dynData || {st: 'load'};
+  if (d.st !== 'ok') return html + group('dses', 'Sessions', null, msg(d, 'sessions', () => ''));
+  const ses = d.sessions.filter(x => has(x.session_id.slice(0, 8), x.device_label, x.state, x.mode, 'session'));
+  if (ses.length) html += group('dses', 'Sessions', ses.length, ses.slice(0, GO_MAX_DYN).map(x => opt('dses', {t: 'dses', sid: x.session_id},
+    `<span class="go-i">${ico('crosshair')}</span><span class="go-t"><span class="go-mono">${decMark(x.session_id.slice(0, 8), q)}</span> · ${decMark(x.device_label || 'device', q)} · ${decMark(x.mode || '', q)}</span>
+     <span class="go-m">${esc(x.state)} · ${esc(String(x.event_count || 0))} events</span>`)).join(''));
+  const fin = d.findings.filter(v => has(v.rule_id, v.title, v.dyn_verdict));
+  if (fin.length) html += group('dfind', 'Findings', fin.length, fin.slice(0, GO_MAX_DYN).map(v => opt('dfind', {t: 'dfind', rule: v.rule_id},
+    `<span class="go-i">${ico('bug')}</span><span class="go-t"><span class="go-mono">${decMark(v.rule_id || '', q)}</span> · ${decMark(v.title || '', q)}</span>
+     <span class="go-m">${esc(String(v.dyn_verdict).replace('_', ' '))}</span>`)).join(''));
+  else if (q && !ses.length && !pages.length && !newOk) html += '<div class="go-msg">No Dynamic page, session or finding matches.</div>';
+  return html;
 }
 
 function goActivate(o) {
@@ -6196,7 +7399,15 @@ function goActivate(o) {
   if (!g) return;
   const id = g.id, classes = decClassesNow(id);
   goClose(true, true);
-  if (o.t === 'sub') decShow(o.sub);
+  if (o.t === 'dyng') location.hash = '#/dynamic/' + o.sub;
+  else if (o.t === 'dnew') {
+    if (!DYN_ACTIVE.includes(dynView.state)) dynView.sid = null;   // a finished console would hide the launcher
+    goTab(id, 'dynamic');
+    goWhen('#dyn-launch', el => { el.scrollIntoView({block: 'start'}); el.querySelector('input:not(:disabled)')?.focus(); });
+  }
+  else if (o.t === 'dses') dynOpen(id, o.sid);
+  else if (o.t === 'dfind') { vulnPendingQ = o.rule; vulnPendingFrom = 'Go to'; goTab(id, 'vulnerabilities'); }
+  else if (o.t === 'sub') decShow(o.sub);
   else if (o.t === 'cls') openDecompiled(id, {sub: 'functions', class: o.cls});
   else if (o.t === 'ep') {
     const cls = epClass(o.ep);   // the entry point's class when the scan has it; otherwise the Entry Points list narrowed to it
@@ -6209,10 +7420,11 @@ function goActivate(o) {
   else if (o.t === 'allres') openDecompiled(id, {sub: 'resources', q: o.q});
 }
 
-// Ctrl+K (⌘K on macOS) anywhere inside the Decompiled tab of a finished scan — also from a text field; other pages keep the browser's own shortcut.
+// Ctrl+K (⌘K on macOS) inside the Decompiled tab of a finished scan, on the Dynamic page and on a scan's Dynamic tab —
+// also from a text field; other pages keep the browser's own shortcut.
 document.addEventListener('keydown', ev => {
   if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || String(ev.key).toLowerCase() !== 'k') return;
-  if (!decSt || !document.getElementById('dec-root') || !decSt.detail || decSt.detail.state !== 'done') return;
+  if (!goCtx()) return;
   ev.preventDefault();
   goOpen();
 });
@@ -7622,6 +8834,7 @@ async function tabEntryPoints(el, id, detail, params) {
 let _assessRows = [];
 let _assessSelectedIdx = -1;
 let _assessDrawerOpen = false;
+let _assessCtx = null;   // {id, detail} of the scan whose Assessment tab is on screen
 
 function assessStatusBadge(s) {
   const u = String(s||'UNKNOWN').toUpperCase();
@@ -7668,6 +8881,7 @@ function renderAssessDrawerBody(a) {
     <div class="vuln-section">
       <div class="vuln-section-title">Dynamic checking</div>
       ${renderAssessSteps(g.dynamicChecks)}
+      <div id="assess-dyn" aria-live="polite"></div>
     </div>`;
 }
 
@@ -7705,6 +8919,7 @@ window.openAssessDrawer = function(idx) {
     ${a.control_id ? `<span class="meta-chip">${esc(a.control_id)}</span>` : ''}
   `;
   body.innerHTML = renderAssessDrawerBody(a);
+  assessDynFill(a);
 
   $$('.assess-row').forEach(r => r.classList.toggle('selected', Number(r.dataset.idx) === idx));
   backdrop.classList.add('open');
@@ -7717,9 +8932,55 @@ window.openAssessDrawer = function(idx) {
 
 window.closeAssessDrawer = closeAssessDrawer;
 
+// The drawer's runtime box (mockup 17/17b): probes whose manifest names this control can verify it. Their rules'
+// effective verdicts are what was observed; the latest session that ran one of them is linked.
+async function assessDynFill(a) {
+  const box = document.getElementById('assess-dyn'), ctx = _assessCtx;
+  if (!box || !ctx || !a.control_id || !dynamicAvailable(ctx.detail)) return;
+  let probes, hist, sessions;
+  try {
+    [probes, hist, sessions] = await Promise.all([api('/dynamic/probes'),
+      api(`/scans/${ctx.id}/dynamic/history`).catch(() => null), api(`/scans/${ctx.id}/dynamic/sessions`).catch(() => [])]);
+  } catch (_) { return; }   // no catalog, no box: the static guidance above still stands
+  if (box !== document.getElementById('assess-dyn')) return;   // another control was opened meanwhile
+  const cover = probes.filter(p => (p.assessment_controls || []).includes(a.control_id));
+  if (!cover.length) return;
+  const ids = new Set(cover.map(p => p.id)), rules = new Set(cover.flatMap(p => p.rules || []));
+  const seen = (hist?.rules || []).filter(r => rules.has(r.rule_id) && r.effective);
+  const last = sessions.find(s => (s.probes || []).some(p => ids.has(p.id)));
+  const probeList = cover.map(p => `<span class="mono">${esc(p.id)}</span>`).join(', ');
+  // A runtime event confirmed or refuted one of the rules: the control's behavior was seen. Only undecided verdicts
+  // (or none) means it was not observed, which is not proof that it is absent.
+  const observed = seen.some(r => r.effective === 'CONFIRMED' || r.effective === 'REFUTED');
+  const [chipCls, chipText] = observed ? ['badge-dyn-confirmed', '◎ Observed at runtime']
+    : seen.length ? ['badge-dyn-inconcl', '◌ Not observed in a session'] : ['badge-dyn-nottested', '◌ Not verified yet'];
+  box.innerHTML = `
+    <div class="dynv-panel assess-dyn${observed ? ' is-seen' : ''}">
+      <div class="dynv-head">
+        <span class="badge badge-dyn ${chipCls}">${chipText}</span>
+        <span class="dyn-spacer"></span>
+        <button type="button" class="btn btn-outline btn-sm" id="assess-dyn-go">◎ ${seen.length ? 'Re-verify' : 'Verify dynamically'}</button>
+      </div>
+      ${seen.length ? `<ul class="assess-dyn-list">${seen.map(r => `<li>${dynVerdictChip(r.effective)}${r.override ? ' ' + dynOverMark() : ''}
+          <span class="mono">${esc(r.rule_id)}</span> <span class="muted">${esc(DYN_VERDICT[r.effective]?.line || '')}</span></li>`).join('')}</ul>` : ''}
+      <div class="dynv-meta">${last
+        ? `Last run: session <span class="mono">${esc(last.session_id.slice(0, 8))}</span>${last.device_label ? ' · ' + esc(last.device_label) : ''} · ${esc(last.state)} ·
+           <button type="button" class="btn-link" id="assess-dyn-ses">Open session</button> · <button type="button" class="btn-link" id="assess-dyn-hist">Verdict history</button>`
+        : `Runs probe${cover.length === 1 ? '' : 's'} ${probeList}. You confirm authorization first.`}</div>
+      <div class="dynv-meta">A control that was not seen at runtime is not proof that it is absent.</div>
+    </div>`;
+  const go = (fn) => () => { closeAssessDrawer(); fn(); };
+  box.querySelector('#assess-dyn-go').onclick = go(() => verifyDynamically(ctx.id, a.control_id, [...ids]));
+  const ses = box.querySelector('#assess-dyn-ses');
+  if (ses) ses.onclick = go(() => dynOpen(ctx.id, last.session_id));
+  const hb = box.querySelector('#assess-dyn-hist');
+  if (hb) hb.onclick = go(() => { dynView.sid = null; goTab(ctx.id, 'dynamic'); goWhen('#dyn-verdicts', el => el.scrollIntoView({block: 'start'})); });
+}
+
 async function tabAssessment(el, id, detail) {
   closeAssessDrawer();
   _assessRows = [];
+  _assessCtx = {id, detail};
   if (detail.state !== 'done') { el.innerHTML = notReadyHtml(detail, 'Security assessment results'); return; }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   try {
@@ -7915,6 +9176,28 @@ function fnAffectedLink(a) {
   return null;
 }
 
+// Per-occurrence evidence (D3): which of the rule's static locations a confirming event's stack passed through.
+// Each row carries its own answer in dyn_evidence_ref.occurrence; the counts are over unique locations.
+function dynOccurrencesHtml(counts, assets, id) {
+  if (!counts) return '';
+  const occ = a => { try { return JSON.parse(a.dyn_evidence_ref || 'null')?.occurrence || null; } catch (_) { return null; } };
+  const traced = assets.map(a => [a, occ(a)]).filter(([, o]) => o?.attributable);
+  const untraced = counts.total - counts.attributable;
+  const head = counts.attributable
+    ? `Ran at ${counts.triggered} of ${counts.attributable} traceable location${counts.attributable === 1 ? '' : 's'}`
+    : 'No location of this rule names a class and method, so the evidence cannot be tied to one';
+  const items = traced.map(([a, o]) => {
+    const link = fnAffectedLink(a);
+    const href = link?.sub === 'functions' && link.target ? decHash(id, 'functions', {class: link.target}) : '';
+    return `<li>${ico(o.triggered ? 'check' : 'info')}<div><span class="mono loc">${esc(a.evidence_location || a.affected_name || '—')}</span>
+      <div class="dynv-meta" style="margin-top:.1rem">${o.triggered
+        ? `Ran · event${o.events.length === 1 ? '' : 's'} ${o.events.map(e => '#' + esc(String(e))).join(', ')}`
+        : 'Not seen on any confirming event\'s stack'}${href ? ` · <a href="${escAttr(href)}">View in Decompiled ›</a>` : ''}</div></div></li>`;
+  }).join('');
+  return `<div class="dynv-note"><strong>${head}.</strong>${untraced > 0 ? ` <span class="muted">${untraced} other location${untraced === 1 ? ' has' : 's have'} no class and method to trace.</span>` : ''}</div>
+    ${items ? `<ul class="dynv-occ" aria-label="Locations of this rule">${items}</ul>` : ''}`;
+}
+
 function renderAffectedAssetsList(assets, id) {
   if (!assets.length) {
     return `<div class="kv">
@@ -7960,6 +9243,13 @@ async function tabVulnerabilities(el, id, detail) {
       catch (_) { vulnDyn.available = false; }
     }
     const hasDyn = vulnDyn.available || findings.some(f => f.dyn_verdict);
+    vulnDyn.over = {};
+    // Flows a reviewer marked as evidence (D2), keyed by base rule id; shown on each finding's Dynamic panel.
+    vulnDyn.evidence = {};
+    if (vulnDyn.available) {
+      try { vulnDyn.evidence = (await api(`/scans/${id}/dynamic/evidence`)).by_rule || {}; } catch (_) { /* older store */ }
+    }
+    vulnDyn.reportWarning = detail.report_warning || null;
 
     const groups = groupFindingsByRule(findings);
     const counts = countUniqueIssueSeverities(groups);
@@ -7975,9 +9265,13 @@ async function tabVulnerabilities(el, id, detail) {
           · ${findings.length} occurrence${findings.length===1?'':'s'}
           · summary counts unique open/active issues
         </p>
+        ${vulnDyn.available && groups.some(g => vulnDyn.byRule[dynBaseRule(g.rule_id)]?.length) ? `<button class="btn btn-outline btn-sm" type="button" id="dynb-open" onclick="dynbOpen()"
+                title="Verify several rules in one dynamic session">${ico('crosshair')} Verify dynamically…</button>` : ''}
         <button class="btn btn-ae btn-sm" type="button" onclick="openAutoEnhance()"
                 title="Run AI Fix over many findings at once">${ico('sparkles')} Auto Enhance</button>
       </div>
+      <div id="vuln-report-warn">${dynReportWarnHtml()}</div>
+      <div id="dynb-banner-slot" data-scan="${escAttr(id)}"></div>
       <div id="ae-banner-slot"></div>`;
 
     // Filter bar (severity + status + free-text search)
@@ -8004,9 +9298,11 @@ async function tabVulnerabilities(el, id, detail) {
         ${hasDyn ? `<select id="vuln-dyn" aria-label="Filter by dynamic verdict">
           <option value="">All dynamic verdicts</option>
           <option value="CONFIRMED">Confirmed</option>
+          <option value="REFUTED">Refuted</option>
           <option value="NOT_REPRODUCED">Not reproduced</option>
           <option value="INCONCLUSIVE">Inconclusive</option>
           ${vulnDyn.available ? '<option value="NOT_TESTED">Not tested yet</option>' : ''}
+          <option value="OVERRIDDEN">Overridden by a reviewer</option>
         </select>` : ''}
       </div>
       <div class="vuln-prefill" id="vuln-prefill" role="status" aria-live="polite"></div>
@@ -8018,15 +9314,16 @@ async function tabVulnerabilities(el, id, detail) {
     const cards = groups.map((g, i) => renderVulnCard(g, i, id)).join('');
     el.innerHTML = totals + filter + '<div id="vuln-list">' + cards + '</div>';
     aeBindScan(id, detail, groups);
+    if (vulnDyn.available) dynbBind(id, groups);
 
     // A link from Decompiled pre-fills the search box. The cards are one per rule, so their count can differ from the number
     // of findings the source showed: say what the filter is and how many cards it leaves, with a way back to the full list.
-    let prefill = '';
+    let prefill = '', prefillFrom = 'Decompiled';
     const syncPrefill = n => {
       const box = document.getElementById('vuln-prefill'), qv = document.getElementById('vuln-q').value;
       if (!prefill || qv !== prefill) { prefill = ''; box.innerHTML = ''; return; }
       if (!box.firstChild) box.innerHTML = '<span id="vuln-prefill-t"></span><button type="button" class="btn btn-ghost btn-sm" id="vuln-prefill-x">Clear</button>';
-      document.getElementById('vuln-prefill-t').textContent = `${n} issue${n === 1 ? ' matches' : 's match'} “${qv.length > 70 ? qv.slice(0, 70) + '…' : qv}” · opened from Decompiled`;
+      document.getElementById('vuln-prefill-t').textContent = `${n} issue${n === 1 ? ' matches' : 's match'} “${qv.length > 70 ? qv.slice(0, 70) + '…' : qv}” · opened from ${prefillFrom}`;
     };
     const filterFn = () => {
       const q   = (document.getElementById('vuln-q')?.value || '').toLowerCase();
@@ -8042,7 +9339,7 @@ async function tabVulnerabilities(el, id, detail) {
         const matchT  =  st === 'all'   ? true
                       : st === 'active' ? (cardSt !== 'false_positive' && cardSt !== 'fixed')
                       : cardSt === st;
-        const matchD  = !dv || card.dataset.dyn === dv;
+        const matchD  = !dv || (dv === 'OVERRIDDEN' ? card.dataset.dynOver === '1' : card.dataset.dyn === dv);
         card.style.display = (matchQ && matchS && matchT && matchD) ? '' : 'none';
       });
       syncPrefill($$('#vuln-list .vuln-card').filter(c => c.style.display !== 'none').length);
@@ -8065,7 +9362,7 @@ async function tabVulnerabilities(el, id, detail) {
     document.getElementById('vuln-status').addEventListener('change', filterFn);
     document.getElementById('vuln-dyn')?.addEventListener('change', filterFn);
     if (vulnPendingSev) { sevSel.value = vulnPendingSev; vulnPendingSev = null; syncTiles(); }
-    if (vulnPendingQ) { prefill = vulnPendingQ; document.getElementById('vuln-q').value = vulnPendingQ; vulnPendingQ = null; }
+    if (vulnPendingQ) { prefill = vulnPendingQ; prefillFrom = vulnPendingFrom; document.getElementById('vuln-q').value = vulnPendingQ; vulnPendingQ = null; vulnPendingFrom = 'Decompiled'; }
     document.getElementById('vuln-prefill').addEventListener('click', ev => {
       if (!ev.target.closest('#vuln-prefill-x')) return;
       const qEl = document.getElementById('vuln-q');
@@ -8077,6 +9374,395 @@ async function tabVulnerabilities(el, id, detail) {
   } catch(e) {
     el.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ── Batch dynamic verification (mockup 11d to 11j, without the AI parts) ──
+   Pick several rules that probes cover and hand ONE session to the launcher: its probes are the union of the rules'
+   probes, so a probe shared by two rules is loaded once. The device, the capture options and the consent stay in the
+   launcher, with the same consent dialog as a single rule. The Activity Log follows that session: events per rule
+   while it runs, the verdicts once it is finalized. Cancel Batch stops the session; what it recorded is kept and can
+   still be finalized. The batch is remembered per scan in this browser (localStorage), so a reload keeps the log. */
+const DYNB = {scanId: null, groups: [], open: false, tab: 'select', sel: new Set(), q: '', sev: '', error: '',
+              run: null, timer: null, opener: null};
+// run: {rules, probes, known (session ids that existed before), sid, cancelled, session, counts {probe: events},
+//       lastSeq, verdicts (this session's, once finalized)}
+const DYNB_LS = 'malimite.dynBatch.';
+
+function dynbRules() {   // one row per rule probes cover; a static card and its DYN- card are the same rule
+  const by = new Map();
+  for (const g of DYNB.groups) {
+    const rule = dynBaseRule(g.rule_id), probes = vulnDyn.byRule[rule];
+    if (!probes?.length) continue;
+    const v = g.representative, cur = by.get(rule);
+    const sev = String(v.effective_severity || v.override_severity || v.severity || 'INFO').toUpperCase();
+    const row = {rule, title: v.title || rule, sev, cvss: Number(v.effective_cvss_score ?? v.cvss_score ?? 0),
+                 category: v.category || '', verdict: v.dyn_verdict || cur?.verdict || null, probes: probes.map(p => p.id)};
+    if (!cur || (SEV_RANK[sev] || 0) > (SEV_RANK[cur.sev] || 0)) by.set(rule, row);
+    else if (!cur.verdict) cur.verdict = row.verdict;
+  }
+  return [...by.values()].sort((a, b) => (SEV_RANK[b.sev] || 0) - (SEV_RANK[a.sev] || 0) || b.cvss - a.cvss);
+}
+function dynbVisible() {
+  const q = DYNB.q.trim().toLowerCase();
+  return dynbRules().filter(r => (!DYNB.sev || r.sev === DYNB.sev)
+    && (!q || `${r.rule} ${r.title} ${r.category}`.toLowerCase().includes(q)));
+}
+const dynbUnion = rules => [...new Set(rules.flatMap(r => (vulnDyn.byRule[r] || []).map(p => p.id)))];
+const dynbActive = run => !!run && (!run.sid || !run.session || DYN_ACTIVE.includes(run.session.state));
+
+// Called by tabVulnerabilities on every render of the list.
+function dynbBind(scanId, groups) {
+  if (DYNB.scanId !== scanId) {
+    dynbStop();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(DYNB_LS + scanId) || 'null'); } catch (_) { /* optional */ }
+    Object.assign(DYNB, {scanId, sel: new Set(), q: '', sev: '', error: '', tab: 'select',
+      run: saved && Array.isArray(saved.rules) ? {...saved, session: null, counts: {}, lastSeq: -1, verdicts: null} : null});
+  }
+  DYNB.groups = groups;
+  if (DYNB.run) dynbPoll(); else dynbBanner();
+}
+function dynbSave() {
+  const r = DYNB.run;
+  try {
+    if (r) localStorage.setItem(DYNB_LS + DYNB.scanId, JSON.stringify({rules: r.rules, probes: r.probes, known: r.known, sid: r.sid, cancelled: !!r.cancelled}));
+    else localStorage.removeItem(DYNB_LS + DYNB.scanId);
+  } catch (_) { /* optional: the batch is then forgotten on reload */ }
+}
+function dynbStop() { clearTimeout(DYNB.timer); DYNB.timer = null; }
+
+// One refresh: find the batch's session (the first one started on this scan after the batch), count its events per
+// probe, and read its verdicts once it has finished. Repeats while the log or the page banner is on screen.
+async function dynbPoll() {
+  dynbStop();
+  const run = DYNB.run, id = DYNB.scanId;
+  if (!run || !id) return;
+  try {
+    if (!run.sid) {
+      const known = new Set(run.known || []);
+      const mine = (await api(`/scans/${id}/dynamic/sessions`)).filter(s => !known.has(s.session_id))
+        .sort((a, b) => (a.created_at || 0) - (b.created_at || 0))[0];
+      if (mine) { run.sid = mine.session_id; dynbSave(); }
+    }
+    if (run.sid) {
+      run.session = await api(`/scans/${id}/dynamic/sessions/${run.sid}`);
+      // ponytail: reads new events in pages of 500 each poll; a per-probe count endpoint if sessions get very long
+      for (let i = 0; i < 10; i++) {
+        const page = await api(`/scans/${id}/dynamic/sessions/${run.sid}/events?after_seq=${run.lastSeq}&limit=500`);
+        for (const e of page) { run.lastSeq = e.seq; if (e.probe_id) { const p = String(e.probe_id).split("@")[0]; run.counts[p] = (run.counts[p] || 0) + 1; } }
+        if (page.length < 500) break;
+      }
+      if (!DYN_ACTIVE.includes(run.session.state)) {
+        const v = await api(`/scans/${id}/dynamic/sessions/${run.sid}/verdicts`);
+        run.verdicts = v.length ? v : null;
+      }
+    }
+    DYNB.error = '';
+  } catch (e) { DYNB.error = e.message; }
+  if (DYNB.run !== run || DYNB.scanId !== id) return;
+  if (DYNB.open) dynbRender();
+  dynbBanner();
+  const onScreen = DYNB.open || document.getElementById('dynb-banner-slot');
+  if (onScreen && !(run.session && !DYN_ACTIVE.includes(run.session.state) && run.verdicts)) DYNB.timer = setTimeout(dynbPoll, 3000);
+}
+
+function dynbRuleState(run, rule) {
+  const v = run.verdicts?.find(x => x.rule_id === rule);
+  if (v) return {k: 'verdict', v, n: 0};
+  const loaded = new Set((run.session?.probes || []).map(p => p.id));
+  const mine = (vulnDyn.byRule[rule] || []).map(p => p.id).filter(p => !run.session || loaded.has(p));
+  const n = mine.reduce((s, p) => s + (run.counts[p] || 0), 0);
+  if (!run.sid) return {k: 'queued', n};
+  if (run.session && !mine.length) return {k: 'skipped', n};   // the launcher's probe list left this rule out
+  if (!run.session || DYN_ACTIVE.includes(run.session.state)) return {k: n ? 'seen' : 'watching', n, probes: mine};
+  return {k: 'recorded', n, probes: mine};
+}
+function dynbStats(run) {
+  const states = run.rules.map(r => dynbRuleState(run, r));
+  const s = run.session;
+  const t0 = s ? (s.started_at || s.created_at) : 0, t1 = s?.finished_at || Math.floor(Date.now() / 1000);
+  return {total: run.rules.length, states,
+          progressed: states.filter(x => x.k === 'verdict' || x.n > 0).length,
+          confirmed: states.filter(x => x.v?.verdict === 'CONFIRMED').length,
+          elapsed: t0 ? (t1 - t0) * 1000 : 0};
+}
+
+function dynbHead(run, st) {
+  const s = run.session, n = run.rules.length, live = dynbActive(run);
+  const dev = s?.device_label ? ` on ${esc(s.device_label)}` : '';
+  let kind, title, sub, action = '';
+  if (!run.sid) {
+    kind = 'running'; title = 'Waiting for the session';
+    sub = 'Pick the device and confirm authorization in the Dynamic tab. The batch follows the next session started on this scan.';
+    action = `<button class="ae-cancel" type="button" onclick="dynbLauncher()">Open launcher</button>`;
+  } else if (live && (run.cancelled || s?.state === 'stopping')) {
+    kind = 'cancelling'; title = 'Cancelling batch…';
+    sub = 'The session is stopping. Events recorded so far are kept.';
+  } else if (live) {
+    kind = 'running'; title = 'Dynamic verification in progress';
+    sub = `Verifying ${n} selected rule${n === 1 ? '' : 's'}${dev} in one session. Probes are loaded once. Exercise the app, then stop the session and finalize it.`;
+    action = `<button class="ae-cancel" type="button" onclick="dynbCancel()"><span class="ae-stop"></span>Cancel Batch</button>`;
+  } else if (run.verdicts) {
+    kind = run.cancelled ? 'cancelled' : 'done'; title = run.cancelled ? 'Batch cancelled, verdicts computed' : 'Verification finished';
+    sub = `${st.confirmed} of ${n} rule${n === 1 ? '' : 's'} confirmed${dev}. The verdicts are on the rule cards.`;
+  } else {
+    kind = s?.state === 'error' || s?.state === 'aborted' ? 'error' : 'partial';
+    title = run.cancelled ? 'Batch cancelled' : s?.state === 'aborted' ? 'Session aborted' : 'Session finished';
+    sub = s?.state === 'aborted' ? esc(s.error || 'The session ended before it could be finalized.')
+      : 'Finalize to turn what the session recorded into verdicts.';
+    if (s?.state !== 'aborted') action = `<button class="ae-cancel" type="button" id="dynb-fin" onclick="dynbFinalize()">Finalize</button>`;
+  }
+  const spin = kind === 'running' || kind === 'cancelling';
+  return `<div class="ae-run-banner is-${kind}">
+      <div class="ae-run-icon${spin ? ' spin' : ''}">${ico(spin ? 'loader' : kind === 'done' ? 'circleCheck' : kind === 'error' ? 'alert' : 'crosshair')}</div>
+      <div class="ae-run-text"><div class="ae-run-title">${title}</div><div class="ae-run-sub">${sub}</div></div>
+      ${action}</div>`;
+}
+
+function dynbLogPane() {
+  const run = DYNB.run;
+  if (!run) return `<div class="ae-empty ae-empty-lg">${ico('crosshair')}<div><strong>No batch yet</strong></div>
+      <div>Select rules in the Select Rules tab and press <em>Verify</em>. Progress appears here.</div></div>`;
+  const st = dynbStats(run), pct = st.total ? Math.round(st.progressed / st.total * 100) : 0;
+  const r = 15, c = 2 * Math.PI * r;
+  const titles = new Map(dynbRules().map(x => [x.rule, x]));
+  const live = dynbActive(run);
+  const items = run.rules.map((rule, i) => {
+    const s = st.states[i], meta = titles.get(rule) || {title: rule, sev: ''};
+    const mark = s.k === 'verdict' ? `<span class="ae-tl-mark is-applied">${ico('circleCheck')}</span>`
+      : s.k === 'skipped' ? `<span class="ae-tl-mark is-cancelled">${ico('circleX')}</span>`
+      : live && run.sid ? '<span class="ae-tl-mark"><span class="ae-spinner"></span></span>' : '<span class="ae-tl-mark"><span class="ae-dot"></span></span>';
+    const pill = s.k === 'verdict' ? dynVerdictChip(s.v.verdict)
+      : {queued: '<span class="ae-st-pill is-pending">Queued</span>', watching: '<span class="ae-st-pill is-pending">Watching</span>',
+         seen: '<span class="ae-st-pill is-running">Events seen</span>', skipped: '<span class="ae-st-pill is-cancelled">Not loaded</span>',
+         recorded: `<span class="ae-st-pill is-${s.n ? 'running' : 'pending'}">${s.n ? 'Recorded' : 'No events'}</span>`}[s.k];
+    const line = s.k === 'verdict' ? `${esc(s.v.reason || '')} · <button type="button" class="btn-link" onclick="dynbJump('${escAttr(rule)}')">open rule card</button>`
+      : s.k === 'skipped' ? 'None of the probes for this rule was in the session the launcher started.'
+      : s.n ? `${s.n} event${s.n === 1 ? '' : 's'} from ${(s.probes || []).filter(p => run.counts[p]).map(p => `<span class="mono">${esc(p)}</span>`).join(', ')}`
+      : s.k === 'queued' ? '' : `Probe${(s.probes || []).length === 1 ? '' : 's'} ${(s.probes || []).map(p => `<span class="mono">${esc(p)}</span>`).join(', ')}: no event ${live ? 'yet' : 'recorded'}.`;
+    return `<div class="ae-tl-item">${mark}<div class="ae-tl-card">
+        <div class="ae-tl-top"><div class="ae-tl-main"><div class="ae-tl-title">${esc(meta.title)}</div>
+          <div class="ae-tl-sub mono">${esc(rule)}${meta.sev ? ' · ' + esc(meta.sev.toLowerCase()) : ''}</div></div>${pill}</div>
+        ${line ? `<div class="ae-tl-upd${s.k === 'verdict' ? '' : ' is-muted'}">${line}</div>` : ''}</div></div>`;
+  }).join('');
+  return `
+    <div class="ae-run-box">
+      ${dynbHead(run, st)}
+      <div class="ae-stats">
+        <div class="ae-stat"><svg viewBox="0 0 40 40" class="ae-ring" aria-hidden="true"><circle cx="20" cy="20" r="${r}" class="ae-ring-bg"/>
+          <circle cx="20" cy="20" r="${r}" class="ae-ring-ok" stroke-dasharray="${(st.progressed / (st.total || 1) * c).toFixed(2)} ${c.toFixed(2)}"/></svg>
+          <div><div class="ae-stat-val">${st.progressed} / ${st.total}</div><div class="ae-stat-lbl">${run.verdicts ? 'Rules with a verdict' : 'Rules with events'}</div></div></div>
+        <div class="ae-stat"><span class="ae-stat-ico">${ico('crosshair')}</span><div><div class="ae-stat-val">${st.confirmed}</div><div class="ae-stat-lbl">Confirmed</div></div></div>
+        <div class="ae-stat"><span class="ae-stat-ico">${ico('clock')}</span><div><div class="ae-stat-val" id="dynb-elapsed"></div><div class="ae-stat-lbl">Elapsed time</div></div></div>
+        <div class="ae-stat ae-stat-bar"><div class="ae-bar" role="progressbar" aria-label="Rules covered so far" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div><span class="ae-bar-pct">${pct}%</span></div>
+      </div>
+    </div>
+    <div class="ae-act-head"><div class="ae-act-title">Activity</div>
+      ${run.sid ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynbConsole()">Open session console</button>` : ''}</div>
+    <div class="ae-tl">${items}</div>
+    <p class="dynv-meta">Silence is not proof of safety: a rule without events may simply not have run.</p>`;
+}
+
+function dynbSelectPane() {
+  const rows = dynbVisible(), all = dynbRules(), lock = dynbActive(DYNB.run) && !!DYNB.run?.sid;
+  const allSel = rows.length > 0 && rows.every(r => DYNB.sel.has(r.rule));
+  const sevOpt = (v, l) => `<option value="${v}" ${DYNB.sev === v ? 'selected' : ''}>${l}</option>`;
+  const body = rows.length ? rows.map((r, i) => `
+      <tr class="${DYNB.sel.has(r.rule) ? 'sel' : ''}${lock ? ' locked' : ''}" onclick="dynbToggle(event,'${escAttr(r.rule)}')">
+        <td class="c"><input type="checkbox" id="dynb-c-${i}" ${lock ? 'disabled' : ''} ${DYNB.sel.has(r.rule) ? 'checked' : ''} aria-label="Select ${escAttr(r.rule)} ${escAttr(r.title)}"></td>
+        <td>${esc(r.title)}<span class="ae-rule">${esc(r.rule)}</span></td>
+        <td class="hide-sm"><span class="badge badge-${r.sev.toLowerCase()}">${esc(r.sev)}</span></td>
+        <td class="c hide-sm">${r.cvss.toFixed(1)}</td>
+        <td class="hide-sm">${esc(r.category)}</td>
+        <td>${r.verdict ? dynVerdictChip(r.verdict) : dynVerdictChip('NOT_TESTED')}</td>
+        <td class="hide-sm mono" style="font-size:.72rem">${r.probes.map(esc).join('<br>')}</td>
+      </tr>`).join('')
+    : `<tr><td colspan="7" class="ae-empty">${all.length ? 'No rule matches the filter.' : 'No probe covers a rule of this scan.'}</td></tr>`;
+  return `
+    <div class="ae-tools">
+      <input type="search" id="dynb-q" placeholder="Search rules by title or ID" value="${escAttr(DYNB.q)}" oninput="dynbSet('q', this.value)" aria-label="Search rules">
+      <select id="dynb-sev" onchange="dynbSet('sev', this.value)" aria-label="Severity">${sevOpt('', 'All severities')}${['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map(s => sevOpt(s, s.charAt(0) + s.slice(1).toLowerCase())).join('')}</select>
+      <label class="ae-check-btn${lock ? ' locked' : ''}"><input type="checkbox" id="dynb-all" ${lock ? 'disabled' : ''} ${allSel ? 'checked' : ''} onchange="dynbAll(this.checked)"> Select all verifiable</label>
+      <button type="button" class="btn btn-ghost btn-sm" id="dynb-clear" ${lock ? 'disabled' : ''} onclick="dynbAll(false, true)">Clear</button>
+    </div>
+    <div class="ae-table-wrap"><table class="ae-table">
+      <thead><tr><th class="c"><span class="sr-only">Select</span></th><th>Rule</th><th class="hide-sm">Severity</th><th class="c hide-sm">CVSS</th><th class="hide-sm">Category</th><th>Current verdict</th><th class="hide-sm">Probes</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
+    <div class="ae-note">${ico('shield')} Verdicts are written per rule. Triage status is never changed automatically; NOT_REPRODUCED is not proof of safety.</div>
+    <p class="dynv-meta">Next, the session launcher opens with these probes ticked. You pick the device, the capture options and confirm you are authorized there.</p>`;
+}
+
+function dynbRender() {
+  const ov = document.getElementById('dynb-overlay');
+  if (!ov) return;
+  const focusId = document.activeElement?.id;
+  const caret = focusId === 'dynb-q' ? document.activeElement.selectionStart : null;
+  const scrolls = ['.ae-body', '.ae-table-wrap'].map(s => ov.querySelector(s)?.scrollTop || 0);
+  const nRules = dynbRules().length, nSel = DYNB.sel.size, nProbes = dynbUnion([...DYNB.sel]).length;
+  const busy = dynbActive(DYNB.run) && !!DYNB.run?.sid;
+  const verifyBtn = `<button class="btn btn-primary" type="button" id="dynb-go" onclick="dynbStart()" ${!nSel || busy ? 'disabled' : ''}
+      title="${busy ? 'A batch session is still running for this scan' : !nSel ? 'Select at least one rule' : ''}">${ico('crosshair')} Verify ${nSel || ''} rule${nSel === 1 ? '' : 's'}…</button>`;
+  const foot = DYNB.tab === 'log'
+    ? `<span class="ae-foot-info">${DYNB.run?.sid ? `Session <span class="mono">${esc(DYNB.run.sid.slice(0, 8))}</span> · results are written to the rule cards` : ''}</span>
+       ${DYNB.run && !dynbActive(DYNB.run) ? '<button class="btn btn-ghost" type="button" onclick="dynbForget()">Clear log</button>' : ''}
+       <button class="btn btn-ghost" type="button" onclick="dynbClose()">Close</button>`
+    : `<span class="ae-foot-info">${busy ? 'A batch is running. Follow it in the Activity Log tab.'
+        : `${nSel} rule${nSel === 1 ? '' : 's'} selected · ${nProbes} probe${nProbes === 1 ? '' : 's'} after de-duplication`}</span>
+       <button class="btn btn-ghost" type="button" onclick="dynbClose()">Cancel</button>${verifyBtn}`;
+  const html = `
+    <div class="ae-modal" role="dialog" aria-modal="true" aria-labelledby="dynb-title" aria-describedby="dynb-sub">
+      <div class="ae-head">
+        <div class="ae-icon">${ico('crosshair')}</div>
+        <div><div class="ae-title" id="dynb-title">Verify dynamically</div>
+          <div class="ae-sub" id="dynb-sub">Run probes for many rules in one session. Verdicts are per rule; evidence is kept per occurrence.</div></div>
+        <button class="ae-x" type="button" id="dynb-x" aria-label="Close" onclick="dynbClose()">×</button>
+      </div>
+      <div class="ae-body">
+        <div class="ae-pill" style="display:inline-block">${nRules} rule${nRules === 1 ? '' : 's'} can be verified</div>
+        <div class="ae-tabs" role="tablist" aria-label="Batch verification">
+          <button class="ae-tab ${DYNB.tab === 'select' ? 'active' : ''}" role="tab" id="dynb-t-select" aria-selected="${DYNB.tab === 'select'}" onclick="dynbTab('select')">Select Rules<span class="ae-count">${nRules}</span></button>
+          <button class="ae-tab ${DYNB.tab === 'log' ? 'active' : ''}" role="tab" id="dynb-t-log" aria-selected="${DYNB.tab === 'log'}" onclick="dynbTab('log')">Activity Log<span class="ae-count">${DYNB.run ? DYNB.run.rules.length : 0}</span>${dynbActive(DYNB.run) ? '<span class="ae-live-dot" title="Running"></span>' : ''}</button>
+        </div>
+        <div role="tabpanel" aria-labelledby="dynb-t-${DYNB.tab}">${DYNB.tab === 'log' ? dynbLogPane() : dynbSelectPane()}</div>
+        ${DYNB.error ? `<div class="ae-err" role="alert" style="margin-top:.6rem">${esc(DYNB.error)}</div>` : ''}
+      </div>
+      <div class="ae-foot">${foot}</div>
+    </div>`;
+  // A poll that changed nothing must not rebuild the dialog: a button replaced between press and release loses the click.
+  if (html !== DYNB.html) {
+    DYNB.html = ov.innerHTML = html;
+    ['.ae-body', '.ae-table-wrap'].forEach((s, i) => { const el = ov.querySelector(s); if (el) el.scrollTop = scrolls[i]; });
+    const back = focusId && document.getElementById(focusId);
+    if (back && ov.contains(back)) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); }
+  }
+  const el = document.getElementById('dynb-elapsed');   // the clock changes every poll, outside the compared markup
+  if (el && DYNB.run) el.textContent = aeFmtClock(dynbStats(DYNB.run).elapsed);
+}
+
+function dynbOpen(tab) {
+  if (!DYNB.scanId) return;
+  DYNB.open = true; DYNB.error = '';
+  DYNB.tab = tab || (dynbActive(DYNB.run) ? 'log' : 'select');
+  if (!document.getElementById('dynb-overlay')) {
+    DYNB.opener = document.activeElement;
+    const ov = document.createElement('div');
+    ov.id = 'dynb-overlay'; ov.className = 'ae-overlay';
+    DYNB.html = '';
+    ov.addEventListener('mousedown', e => { if (e.target === ov) dynbClose(); });
+    document.body.appendChild(ov);
+    document.addEventListener('keydown', dynbKey);
+  }
+  dynbRender();
+  dynbBanner();
+  document.getElementById(DYNB.tab === 'select' ? 'dynb-q' : 'dynb-t-log')?.focus();
+  if (DYNB.run) dynbPoll();
+}
+function dynbClose(restore = true) {
+  DYNB.open = false;
+  document.getElementById('dynb-overlay')?.remove();
+  document.removeEventListener('keydown', dynbKey);
+  dynbBanner();
+  if (restore && DYNB.opener?.isConnected) DYNB.opener.focus();
+  else if (restore) document.getElementById('dynb-open')?.focus();
+}
+function dynbKey(e) {
+  if (!DYNB.open || document.querySelector('.ui-dlg-ov')) return;   // a confirm dialog on top handles its own keys
+  if (e.key === 'Escape') { e.preventDefault(); dynbClose(); return; }
+  if (e.key !== 'Tab') return;
+  const f = [...document.querySelectorAll('#dynb-overlay .ae-modal :is(button,input,select,a[href]):not([disabled])')];
+  const i = f.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1]?.focus(); }
+  else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0]?.focus(); }
+}
+
+window.dynbSet = (k, v) => { DYNB[k] = v; dynbRender(); };
+window.dynbTab = t => { DYNB.tab = t; DYNB.error = ''; dynbRender(); document.getElementById('dynb-t-' + t)?.focus(); };
+window.dynbToggle = (ev, rule) => {
+  if (dynbActive(DYNB.run) && DYNB.run?.sid) return;
+  DYNB.sel.has(rule) ? DYNB.sel.delete(rule) : DYNB.sel.add(rule);
+  dynbRender();
+};
+window.dynbAll = (on, everything = false) => {
+  if (dynbActive(DYNB.run) && DYNB.run?.sid) return;
+  if (everything) DYNB.sel.clear();
+  else for (const r of dynbVisible()) on ? DYNB.sel.add(r.rule) : DYNB.sel.delete(r.rule);
+  dynbRender();
+};
+
+// Hand the batch to the launcher: its probe list is the union, ticked; the consent step is the launcher's own.
+window.dynbStart = async function() {
+  const rules = dynbRules().map(r => r.rule).filter(r => DYNB.sel.has(r));
+  if (!rules.length || (dynbActive(DYNB.run) && DYNB.run?.sid)) return;
+  let known;
+  try { known = (await api(`/scans/${DYNB.scanId}/dynamic/sessions`)).map(s => s.session_id); }
+  catch (e) { DYNB.error = e.message; return dynbRender(); }
+  DYNB.run = {rules, probes: dynbUnion(rules), known, sid: null, cancelled: false, session: null, counts: {}, lastSeq: -1, verdicts: null};
+  dynbSave();
+  DYNB.sel.clear();
+  dynbClose(false);
+  dynbLauncher();
+};
+window.dynbLauncher = function() {
+  const run = DYNB.run;
+  if (!run) return;
+  if (DYNB.open) dynbClose(false);
+  dynView.prefill = {rule: run.rules.length === 1 ? run.rules[0] : `${run.rules.length} selected rules`, probes: run.probes};
+  if (dynView.sid && !DYN_ACTIVE.includes(dynView.state)) dynView.sid = null;   // show the launcher, not a finished console
+  goTab(DYNB.scanId, 'dynamic');
+};
+window.dynbConsole = () => { const sid = DYNB.run?.sid; if (!sid) return; dynbClose(false); dynOpen(DYNB.scanId, sid); };
+window.dynbCancel = async function() {
+  const run = DYNB.run;
+  if (!run?.sid) return;
+  if (!await uiDialog({title: 'Cancel the batch?', danger: true, icon: 'stop', confirmLabel: 'Stop session', cancelLabel: 'Keep running',
+    message: 'This stops the batch session: the probes are unloaded and the app is detached. Events recorded so far are kept, and you can still finalize them into verdicts.'})) return;
+  run.cancelled = true;
+  dynbSave();
+  try { await api(`/scans/${DYNB.scanId}/dynamic/sessions/${run.sid}/stop`, {method: 'POST'}); }
+  catch (e) { DYNB.error = 'Could not stop the session: ' + e.message; }
+  dynbPoll();
+};
+window.dynbFinalize = async function() {
+  const run = DYNB.run;
+  if (!run?.sid) return;
+  const btn = document.getElementById('dynb-fin');
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(`/scans/${DYNB.scanId}/dynamic/sessions/${run.sid}/finalize`, {method: 'POST'});
+    run.verdicts = r.verdicts || [];
+    if ('report_warning' in r) vulnDyn.reportWarning = r.report_warning;
+    DYNB.error = '';
+    if (document.getElementById('vuln-list')) goTab(DYNB.scanId, 'vulnerabilities');   // the cards show the new verdicts
+  } catch (e) { DYNB.error = e.message; }
+  dynbRender(); dynbBanner();
+};
+window.dynbForget = () => { dynbStop(); DYNB.run = null; dynbSave(); DYNB.tab = 'select'; DYNB.open ? dynbRender() : null; dynbBanner(); };
+window.dynbJump = rule => {
+  dynbClose(false);
+  const card = document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(rule)}"]`)
+    || document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape('DYN-' + rule)}"]`);
+  if (!card) return;
+  card.style.display = '';
+  if (card.querySelector('.vuln-body')?.hidden) card.querySelector('.vuln-head')?.click();
+  card.scrollIntoView({behavior: 'smooth', block: 'start'});
+  card.querySelector('.vuln-head')?.focus?.();
+};
+
+// The page banner while the modal is closed (mockup 11j).
+function dynbBanner() {
+  const slot = document.getElementById('dynb-banner-slot');
+  if (!slot) return;
+  const run = DYNB.run;
+  if (!run || DYNB.open || DYNB.scanId !== slot.dataset.scan) { slot.innerHTML = slot.dataset.html = ''; return; }
+  const st = dynbStats(run), n = run.rules.length;
+  const text = !run.sid ? `Dynamic verification of ${n} rule${n === 1 ? '' : 's'} is waiting for its session. Start it from the launcher.`
+    : dynbActive(run) ? `Dynamic verification running: ${st.progressed} of ${n} rule${n === 1 ? '' : 's'} have events${run.cancelled ? ' · cancelling' : ''}.`
+    : run.verdicts ? `Dynamic verification ${run.cancelled ? 'cancelled' : 'finished'}: ${st.confirmed} of ${n} rule${n === 1 ? '' : 's'} confirmed.`
+    : `Dynamic verification ${run.cancelled ? 'cancelled' : 'stopped'}: finalize the session to get verdicts for ${n} rule${n === 1 ? '' : 's'}.`;
+  const html = `<div class="ae-banner dynb-banner" role="status">${ico(dynbActive(run) ? 'loader' : 'crosshair')}<span>${esc(text)}</span>
+    <button class="btn btn-ghost btn-sm" type="button" style="margin-left:auto" onclick="dynbOpen('log')">Open log</button>
+    ${dynbActive(run) ? '' : '<button class="btn btn-ghost btn-sm" type="button" onclick="dynbForget()" aria-label="Dismiss the batch banner">Dismiss</button>'}</div>`;
+  if (slot.dataset.html !== html) { slot.dataset.html = html; slot.innerHTML = html; }
 }
 
 function renderVulnCard(group, i, id) {
@@ -8135,9 +9821,18 @@ function renderVulnCard(group, i, id) {
   const dynProbes = vulnDyn.byRule[dynRule] || [];
   // NOT_TESTED only where a probe could give a verdict; a rule no probe covers has no dynamic state at all.
   const dynState = dynV || (vulnDyn.available && dynProbes.length ? 'NOT_TESTED' : '');
-  const dynBadgeHtml = dynV ? dynVerdictChip(dynV) : '';
+  // Flows a reviewer marked as evidence for this rule (D2). Shown here; marking never changed any verdict above.
+  const dynEv = (vulnDyn.evidence && vulnDyn.evidence[dynRule]) || [];
+  const dynEvHtml = dynEv.length ? `<div class="dynv-ev">
+    <div class="dynv-meta">◎ Evidence from captured traffic (${dynEv.length})</div>
+    ${dynEv.map(e => `<div class="dyn-ev-chip">${e.flow ? `<span class="mono">${esc(e.flow.method || '')} ${esc(e.flow.host || '')}${esc(e.flow.path || '')}</span>` : `<span class="mono">${esc(String(e.flow_id).slice(0, 12))}</span>`}${e.note ? ' · ' + esc(e.note) : ''}${e.session_id && vulnDyn.available ? ` <button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}</div>`).join('')}
+  </div>` : '';
   let dynRef = null;
   try { dynRef = v.dyn_evidence_ref ? JSON.parse(v.dyn_evidence_ref) : null; } catch (_) { dynRef = null; }
+  // The reviewer's override (D3): DynVerdict already holds it as the effective verdict; the session's is kept here.
+  const dynOver = dynRef?.override?.verdict ? dynRef.override : null;
+  if (dynOver) vulnDyn.over[dynRule] = dynOver;
+  const dynBadgeHtml = dynV ? dynVerdictChip(dynV) + (dynOver ? ' ' + dynOverMark() : '') : '';
   const dynSid = dynRef?.session_id || v.dyn_session_id || '';
   const dynMeta = dynV
     ? [dynSid ? `Session <span class="mono">${esc(dynSid.slice(0, 8))}</span>` : '',
@@ -8146,20 +9841,31 @@ function renderVulnCard(group, i, id) {
        dynRef?.events?.length ? `event${dynRef.events.length === 1 ? '' : 's'} ${dynRef.events.slice(0, 5).map(e => '#' + esc(String(e))).join(', ')}` : '']
       .filter(Boolean).join(' · ')
     : `${dynProbes.length === 1 ? 'Probe that covers' : 'Probes that cover'} this rule: ${dynProbes.map(p => esc(p.title)).join(', ')}`;
-  const dynPanel = dynState ? `
+  const dynPanel = (dynState || dynEv.length) ? `
         <div class="vuln-section">
-          <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(one verdict for rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
-          <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : ''}">
+          <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
+          <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : dynV === 'REFUTED' ? 'is-refuted' : ''}">
             <div class="dynv-head">
-              ${dynVerdictChip(dynState)}
-              <span>${esc(DYN_VERDICT[dynState]?.line || '')}</span>
+              ${dynState ? `${dynVerdictChip(dynState)}${dynOver ? dynOverMark() : ''}
+              <span>${esc(dynOver ? DYN_OVERRIDE_LINES[dynOver.verdict] || '' : DYN_VERDICT[dynState]?.line || '')}</span>` : '<span>No verdict yet. Flows below were attached as evidence.</span>'}
               <span class="dyn-spacer"></span>
               ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
               ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
             </div>
-            ${dynRef?.reason ? `<div class="dynv-note">${esc(dynRef.reason)}</div>` : ''}
-            <div class="dynv-meta">${dynMeta}</div>
-            ${dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
+            ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session${dynOver.session_id ? ` <span class="mono">${esc(String(dynOver.session_id).slice(0, 8))}</span>` : ''} said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
+            ${dynRef?.reason ? `<div class="dynv-note">${dynOver ? 'Session: ' : ''}${esc(dynRef.reason)}</div>` : ''}
+            ${dynV === 'CONFIRMED' && !dynOver ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
+            ${dynMeta && dynState ? `<div class="dynv-meta">${dynMeta}</div>` : ''}
+            ${dynEvHtml}
+            ${dynV === 'REFUTED' ? '<div class="dynv-meta">Review it: it may be a false positive. The verdict does not change its triage.</div>'
+              : dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
+            ${vulnDyn.available ? `<div class="dynv-actions">
+              <button type="button" class="btn btn-outline btn-sm" data-dyn-ov onclick="dynOverride('${id}','${escAttr(v.rule_id || '')}')">${dynOver ? 'Change override' : 'Override'}</button>
+              ${dynOver ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOverride('${id}','${escAttr(v.rule_id || '')}',true)">Clear override</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm dynh-tog" aria-expanded="false" aria-controls="dynh-${v.id}" onclick="dynHistoryToggle(this,'${id}','${escAttr(v.rule_id || '')}')">${ico('arrowRight')}History</button>
+            </div>
+            ${dynOver && vulnDyn.reportWarning ? `<div class="dynv-meta" style="color:#92400e">${ico('alert')} This override is not in the HTML report: the report comes from an older malimite-cli.jar (see the note above the list).</div>` : ''}
+            <div class="dynh" id="dynh-${v.id}" hidden></div>` : ''}
           </div>
         </div>` : '';
   const locBadge = locCount > 1
@@ -8183,7 +9889,7 @@ function renderVulnCard(group, i, id) {
 
   return `
     <div class="vuln-card ${isFp?'is-fp':''} ${overridden?'is-overridden':''} ${isAiFixed?'is-ai-fixed':''} ${isAiAdded?'is-ai-added':''}"
-         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-dyn="${escAttr(dynState)}" data-search="${escAttr(search)}"
+         id="vuln-${v.id}" data-severity="${escAttr(effSev)}" data-status="${escAttr(status)}" data-dyn="${escAttr(dynState)}" data-dyn-over="${dynOver ? '1' : ''}" data-search="${escAttr(search)}"
          data-rule-id="${escAttr(v.rule_id||'')}" data-rep-id="${v.id}">
       <div class="vuln-head" onclick="toggleVuln(${i})">
         <div class="vuln-head-l">
@@ -9944,6 +11650,7 @@ function tabDownloads(id, detail) {
 }
 
 /* ── init ── */
+loadDynamicStatus();   // shows the Dynamic nav link when the server enables it; pages do not wait for it
 router();
 </script>
 </body>

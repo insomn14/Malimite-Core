@@ -40,7 +40,9 @@ final class DynamicSummary {
         return ruleId != null && ruleId.startsWith(RULE_PREFIX);
     }
 
-    /** {verdict, confidence, reason} for a static rule the session covered, or null. */
+    /** {verdict, confidence, reason} for a static rule a session or a reviewer decided, or null. {@code verdict}
+     * is the effective one; when a reviewer overrode it, {@code override} {verdict, reason, actor, at} and
+     * {@code session_verdict} (absent when no session decided the rule) are passed through too. */
     JSONObject verdictFor(String ruleId) {
         if (ruleId == null) return null;
         JSONArray all = json.optJSONArray("verdicts");
@@ -52,10 +54,21 @@ final class DynamicSummary {
                 out.put("verdict", v.optString("verdict"));
                 out.put("confidence", v.optString("confidence"));
                 out.put("reason", v.optString("reason"));
+                JSONObject override = v.optJSONObject("override");
+                if (override != null) {
+                    out.put("override", override);
+                    if (!v.isNull("session_verdict")) out.put("session_verdict", v.optString("session_verdict"));
+                }
                 return out;
             }
         }
         return null;
+    }
+
+    /** The reviewer's override behind a {@code DYN-} finding (the summary lists it under the static rule id), or null. */
+    JSONObject overrideForDynamicRule(String ruleId) {
+        JSONObject v = isDynamicRule(ruleId) ? verdictFor(ruleId.substring(RULE_PREFIX.length())) : null;
+        return v != null && v.has("override") ? v : null;
     }
 
     /** What the report template shows: counts, the verdict table, network observations, the consent record
