@@ -4834,13 +4834,22 @@ function dynProbeToggled(id) {   // a hand-picked list is a custom plan
   dynPlanUpdate(id);
 }
 
+// A device offered by the server's own bridge runner: Malimite Agent captures with a root redirect, not its VPN.
+function dynIsBridge(dev) { return dev?.runner_label === 'Malimite Agent bridge'; }
+
 function dynPlanUpdate(id) {
   const plan = document.getElementById('dyn-plan');
   if (!plan) return;
-  const sys = document.getElementById('dyn-sysca');
-  if (sys) { sys.disabled = !document.getElementById('dyn-traffic')?.checked; if (sys.disabled) sys.checked = false; }
   // Malimite Agent on the chosen device routes only this app, and can tunnel apps that ignore the system proxy.
   const devNow = dynLaunch.devices?.get(document.querySelector('input[name="dyn-dev"]:checked')?.value) || {};
+  const sys = document.getElementById('dyn-sysca');
+  if (sys) {
+    const was = sys.disabled;
+    sys.disabled = !document.getElementById('dyn-traffic')?.checked;
+    if (sys.disabled) sys.checked = false;
+    // A bridge phone needs root for capture anyway, and without a system CA no HTTPS is readable: on by default.
+    else if (was && dynIsBridge(devNow)) sys.checked = true;
+  }
   const canTunnel = (devNow.agent_modes || []).includes('tunnel');
   const tun = document.getElementById('dyn-tunnel');
   if (tun) {
@@ -4851,7 +4860,9 @@ function dynPlanUpdate(id) {
       : devNow.agent_version ? '(needs Malimite Agent 0.2.0 or later on this device)' : '(needs Malimite Agent on this device)';
   }
   const scope = document.getElementById('dyn-traffic-scope');
-  if (scope) scope.textContent = devNow.agent_version
+  if (scope) scope.textContent = dynIsBridge(devNow)
+    ? ' through the server\'s proxy. Malimite Agent redirects only this app\'s connections with root; other apps and any VPN on the phone are left alone. Secrets are masked before they are stored. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
+    : devNow.agent_version
     ? ' through a local proxy. Malimite Agent routes only this app; the rest of the device keeps its network. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
     : ' through a local proxy. Without Malimite Agent this routes all traffic from the device through the runner, not only this app. Secrets are masked before they leave the runner. Nothing is modified in transit, and pinned connections are reported, not bypassed.';
   const c = dynChosen(), open = dynLaunch.openRules;
@@ -4868,7 +4879,7 @@ function dynPlanUpdate(id) {
       <dt>Preset</dt><dd>${esc((DYN_PRESETS.find(x => x[0] === preset) || [])[1] || '')}</dd>
       <dt>Probes</dt><dd>${c.probes.length}</dd>
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
-      <dt>Traffic</dt><dd>${c.traffic ? [c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
+      <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
         c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
     </dl>
@@ -4891,7 +4902,8 @@ async function dynReview(id) {
   const items = [
     `Install and launch <strong class="mono">${esc(pkg)}</strong> on <strong>${esc(c.devName)}</strong>.`,
     `Load <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}.`,
-    c.traffic && c.agent.agent_version ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
+    c.traffic && dynIsBridge(c.agent) ? `Redirect all of <strong class="mono">${esc(pkg)}</strong>'s TCP connections to the server's proxy with Malimite Agent (root) until the session ends${c.sysca ? ', with the proxy CA mounted as a system CA' : ''}. Other apps and any VPN on the phone are left alone. Secrets are masked before they are stored.` : '',
+    c.traffic && c.agent.agent_version && !dynIsBridge(c.agent) ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
     c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
     `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
     c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
