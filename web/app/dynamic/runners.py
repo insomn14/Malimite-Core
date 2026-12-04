@@ -101,6 +101,8 @@ class RunnerConn:
     last_seen: float = field(default_factory=time.time)
     devices: list[dict[str, Any]] = field(default_factory=list)
     active_sessions: list[str] = field(default_factory=list)
+    frida_clients: list[str] | None = None    # versions in the runner's Frida client pool; None: not reported
+    frida_auto_install: bool | None = None
 
     async def send(self, message: dict[str, Any]) -> None:
         await self.ws.send_json(message)

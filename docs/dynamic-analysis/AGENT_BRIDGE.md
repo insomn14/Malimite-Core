@@ -39,13 +39,14 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 | `install` | `url` (absolute, same origin as the server), `sha256`, `package`, `size` | `version_name` | Downloads with the agent's Bearer token, checks size and SHA-256, installs with `su -c pm install -r -t`. No root: `ok: false`, "Root is not granted to Malimite Agent". |
 | `frida_start` | none | `port`, `version` | Starts the agent's own frida-server (downloaded or bundled) on its configured port. Already listening: ok. |
 | `frida_stop` | none | `{}` | |
+| `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session and works while sessions are switched off. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
 | `app_uid` | `package` | `uid` | PackageManager, no root. |
 | `force_stop` | `package` | `{}` | `su -c am force-stop`. |
 | `tcp_open` | `stream` (uint32), `port` | `{}` | Connects to `127.0.0.1:port` on the phone. **Only the frida-server port the agent itself runs is allowed**; any other port: `ok: false`. |
 | `tcp_close` | `stream` | `{}` | Either side may send it (as a `cmd` from web, or as `{"type": "tcp_close", "stream": n}` from the agent when the phone side closes). |
 
-The agent refuses every command except `status` while sessions are switched off, and every command except `status`
-and `consent` for a session that was not allowed on the phone (the web passes `session_id` in `args` of `install`,
+The agent refuses every command except `status` and `frida_prompt` while sessions are switched off, and every command except `status`,
+`consent` and `frida_prompt` for a session that was not allowed on the phone (the web passes `session_id` in `args` of `install`,
 `frida_start`, `force_stop` and `tcp_open`, and the agent checks it against the last allowed one).
 
 ## 2. Web ⇄ bridge runner (runner token)
@@ -79,7 +80,10 @@ this purpose on each start (the previous bridge token is revoked), label `Malimi
 
 | web/.env | Passed as | Meaning |
 |---|---|---|
-| `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | A Python with the `frida` module whose version matches the agents' frida-server |
+| `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | The Python that runs the runner. It needs no `frida` module (each session uses a client from the pool); one that has it still works, and its version may serve as a pool entry |
+| `DYNAMIC_FRIDA_CLIENTS` | `MALIMITE_FRIDA_CLIENTS` | Frida client pool, one venv per version `<dir>/<version>/`. Default `~/.cache/malimite/frida-clients` |
+| `DYNAMIC_FRIDA_AUTO_INSTALL` | `MALIMITE_FRIDA_AUTO_INSTALL` | `true` (default): install a missing client version from PyPI on first use. `false`: such a device reports `frida_client_status: "missing"` and cannot start a session |
+| `DYNAMIC_FRIDA_MATCH` | `MALIMITE_FRIDA_MATCH` | `exact` (default) or `major` |
 | `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle |
 | `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
 
@@ -92,7 +96,8 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 
 - `list_devices` / `device_info`: one device per connected agent: serial `agent:<agent_id>`, label = model, platform
   android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
-  `frida_server` = running version or `none`, `frida_client`, `frida_match`, `agent_version`, `agent_modes`).
+  `frida_server` = running version or `none`, `frida_client`, `frida_match`, `frida_client_status`, `agent_version`,
+  `agent_modes`).
 - `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
   `frida_start`.
 - `open_run`: `tunnels` to the agent's frida port → `frida.get_device_manager().add_remote_device("127.0.0.1:<local>")`

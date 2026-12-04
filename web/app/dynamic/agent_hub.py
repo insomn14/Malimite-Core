@@ -356,6 +356,22 @@ def bridge_state(agent_id: str) -> dict[str, Any] | None:
             "runner": bool(_bridge_runner and runners.get(_bridge_runner))}
 
 
+async def frida_prompt(agent_id: str, reason: str) -> None:
+    """The agent shows a notification that opens its Frida server screen. 409 without a bridge socket."""
+    conn = _live.get(agent_id)
+    if conn is None or conn.status is None:
+        raise HTTPException(status_code=409, detail="This phone is not connected to the server. Open Malimite Agent "
+                                                    "and switch on Sessions from this server.")
+    try:
+        res = await conn.cmd("frida_prompt", {"reason": reason}, 15)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="The agent did not answer in 15 s")
+    except AgentGone:
+        raise HTTPException(status_code=409, detail="The agent disconnected")
+    if not res.get("ok"):
+        raise HTTPException(status_code=502, detail=str(res.get("error") or "The agent refused the prompt")[:300])
+
+
 async def disconnect(agent_id: str) -> None:
     """An unpaired agent's token is revoked; its open socket must not outlive it."""
     conn = _live.pop(agent_id, None)
@@ -535,7 +551,7 @@ class CmdIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # install and tcp_* are not here: the web builds the install URL itself and owns the stream ids.
-    op: Literal["status", "consent", "frida_start", "frida_stop", "app_uid", "force_stop",
+    op: Literal["status", "consent", "frida_start", "frida_stop", "frida_prompt", "app_uid", "force_stop",
                 "redirect_start", "redirect_stop", "system_ca_install", "system_ca_remove"]
     args: dict[str, Any] = Field(default_factory=dict)
     timeout_s: float = Field(default=30, gt=0, le=180)
@@ -594,6 +610,8 @@ async def bridge_cmd(agent_id: str, body: CmdIn, authorization: str = Header("")
     if body.op in ("redirect_start", "redirect_stop", "system_ca_install", "system_ca_remove") and \
             not _on_agent(str(body.args.get("session_id") or ""), agent_id):
         raise HTTPException(status_code=403, detail="that session is not running on this agent")
+    if body.op == "frida_prompt" and not (isinstance(body.args.get("reason"), str) and len(body.args["reason"]) <= 200):
+        raise HTTPException(status_code=422, detail="frida_prompt needs a reason of at most 200 characters")
     if body.op == "consent":
         summary, wait = body.args.get("summary"), body.args.get("timeout_s", 60)
         if not isinstance(summary, str) or len(summary) > 500:
@@ -677,7 +695,10 @@ def _bridge_env(token: str) -> dict[str, str]:
                MALIMITE_WEB_URL=settings.dynamic_agent_bridge_web_url or f"http://127.0.0.1:{settings.port}",
                MALIMITE_RUNNER_TOKEN=token,
                MALIMITE_RUNNER_LABEL=BRIDGE_LABEL,
-               MALIMITE_API_KEY=settings.api_key)  # the runner fetches the APK token URL behind the API key
+               MALIMITE_API_KEY=settings.api_key,  # the runner fetches the APK token URL behind the API key
+               MALIMITE_FRIDA_CLIENTS=os.path.expanduser(settings.dynamic_frida_clients),
+               MALIMITE_FRIDA_AUTO_INSTALL="1" if settings.dynamic_frida_auto_install else "0",
+               MALIMITE_FRIDA_MATCH=settings.dynamic_frida_match)
     if settings.dynamic_agent_bridge_java_bridge:
         env["MALIMITE_JAVA_BRIDGE"] = settings.dynamic_agent_bridge_java_bridge
     return env
