@@ -1664,7 +1664,7 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
 .dyng-pf li .ico{margin-top:.15rem}
 .dyng-pf strong{display:block}
 .dyng-pf .d{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
-.dyng-pf .ok strong,.dyng-pf .ok .ico{color:var(--green)}
+.dyng-pf .ok strong{color:#166534}.dyng-pf .ok .ico{color:var(--green)}
 .dyng-pf .warn strong,.dyng-pf .warn .ico{color:var(--medium)}
 .dyng-pf .unk .ico{color:var(--muted)}
 .dyng-warn{color:var(--medium)}
@@ -5607,7 +5607,7 @@ function dyngProbes(view, probes) {
           <div class="search-ctl">${ico('search')}<input class="ctl" id="dyng-q" type="search" placeholder="Search name, id or rule id" aria-label="Search probes"></div>
           <select class="ctl" id="dyng-platform" aria-label="Platform"><option value="">All platforms</option>${opts('platform')}</select>
           <select class="ctl" id="dyng-phase" aria-label="Phase"><option value="">All phases</option>${opts('phase')}</select>
-          <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${opts('intrusiveness')}</select>
+          <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${[...new Set(probes.map(p => p.intrusiveness))].sort().map(v => `<option value="${escAttr(v)}">${esc(DYNG_INTR[v] || v)}</option>`).join('')}</select>
           <span class="muted" id="dyng-count" role="status" aria-live="polite"></span>
         </div>
         <div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table">
@@ -5656,9 +5656,9 @@ function dyngProbeRows(probes) {
   document.getElementById('dyng-rows').innerHTML = shown.length ? shown.map(p => `
     <tr class="dyng-row${p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${p.id === st.sel}">
       <td><strong>${esc(p.title)}</strong><div class="muted mono">${esc(p.id)} · v${esc(p.version)}</div></td>
-      <td>${esc(p.phase)}</td>
+      <td><span class="dyn-phase">${esc(p.phase)}</span></td>
       <td>${esc(p.platform)}</td>
-      <td title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)}</td>
+      <td>${dynIntrBadge(p.intrusiveness)}</td>
       <td class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
     </tr>`).join('') : '<tr><td colspan="5" class="muted">No probe matches.</td></tr>';
   const p = probes.find(x => x.id === st.sel);
@@ -5668,8 +5668,8 @@ function dyngProbeRows(probes) {
     <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button>
     <h3 style="margin:0">${esc(p.title)}</h3>
     <div style="margin-top:.4rem;display:flex;gap:.35rem;flex-wrap:wrap">
-      <span class="badge badge-queued" title="${escAttr(p.intrusiveness)}">${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness</span>
-      <span class="badge badge-queued">${esc(p.phase)}</span><span class="badge badge-queued">${esc(p.platform)}</span>
+      ${dynIntrBadge(p.intrusiveness)}
+      <span class="dyn-phase">${esc(p.phase)}</span><span class="dyn-phase">${esc(p.platform)}</span>
     </div>
     <dl>
       <dt>ID</dt><dd class="mono">${esc(p.id)}</dd>
@@ -5681,7 +5681,9 @@ function dyngProbeRows(probes) {
         `<span class="mono">${esc(k)}</span> <span class="muted">(${esc(v.type)}, default ${esc(String(v.default))})</span>`).join('<br>')}</dd>` : ''}
       <dt>SHA-256</dt><dd class="mono" title="${escAttr(p.sha256)}">${esc(p.sha256.slice(0, 16))}…</dd>
     </dl>
-    <p class="muted" style="font-size:.78rem;margin:0">Observe only. The script is pinned by this hash; the runner refuses a script that does not match it.</p>`
+    <p class="muted" style="font-size:.78rem;margin:0">${p.intrusiveness === 'bypass'
+      ? '<strong>Changes the app\'s behavior</strong> (it disables a protection so traffic can be inspected). It is never picked by a preset and needs its own confirmation when you start a session. '
+      : p.intrusiveness === 'active' ? 'Alters calls it hooks. ' : 'Observe only. '}The script is pinned by this hash; the runner refuses a script that does not match it.</p>`
     : '<p class="muted">No probe selected.</p>';
 }
 
