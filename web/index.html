@@ -270,7 +270,7 @@ select.ctl{appearance:none;-webkit-appearance:none;padding-right:2.1rem;cursor:p
 
 /* badges */
 .badge{display:inline-block;padding:.15rem .5rem;border-radius:999px;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.03em}
-.badge-queued{background:#f3f4f6;color:var(--muted)}
+.badge-queued{background:#f3f4f6;color:#4b5563}   /* was var(--muted): 4.4:1 on this background, under the 4.5:1 minimum for small text */
 .badge-running{background:#fef3c7;color:var(--yellow)}
 .badge-done{background:#dcfce7;color:var(--green)}
 .badge-error{background:#fee2e2;color:var(--red)}
@@ -1493,16 +1493,49 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynl-card.is-off{opacity:.55;cursor:not-allowed}
 .dynl-card input{margin-top:.2rem}
 .dynl-sub{display:block;font-size:.76rem;color:var(--muted);margin-top:.2rem}
-.dynl-plan{position:sticky;top:1rem}
+.dynl-plan{position:sticky;top:4.5rem}   /* below the 52px navigation */
+.dynl-crumb{font-size:.8rem;color:var(--muted);margin-bottom:.35rem}
+.dynl-crumb a{text-decoration:underline}   /* a link among text must not rest on colour alone */
+.dynl-title{font-size:1.3rem;margin:0}
+.dynl-hint{font-weight:400;font-size:.78rem;color:var(--muted)}
+.dynl-presets{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.dynl-meta{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-top:.5rem;font-size:.76rem}
+/* Mode as one control with the choices side by side, not a card each */
+.dynl-seg{display:inline-flex;border:1px solid var(--border-strong,#8b909a);border-radius:8px;overflow:hidden}
+.dynl-seg label{position:relative;cursor:pointer}
+.dynl-seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.dynl-seg span{display:block;padding:.45rem 1.2rem;font-weight:600;font-size:.88rem;background:var(--surface)}
+.dynl-seg label+label span{border-left:1px solid var(--border-strong,#8b909a)}
+.dynl-seg input:checked+span{background:var(--accent);color:#fff}
+.dynl-seg input:focus-visible+span{outline:2px solid var(--accent);outline-offset:-3px}
+/* Intrusiveness: bars and a word, so the level never rests on colour alone */
+.dyn-intr{display:inline-flex;align-items:center;gap:.3rem;padding:.05rem .45rem;border-radius:6px;font-size:.72rem;font-weight:700;border:1px solid;white-space:nowrap}
+.dyn-intr i{display:inline-flex;align-items:flex-end;gap:1px}
+.dyn-intr i b{display:block;width:3px;border-radius:1px;background:currentColor;opacity:.28}
+.dyn-intr i b:nth-child(1){height:5px}.dyn-intr i b:nth-child(2){height:8px}.dyn-intr i b:nth-child(3){height:11px}
+.dyn-intr i.n1 b:nth-child(-n+1),.dyn-intr i.n2 b:nth-child(-n+2),.dyn-intr i.n3 b{opacity:1}
+.dyn-intr-low{color:#047857;border-color:#6ee7b7;background:#ecfdf5}
+.dyn-intr-medium{color:#92400e;border-color:#fcd34d;background:#fffbeb}
+.dyn-intr-high{color:#b91c1c;border-color:#fca5a5;background:#fef2f2}
+.dyn-phase{font-size:.66rem;font-weight:700;letter-spacing:.04em;color:var(--muted);border:1px solid var(--border);border-radius:4px;padding:0 .35rem}
 .dynl-dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.75rem 0}
 .dynl-dl dt{color:var(--muted)}
 .dynl-dl dd{margin:0;overflow-wrap:anywhere}
 .dynl-k{font-size:.8rem;font-weight:700;margin-top:.5rem}
 .dynl-bar{height:6px;border-radius:999px;background:#e5e7eb;margin:.4rem 0 .25rem;overflow:hidden}
 .dynl-bar span{display:block;height:100%;background:var(--accent)}
-.dyn-probes{display:flex;flex-direction:column;gap:.5rem;margin-top:.25rem}
-.dyn-probe{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;cursor:pointer}
-.dyn-probe input{margin-top:.2rem}
+.dyn-probes{display:flex;flex-direction:column;margin-top:.25rem}
+.dyn-probe-box{margin-top:.75rem;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.dyn-probe-box summary{padding:.6rem .8rem;cursor:pointer;font-size:.86rem;font-weight:600}
+.dyn-probe-box[open] summary{border-bottom:1px solid var(--border)}
+.dyn-probe-box .dyn-probes{padding:.2rem .8rem .5rem;margin-top:0}
+.dyn-probe{display:flex;gap:.7rem;align-items:flex-start;font-size:.9rem;cursor:pointer;padding:.55rem 0;border-bottom:1px solid var(--border)}
+.dyn-probe:last-child{border-bottom:0}
+.dyn-probe input{margin-top:.25rem}
+.dyn-probe-body{display:flex;flex-direction:column;gap:.15rem;min-width:0}
+.dyn-probe-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.dyn-probe-id{font-size:.76rem}
+.dyn-probe-rules{font-size:.78rem;color:var(--accent-h)}
 .dyn-table-wrap{overflow-x:auto}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -1609,8 +1642,9 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
-.dyn-opt{display:flex;gap:.6rem;align-items:flex-start;font-size:.9rem;margin-top:.5rem;cursor:pointer}
-.dyn-opt-sub{margin-left:1.6rem}
+.dyn-opt{display:flex;gap:.75rem;align-items:flex-start;font-size:.9rem;margin-top:.75rem;cursor:pointer}
+.dyn-opt .switch{margin-top:.05rem}
+.dyn-opt-sub{margin-left:2.4rem}
 .dyn-flows{border:1px solid var(--border);border-radius:var(--radius);max-height:420px;overflow:auto;background:var(--surface)}
 .dyn-flow{display:grid;grid-template-columns:5.5rem 4rem 1fr 3.5rem;gap:.5rem;align-items:center;padding:.4rem .6rem;border-bottom:1px solid var(--border);font-size:.85rem;cursor:pointer}
 .dyn-flow:last-child{border-bottom:0}
@@ -4380,6 +4414,13 @@ function dynNavRecPaint() {
 function dynamicAvailable(detail) {
   return dynGlobal.enabled && String(detail?.state || '') === 'done' && /\.apk$/i.test(String(detail?.filename || ''));
 }
+// An intrusiveness level as a badge (Low, Medium or High) with bars, so the bypass probe stands out from the observers.
+// `prefix` turns a bound into text, for example "Up to " + "High".
+function dynIntrBadge(intr, prefix = '') {
+  const label = (typeof DYNG_INTR !== 'undefined' && DYNG_INTR[intr]) || intr || 'Low';
+  const n = {passive: 1, active: 2, bypass: 3}[intr] || 1;
+  return `<span class="dyn-intr dyn-intr-${esc(label.toLowerCase())}" title="${escAttr(label)} intrusiveness"><i class="n${n}" aria-hidden="true"><b></b><b></b><b></b></i>${esc(prefix + label)}</span>`;
+}
 function dynBadge(state) {
   return `<span class="badge badge-${DYN_BADGE[state] || 'queued'}">${esc(state)}</span>`;
 }
@@ -4593,8 +4634,11 @@ async function tabDynamic(el, id, detail) {
 const dynLaunch = {package: '', openRules: new Set(), titles: new Map()};
 const DYN_PRESETS = [
   ['findings', 'From static findings', "Picks the probes that can verify this scan's open findings."],
-  ['all', 'All probes', 'Every probe in the catalog.'],
-  ['custom', 'Custom', 'Your own choice in the list below.'],
+  ['passive', 'Passive baseline', 'Every probe that only observes. Safe to run on any build.'],
+  ['storage', 'Storage & crypto', 'SharedPreferences, files and Cipher usage.'],
+  ['network', 'Network & pinning', 'TLS trust failures and WebView loads. It only observes: defeating pinning is a separate choice under Custom.'],
+  ['all', 'All probes', 'Every probe except the one that defeats TLS pinning.'],
+  ['custom', 'Custom', 'Pick the probes yourself, including the one that defeats TLS pinning.'],
 ];
 // Guided: a checklist in the console, one step per rule. A rule counts as covered only when its step is ticked AND a
 // probe covering it emitted an event; only then can a quiet probe give NOT_REPRODUCED (ADR-013).
@@ -4608,6 +4652,9 @@ function dynPresetProbes(key, probes) {
   const auto = probes.filter(p => p.intrusiveness !== 'bypass');
   if (key === 'findings') return auto.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
   if (key === 'all') return auto.map(p => p.id);
+  if (key === 'passive') return auto.filter(p => p.intrusiveness === 'passive').map(p => p.id);
+  if (key === 'storage') return auto.filter(p => p.phase === 'SECRETS').map(p => p.id);
+  if (key === 'network') return auto.filter(p => p.phase === 'TRANSPORT').map(p => p.id);
   return null;   // custom: keep what is ticked
 }
 
@@ -4651,19 +4698,35 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
   const deviceCards = dynDeviceCardsHtml(id, devices);
   const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
   const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
-  const presetCards = DYN_PRESETS.map(([k, label, desc]) => `
-    <label class="dynl-card">
-      <input type="radio" name="dyn-preset" value="${k}" ${k === preset ? 'checked' : ''} onchange="dynPreset('${id}', this.value)">
+  // A preset card says what it would load: how many probes, and the strongest intrusiveness among them. No preset
+  // includes the bypass probe (see dynPresetProbes), so only Custom can reach High.
+  const rankI = {passive: 0, active: 1, bypass: 2};
+  const maxIntrOf = list => list.reduce((m, p) => (rankI[p.intrusiveness] > rankI[m] ? p.intrusiveness : m), 'passive');
+  const presetCards = DYN_PRESETS.map(([k, label, desc]) => {
+    const ids = dynPresetProbes(k, probes);   // null for Custom
+    const chosen = ids ? probes.filter(p => ids.includes(p.id)) : [];
+    const none = !!ids && !ids.length;
+    const meta = none ? '<span class="muted">No probe matches</span>'
+      : k === 'custom' ? `${dynIntrBadge(maxIntrOf(probes), 'Up to ')}<span class="muted">${probes.length} probes to choose from</span>`
+      : `${dynIntrBadge(maxIntrOf(chosen))}<span class="muted">${chosen.length} probe${chosen.length === 1 ? '' : 's'}</span>`;
+    return `
+    <label class="dynl-card${none ? ' is-off' : ''}">
+      <input type="radio" name="dyn-preset" value="${k}" ${k === preset ? 'checked' : ''} ${none ? 'disabled' : ''} onchange="dynPreset('${id}', this.value)">
       <span><strong>${esc(label)}</strong>${k === 'findings' ? ' <span class="badge badge-queued">Recommended</span>' : ''}
-        <span class="dynl-sub">${esc(desc)}</span></span>
-    </label>`).join('');
+        <span class="dynl-sub">${esc(desc)}</span>
+        <span class="dynl-meta">${meta}</span></span>
+    </label>`;
+  }).join('');
   const probeRows = probes.map(p => {
     const open = p.rules.filter(r => dynLaunch.openRules.has(r)).length;
     return `
     <label class="dyn-probe">
       <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${ticked.has(p.id) ? 'checked' : ''} onchange="dynProbeToggled('${id}')">
-      <span><strong>${esc(p.title)}</strong><span class="muted mono"> ${esc(p.id)}@${esc(p.version)}</span>
-      <span class="muted"> · ${esc(DYNG_INTR[p.intrusiveness] || p.intrusiveness)} intrusiveness${open ? ` · verifies ${open} open finding rule${open === 1 ? '' : 's'}` : ''}</span></span>
+      <span class="dyn-probe-body">
+        <span class="dyn-probe-top"><strong>${esc(p.title)}</strong>${dynIntrBadge(p.intrusiveness)}<span class="dyn-phase">${esc(p.phase)}</span></span>
+        <span class="dyn-probe-id muted mono">${esc(p.id)}@${esc(p.version)}</span>
+        ${open ? `<span class="dyn-probe-rules">Verifies ${open} open finding rule${open === 1 ? '' : 's'}</span>` : ''}
+      </span>
     </label>`;
   }).join('');
   const sessionRows = sessions.length
@@ -4697,30 +4760,32 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
     <div class="dyn-stack" id="dyn-stack">
       <div class="dynl">
       <div class="card" id="dyn-launch">
-        <h3>New dynamic session</h3>
-        <p class="muted" style="margin:.25rem 0 .75rem">Run <span class="mono">${esc(detail.bundle_id || '')}</span> on a device, load probes, and verify static findings against real behavior. Probes observe; the app gets real answers.</p>
+        <div class="dynl-crumb" role="navigation" aria-label="Breadcrumb"><a href="#/dynamic">Dynamic</a><span aria-hidden="true"> › </span><span aria-current="page">New session</span></div>
+        <h3 class="dynl-title">New dynamic session</h3>
+        <p class="muted" style="margin:.25rem 0 1rem">Run <span class="mono">${esc(detail.bundle_id || '')}</span> on a device, load probes, and verify static findings against real behavior. Probes observe; the app gets real answers.</p>
         ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .75rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
         <fieldset class="dynl-step"><legend><span class="dynl-n">1</span> Device</legend>
           ${devices.length ? `<div class="dynl-cards" id="dyn-dev-cards">${deviceCards}</div>` : noRunner}
         </fieldset>
-        <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probes</legend>
-          <div class="dynl-cards">${presetCards}</div>
-          <div class="dyn-probes" style="margin-top:.75rem">${probeRows}</div>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probes <span class="dynl-hint">the preset sets the plan on the right</span></legend>
+          <div class="dynl-cards dynl-presets">${presetCards}</div>
+          <details class="dyn-probe-box" id="dyn-probe-box"${preset === 'custom' ? ' open' : ''} ontoggle="dynProbeSum()">
+            <summary><span id="dyn-probe-sum"></span></summary>
+            <div class="dyn-probes">${probeRows}</div>
+          </details>
         </fieldset>
-        <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Capture</legend>
-          <label class="dyn-opt"><input type="checkbox" id="dyn-traffic" onchange="dynPlanUpdate('${id}')">
+        <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Mode</legend>
+          <div class="dynl-seg" role="radiogroup" aria-label="Mode">${DYN_MODES.map(([k, label]) => `
+            <label><input type="radio" name="dyn-mode" value="${k}" ${k === 'manual' ? 'checked' : ''} onchange="dynPlanUpdate('${id}')"><span>${esc(label)}</span></label>`).join('')}</div>
+          <p class="dynl-sub" id="dyn-mode-desc" style="margin:.5rem 0 0"></p>
+        </fieldset>
+        <fieldset class="dynl-step"><legend><span class="dynl-n">4</span> Capture</legend>
+          <label class="dyn-opt"><span class="switch"><input type="checkbox" id="dyn-traffic" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
             <span><strong>Capture HTTP(S) traffic</strong><span class="muted" id="dyn-traffic-scope"></span></span></label>
-          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-tunnel" disabled onchange="dynPlanUpdate('${id}')">
+          <label class="dyn-opt dyn-opt-sub"><span class="switch"><input type="checkbox" id="dyn-tunnel" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
             <span>Capture all of the app's traffic <span class="muted" id="dyn-tunnel-why"></span></span></label>
-          <label class="dyn-opt dyn-opt-sub"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')">
+          <label class="dyn-opt dyn-opt-sub"><span class="switch"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
             <span>Install the proxy CA as a system CA <span class="muted">(rootable emulator only; removed when the session ends). Without it you must install the CA by hand and many apps will not trust it.</span></span></label>
-        </fieldset>
-        <fieldset class="dynl-step"><legend><span class="dynl-n">4</span> Mode</legend>
-          <div class="dynl-cards">${DYN_MODES.map(([k, label, desc]) => `
-            <label class="dynl-card">
-              <input type="radio" name="dyn-mode" value="${k}" ${k === 'manual' ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
-              <span><strong>${esc(label)}</strong><span class="dynl-sub">${esc(desc)}</span></span>
-            </label>`).join('')}</div>
         </fieldset>
       </div>
       <aside class="card dynl-plan" id="dyn-plan" aria-live="polite"></aside>
@@ -4948,6 +5013,9 @@ function dynChosen() {
 function dynPreset(id, key) {
   const want = dynPresetProbes(key, dynView.probes || []);
   if (want) document.querySelectorAll('input[name="dyn-probe"]').forEach(i => { i.checked = want.includes(i.value); });
+  // Custom is the one choice made in the list, so the list opens for it.
+  const box = document.getElementById('dyn-probe-box');
+  if (box && key === 'custom') box.open = true;
   dynPlanUpdate(id);
 }
 
@@ -5002,7 +5070,7 @@ function dynPlanUpdate(id) {
       <dt>Device</dt><dd>${c.dev ? esc(c.devName) : '<span class="muted">none</span>'}</dd>
       <dt>Preset</dt><dd>${esc((DYN_PRESETS.find(x => x[0] === preset) || [])[1] || '')}</dd>
       <dt>Probes</dt><dd>${c.probes.length}</dd>
-      <dt>Max intrusiveness</dt><dd>${c.probes.length ? esc(DYNG_INTR[maxIntr]) : '—'}</dd>
+      <dt>Max intrusiveness</dt><dd>${c.probes.length ? dynIntrBadge(maxIntr) : '—'}</dd>
       <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
         c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
@@ -5019,6 +5087,18 @@ function dynPlanUpdate(id) {
     <div class="dynl-sub" style="margin-top:.4rem">You confirm authorization on the next step. Nothing runs on the device before that.</div>
     <div id="dyn-msg"></div>`;
   dynFridaQrFill(plan);
+  dynProbeSum();
+  const md = document.getElementById('dyn-mode-desc');
+  if (md) md.textContent = (DYN_MODES.find(m => m[0] === c.mode) || [])[2] || '';
+}
+
+// The line on the folded probe list: how many probes the plan loads, and what the list is for.
+function dynProbeSum() {
+  const sum = document.getElementById('dyn-probe-sum');
+  if (!sum) return;
+  const n = document.querySelectorAll('input[name="dyn-probe"]:checked').length, all = (dynView.probes || []).length;
+  const open = document.getElementById('dyn-probe-box')?.open;
+  sum.textContent = `${n} of ${all} probes selected. ${open ? 'Hide the list' : 'Show the list'}`;
 }
 
 // The consent step: says exactly what will happen, and Start stays disabled until every box is ticked.
