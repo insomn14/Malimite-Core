@@ -267,6 +267,7 @@ def device_info(agent: dict[str, Any]) -> dict[str, Any]:
         "frida_server_binary": None, "frida_server_binary_error": None,
         "agent_version": str(dev.get("agent_version") or status.get("agent_version") or UNKNOWN)[:20],
         "agent_modes": [m for m in ("proxy", "tunnel") if m in modes] if isinstance(modes, list) else ["proxy"],
+        "agent_status_verified": True,  # sent by the paired agent over its own token, not read from logcat
     }
     if not version:
         info["frida_server_binary_error"] = ("Malimite Agent has no frida-server yet; get one in the app "

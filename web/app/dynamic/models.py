@@ -420,6 +420,7 @@ class DeviceOut(BaseModel):
     frida_server_binary_error: str | None = None
     agent_version: str | None = None        # Malimite Agent installed on the device, or None
     agent_modes: list[str] | None = None    # capture modes it supports: proxy, tunnel
+    agent_status_verified: bool | None = None  # False: read from logcat (an agent without the status provider)
 
 
 class ProbeOut(BaseModel):

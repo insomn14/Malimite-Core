@@ -34,6 +34,13 @@ PROXY_PREFIX = "127.0.0.1:"
 # proxy, through the agent's per-app VPN, instead of the device-wide http_proxy setting.
 AGENT_PACKAGE = "io.malimite.agent"
 AGENT_CONTROL = f"{AGENT_PACKAGE}/.ControlActivity"
+# The agent's status, read from its ContentProvider (0.3.0+): readable only with android.permission.DUMP (the adb
+# shell), and answered only by the app that owns the authority, unlike a logcat line any app can write.
+AGENT_STATUS_AUTHORITY = f"{AGENT_PACKAGE}.status"
+AGENT_STATUS_URI = f"content://{AGENT_STATUS_AUTHORITY}/status"
+# `dumpsys package io.malimite.agent` lists the authorities that package owns, and the provider class behind each.
+AGENT_PROVIDER_OWNED = re.compile(rf"\[{re.escape(AGENT_STATUS_AUTHORITY)}\]:\s*\n\s*Provider\{{\S+ "
+                                  rf"{re.escape(AGENT_PACKAGE)}/\.StatusProvider\}}")
 AGENT_WAIT = 6.0
 # A frida-server the user downloaded in the agent (official, or a third-party build). A fixed path in the app's private
 # storage, read as root: never a path from the agent's status line, which any app can forge in logcat.
@@ -53,8 +60,11 @@ FRIDA_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm", "x86
 class AndroidBackend(Backend):
     def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None,
                  external_port: int | None = None, java_bridge: str | None = None,
-                 server_port: int | None = None):
+                 server_port: int | None = None, serials: list[str] | None = None):
         self._adb = adb
+        # MALIMITE_SERIALS: the only devices this runner lists, probes, or runs sessions on (empty: all of them).
+        self._serials = frozenset(serials or ())
+        self._skipped: set[str] = set()  # serials already logged as skipped
         # Device port of the managed frida-server (MALIMITE_FRIDA_SERVER_PORT): another port than 27042 leaves a
         # frida-server someone else runs there alone. Malimite Agent's own port, when its server is used, wins.
         self._server_port = server_port or REMOTE_FRIDA_PORT
@@ -68,6 +78,7 @@ class AndroidBackend(Backend):
         self._server_version: dict[str, str] = {}  # version of the frida-server prepare() started, when it knows it
         self._agent_frida_version: dict[str, str] = {}  # the version Malimite Agent's status gives its frida-server
         self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
+        self._agent_verified: dict[str, bool] = {}  # False: the last status came from logcat (an agent before 0.3.0)
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
         self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
@@ -101,6 +112,11 @@ class AndroidBackend(Backend):
         devices = []
         for line in out.splitlines()[1:]:
             parts = line.split()
+            if len(parts) >= 2 and parts[1] == "device" and not self._allowed(parts[0]):
+                if parts[0] not in self._skipped:
+                    self._skipped.add(parts[0])
+                    log.info("skipping device %s: not in MALIMITE_SERIALS", parts[0])
+                continue
             if len(parts) >= 2 and parts[1] == "device":
                 model = next((p.split(":", 1)[1] for p in parts[2:] if p.startswith("model:")), parts[0])
                 devices.append({"serial": parts[0], "label": model.replace("_", " "), "platform": "android"})
@@ -126,7 +142,8 @@ class AndroidBackend(Backend):
     def _probe_device(self, serial: str) -> dict[str, Any]:
         info: dict[str, Any] = {"adb_ok": False, "android_version": UNKNOWN, "sdk": UNKNOWN, "abi": UNKNOWN,
                                 "root": UNKNOWN, "frida_server": UNKNOWN, "frida_server_binary": None,
-                                "frida_server_binary_error": None, "agent_version": None, "agent_modes": None}
+                                "frida_server_binary_error": None, "agent_version": None, "agent_modes": None,
+                                "agent_status_verified": None}
         deadline = time.monotonic() + PROBE_DEADLINE
         # The frida-server a session would use: the managed binary or Malimite Agent's, else the one running now.
         target: str | None = None
@@ -160,6 +177,7 @@ class AndroidBackend(Backend):
             if probe is not None:
                 status = probe[1]
                 info["agent_version"] = str(status.get("agent_version") or UNKNOWN)[:20]
+                info["agent_status_verified"] = self._agent_verified.get(serial, False)
                 modes = status.get("modes")
                 info["agent_modes"] = [m for m in ("proxy", "tunnel") if m in modes] if isinstance(modes, list) \
                     else ["proxy"]  # 0.1.0 reports no modes and only knows the proxy mode
@@ -212,7 +230,12 @@ class AndroidBackend(Backend):
                 return version
         return UNKNOWN
 
+    def _allowed(self, serial: str) -> bool:
+        return not self._serials or serial in self._serials
+
     def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+        if not self._allowed(serial):
+            raise RuntimeError(f"device {serial} is not in this runner's MALIMITE_SERIALS")
         self._root.pop(serial, None)  # the device may have rebooted since the last session; check root again
         self._su_ok.pop(serial, None)
         self._server_version.pop(serial, None)
@@ -371,8 +394,12 @@ class AndroidBackend(Backend):
         return rc == 0 and "package:" in out
 
     def _agent_status(self, serial: str) -> dict[str, Any] | None:
-        """The agent's MALIMITE_AGENT status line, after asking it for a fresh one."""
-        return fresh_agent_status(lambda *a: self._dev(serial, *a, timeout=15))
+        """The agent's current status (see read_agent_status)."""
+        return self._read_agent_status(serial, lambda *a: self._dev(serial, *a, timeout=15))
+
+    def _read_agent_status(self, serial: str, adb: Callable[..., tuple[int, str]]) -> dict[str, Any] | None:
+        status, self._agent_verified[serial] = read_agent_status(adb)
+        return status
 
     def _agent_probe(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None
                      ) -> tuple[str, dict[str, Any]] | None:
@@ -382,7 +409,7 @@ class AndroidBackend(Backend):
         apk = next((line[len("package:"):].strip() for line in out.splitlines() if line.startswith("package:")), "")
         if rc != 0 or not apk.endswith("/base.apk"):
             return None
-        return apk[:-len("/base.apk")], fresh_agent_status(adb) or {}
+        return apk[:-len("/base.apk")], self._read_agent_status(serial, adb) or {}
 
     def _agent_frida(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None,
                      probe: tuple[str, dict[str, Any]] | None | bool = False) -> tuple[str | None, str | None]:
@@ -618,6 +645,28 @@ def agent_status_from_log(logcat: str, nonce: str | None = None) -> dict[str, An
             if nonce is None or (isinstance(status, dict) and status.get("nonce") == nonce):
                 return status
     return None
+
+
+def agent_status_from_provider(out: str) -> dict[str, Any] | None:
+    """The JSON of `content query --uri AGENT_STATUS_URI`: one line, "Row: 0 json={...}"."""
+    for line in out.splitlines():
+        if line.startswith("Row: 0 json="):
+            try:
+                status = json.loads(line[len("Row: 0 json="):])
+            except json.JSONDecodeError:
+                return None
+            return status if isinstance(status, dict) else None
+    return None
+
+
+def read_agent_status(adb: Callable[..., tuple[int, str]]) -> tuple[dict[str, Any] | None, bool]:
+    """(status, verified). An agent that owns the status provider is read only through it: a failed read is None,
+    never a logcat line. Only an agent too old to have the provider falls back to logcat, which any app can write,
+    so that status is unverified."""
+    if AGENT_PROVIDER_OWNED.search(adb("shell", "dumpsys", "package", AGENT_PACKAGE)[1]):
+        rc, out = adb("shell", "content", "query", "--uri", AGENT_STATUS_URI)
+        return (agent_status_from_provider(out) if rc == 0 else None), True
+    return fresh_agent_status(adb), False
 
 
 AGENT_STATUS_WAIT = float(os.environ.get("MALIMITE_AGENT_STATUS_WAIT", "3"))

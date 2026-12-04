@@ -100,6 +100,7 @@ Frida 17 session without the bundle, and says so in the session error. One bundl
 (one built with 17.5.2 runs on 17.28.0); the worker prepends it only when its client is 17 or newer.
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
+| `MALIMITE_SERIALS` | no | Comma-separated adb serials this runner may use, for example `emulator-5554,R58M123`. Other devices are never probed, listed (also in later `devices` updates), or prepared; a start for one fails. The runner logs each skipped serial once. Empty or unset: every device `adb devices` shows. Only the `android` backend. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
 | `MALIMITE_ADB` | no | adb binary, default `adb`. |
 | `MALIMITE_RUNNER_WORKDIR` | no | Where downloaded APKs go while a session runs. Each APK is deleted when its session ends. |
@@ -234,6 +235,15 @@ consent dialog blocks the session, starts the VPN with `am start` (the agent's c
 `android.permission.DUMP`, which only the adb shell holds), hands it the session's proxy CA, and waits for the agent
 to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left pointing at `127.0.0.1` is stopped.
 The `runner.traffic` event says which path was used.
+
+**Agent status.** The runner reads the agent's state (VPN, CA, frida-server, capture modes) from its content
+provider: `adb shell content query --uri content://io.malimite.agent.status/status` returns one row,
+`Row: 0 json={...}`. The provider requires `android.permission.DUMP` (only the adb shell holds it) and only the app
+that owns the authority can answer; the runner checks in `dumpsys package io.malimite.agent` that the agent's
+`StatusProvider` owns `io.malimite.agent.status` before reading it. When it does, a failed read gives no status and
+logcat is never read. Only an agent without the provider falls back to the older `MALIMITE_AGENT {json}` logcat
+line (with a nonce); any app can write such a line, so that device reports `agent_status_verified: false` and the
+web preflight shows a warning. Either way the frida-server path is never taken from the status.
 
 Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. The phone's camera opens
 `<server>/agent/pair#<code>`, a page with an **Open in Malimite Agent** button that hands the `malimite://pair`

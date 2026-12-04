@@ -16,6 +16,7 @@ class Config:
     frida_server_port: int | None = None  # managed mode: device port the managed frida-server listens on (27042)
     java_bridge: str | None = None   # Frida 17: bundle built by runner/tools/build-java-bridge.sh
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]
+    serials: list[str] = field(default_factory=list)  # MALIMITE_SERIALS: the only adb devices used; empty = all
     workdir: Path = Path.home() / ".malimite-runner"
     heartbeat_s: float = 15.0
     mitmdump: str = "mitmdump"   # traffic capture (D2); not bundled
@@ -75,6 +76,7 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         frida_server_port=_port(env.get("MALIMITE_FRIDA_SERVER_PORT", ""), "MALIMITE_FRIDA_SERVER_PORT"),
         java_bridge=env.get("MALIMITE_JAVA_BRIDGE") or None,
         adb_connect=connect,
+        serials=[t.strip() for t in env.get("MALIMITE_SERIALS", "").split(",") if t.strip()],
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
         mitmdump=env.get("MALIMITE_MITMDUMP", "mitmdump"),
         traffic_mode=_traffic_mode(env.get("MALIMITE_TRAFFIC_MODE", "")),

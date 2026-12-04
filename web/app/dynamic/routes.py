@@ -56,7 +56,7 @@ def _raise(exc: sessions.SessionError) -> None:
 
 _INFO_STR = ("android_version", "sdk", "abi", "root", "frida_server", "frida_client", "frida_server_binary",
              "agent_version")
-_INFO_BOOL = ("adb_ok", "frida_match")
+_INFO_BOOL = ("adb_ok", "frida_match", "agent_status_verified")
 
 
 def _device_info(d: dict[str, Any]) -> dict[str, Any]:
