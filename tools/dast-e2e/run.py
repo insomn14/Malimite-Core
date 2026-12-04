@@ -56,6 +56,7 @@ GUIDED_MERGED = {"ticks": ["MASTG-TEST-0221", "MASTG-TEST-0232"],
                  "no_not_reproduced": False}
 
 results: list[dict] = []
+client_events: list[dict] = []  # runner.frida_client events per session: which pool client each one used
 _t0 = time.monotonic()
 
 
@@ -184,12 +185,14 @@ def device_state(serial: str) -> dict:
             "tun": sorted(l for l in links.split() if l.startswith("tun"))}
 
 
+forward_port = 0  # --frida-external: the harness's adb forward to that device port, removed at the end
 initial_state: dict = {}  # device state before this run: forwards or reverses someone else made are not ours
 
 
 def device_clean(st: dict) -> bool:
+    forward = "\n".join(l for l in st["forward"].splitlines() if not (forward_port and f"tcp:{forward_port} " in l))
     return st["http_proxy"] in ("null", "", ":0") and not st["ca_dir_present"] and \
-        st["reverse"] == initial_state.get("reverse", "") and st["forward"] == initial_state.get("forward", "") and \
+        st["reverse"] == initial_state.get("reverse", "") and forward == initial_state.get("forward", "") and \
         not st["malimite_iptables"] and st["cacert_mounts"] == initial_state.get("cacert_mounts", 0) and \
         st["tun"] == initial_state.get("tun", [])
 
@@ -230,8 +233,16 @@ def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: lis
     if on_created:
         on_created(sid)
 
+    opened = []
+
     def running():
         row = session_row(api, scan_id, sid)
+        # frida-server that cannot spawn (17.28.0 on the emulator): the worker waits for the app to be opened.
+        if not opened and row["state"] == "preparing" and any(
+                e["kind"] == "runner.launch" and e["data"].get("state") == "waiting"
+                for e in events_of(api, scan_id, sid)):
+            opened.append(adb(serial, "shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1"))
+            print("       opened the app by hand (frida-server cannot spawn it)", flush=True)
         if row["state"] in ("done", "error", "aborted"):
             raise Fatal(f"session {sid} ended before running: {row['state']} {row.get('error')}")
         return row["state"] == "running"
@@ -258,7 +269,11 @@ def run_session(api: Api, scan_id: str, device_id: str, serial: str, probes: lis
     api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{sid}/stop")
     row = wait_for("session terminal", lambda: (r := session_row(api, scan_id, sid))["state"] in
                    ("done", "error", "aborted") and r, 120)
-    return sid, row, events_of(api, scan_id, sid)
+    events = events_of(api, scan_id, sid)
+    picked = [e["data"] for e in events if e["kind"] == "runner.frida_client"]
+    client_events.append({"session": sid, "events": picked})
+    print(f"       runner.frida_client: {picked}", flush=True)
+    return sid, row, events
 
 
 def main() -> int:
@@ -268,7 +283,7 @@ def main() -> int:
     ap.add_argument("--keep", action="store_true", help="keep the temp dir (it is also kept on failure)")
     ap.add_argument("--serial", default="emulator-5554")
     ap.add_argument("--runner-python", default=os.environ.get("E2E_RUNNER_PYTHON", "python3"),
-                    help="Python with frida==16.5.1 and websockets")
+                    help="Python with websockets that runs the runner (Frida comes from --frida-client)")
     ap.add_argument("--frida-server", default=os.environ.get("MALIMITE_FRIDA_SERVER"),
                     help="frida-server 16.5.1 android-x86_64 binary (or MALIMITE_FRIDA_SERVER)")
     ap.add_argument("--build-cli", action="store_true", help="rebuild cli/target/malimite-cli.jar even if present")
@@ -278,6 +293,17 @@ def main() -> int:
     ap.add_argument("--json-out", type=Path, help="also write the result JSON here")
     ap.add_argument("--frida-port", type=int, help="device port for the managed frida-server (default 27042); use "
                     "another one when someone else's frida-server holds 27042")
+    ap.add_argument("--frida-client", action="append", default=[], metavar="VERSION=VENV",
+                    help="link this venv into the run's own Frida client pool (MALIMITE_FRIDA_CLIENTS in the temp "
+                         "dir, never ~/.cache/malimite/frida-clients); repeatable")
+    ap.add_argument("--frida-auto-install", action="store_true",
+                    help="MALIMITE_FRIDA_AUTO_INSTALL=1 (default 0: only the --frida-client venvs)")
+    ap.add_argument("--frida-external", type=int, metavar="DEVICE_PORT",
+                    help="external mode: use the frida-server already listening on this device port (forwarded by "
+                         "the harness, MALIMITE_FRIDA_PORT); nothing is pushed, started or stopped")
+    ap.add_argument("--java-bridge", type=Path, help="Frida 17 Java bridge bundle (MALIMITE_JAVA_BRIDGE)")
+    ap.add_argument("--expect-frida-client", metavar="VERSION",
+                    help="check that every session got runner.frida_client ready with this version")
     ap.add_argument("--sample-app", action="store_true",
                     help="instead of the lab baseline: tools/dast-sample-app checked against its expected.json "
                          "(A1 static, A2 passive probes, A3 capture, A4 pinning bypass, A5 overrides/evidence)")
@@ -295,11 +321,16 @@ def main() -> int:
     repo = a.repo.resolve()
     if a.port == 7070:
         ap.error("port 7070 is the production service")
-    if not a.frida_server or not Path(a.frida_server).is_file():
+    if not a.frida_external and (not a.frida_server or not Path(a.frida_server).is_file()):
         ap.error("--frida-server (or MALIMITE_FRIDA_SERVER) must name the frida-server 16.5.1 binary")
     work = Path(tempfile.mkdtemp(prefix="malimite-e2e-"))
     print(f"repo {repo}\nwork {work}", flush=True)
-    out = {"repo": str(repo), "port": a.port, "work": str(work), "checks": results}
+    out = {"repo": str(repo), "port": a.port, "work": str(work), "checks": results, "frida_clients": client_events}
+    pool = work / "frida-clients"
+    pool.mkdir()
+    for spec in a.frida_client:
+        ver, _, venv = spec.partition("=")
+        (pool / ver).symlink_to(Path(venv).resolve(), target_is_directory=True)
     global PACKAGE
     if a.sample_app:
         PACKAGE = json.loads((repo / "tools/dast-sample-app/expected.json").read_text())["package"]
@@ -312,8 +343,14 @@ def main() -> int:
         check("harness crashed", False, traceback.format_exc())
     finally:
         stop_all()
+        if a.expect_frida_client and client_events:
+            got = [[d.get("version") for d in c["events"] if d.get("state") == "ready"] for c in client_events]
+            check(f"every session used Frida client {a.expect_frida_client}",
+                  all(g == [a.expect_frida_client] for g in got), client_events)
+        if forward_port and _device_up(a.serial):
+            adb(a.serial, "forward", "--remove", f"tcp:{forward_port}")
         st = device_state(a.serial) if _device_up(a.serial) else None
-        if st is not None and "frida_pids" in initial_state:
+        if st is not None and "frida_pids" in initial_state and not a.frida_external:
             # The runner leaves frida-server running for the next session; this run started it, so it goes, and
             # port 27042 is free again for whoever uses the device next.
             ours = [p for p in adb(a.serial, "shell", "pidof", frida_name(a))[1].split()
@@ -381,8 +418,20 @@ def start_services(a, repo: Path, work: Path, jar: Path, frida_server: str | Non
     tok = api.ok("POST", "/api/v1/dynamic/runners/token", body={"label": "e2e"})
     renv = {k: v for k, v in os.environ.items() if not k.startswith("MALIMITE_")}
     renv.update(MALIMITE_RUNNER_TOKEN=tok["token"], MALIMITE_WEB_URL=api.base, MALIMITE_RUNNER_LABEL="e2e",
-                MALIMITE_FRIDA_SERVER=frida_server, MALIMITE_RUNNER_WORKDIR=str(work / "runner"),
+                MALIMITE_RUNNER_WORKDIR=str(work / "runner"), MALIMITE_FRIDA_CLIENTS=str(work / "frida-clients"),
+                MALIMITE_FRIDA_AUTO_INSTALL="1" if a.frida_auto_install else "0",
                 MALIMITE_API_KEY=api_key, PYTHONPATH=str(repo / "runner"), PYTHONDONTWRITEBYTECODE="1")
+    if a.java_bridge:
+        renv["MALIMITE_JAVA_BRIDGE"] = str(a.java_bridge.resolve())
+    if a.frida_external:
+        global forward_port
+        with __import__("socket").socket() as s:
+            s.bind(("127.0.0.1", 0))
+            forward_port = s.getsockname()[1]
+        adb(a.serial, "forward", f"tcp:{forward_port}", f"tcp:{a.frida_external}")
+        renv["MALIMITE_FRIDA_PORT"] = str(forward_port)
+    elif frida_server:
+        renv["MALIMITE_FRIDA_SERVER"] = frida_server
     if getattr(a, "frida_port", None):
         renv["MALIMITE_FRIDA_SERVER_PORT"] = str(a.frida_port)
     runner_p = spawn("runner", [a.runner_python, "-m", "malimite_runner", "-v"], repo / "runner", renv, runner_log)
@@ -418,17 +467,22 @@ def preflight(a, work: Path, package: str) -> None:
         wait_for("emulator boot", lambda: _device_up(serial) and
                  adb(serial, "shell", "getprop", "sys.boot_completed")[1] == "1", 300, 3)
     check("device connected", True)
-    r = subprocess.run([a.runner_python, "-c", "import frida, websockets; print(frida.__version__)"],
-                       capture_output=True, text=True)
-    if not check("runner python has frida 16.5.1", r.stdout.strip() == "16.5.1", (r.stdout + r.stderr)[-500:]):
-        raise Fatal(f"{a.runner_python} must have frida==16.5.1 and websockets (see README.md)")
+    # The runner itself needs only websockets: each session's Frida runs with a client from the pool.
+    r = subprocess.run([a.runner_python, "-c", "import websockets"], capture_output=True, text=True)
+    if not check("runner python has websockets", r.returncode == 0, (r.stdout + r.stderr)[-500:]):
+        raise Fatal(f"{a.runner_python} must have websockets (see README.md)")
     # Managed mode starts frida-server on device port 27042 (or --frida-port); a frida-server someone else started
     # there makes the session fail with "frida-server did not start". It is not ours to kill: stop here and name it,
     # or pass --frida-port to run ours on another port.
     port = a.frida_port or 27042
+    if a.frida_external:
+        _, listen = adb(serial, "shell", "su -c 'netstat -tln'")
+        if not check(f"a frida-server listens on device port {a.frida_external} (external mode)",
+                     f":{a.frida_external} " in listen, listen[-1000:]):
+            raise Fatal("nothing listens on the --frida-external port")
     _, listen = adb(serial, "shell", "netstat", "-tlnp")
     holder = [l for l in listen.splitlines() if f":{port} " in l and "LISTEN" in l and "malimite-frida" not in l]
-    if not check(f"device port {port} free or held by malimite-frida-server", not holder, holder):
+    if not a.frida_external and not check(f"device port {port} free or held by malimite-frida-server", not holder, holder):
         raise Fatal("another frida-server holds that device port (not started by Malimite); use --frida-port")
     initial_state.update(device_state(serial))
     initial_state["frida_pids"] = adb(serial, "shell", "pidof", frida_name(a))[1].split()
@@ -462,7 +516,7 @@ def _run(a, repo: Path, work: Path) -> None:
     if not check("lab APK built", r.returncode == 0 and apk.is_file(), (r.stdout + r.stderr)[-3000:]):
         raise Fatal("no APK")
 
-    frida_server = str(Path(a.frida_server).resolve())
+    frida_server = a.frida_server and str(Path(a.frida_server).resolve())
     if a.onboarding:  # the runner picks frida-server-<ver>-android-<abi> from a directory
         fdir = work / "frida-dir"
         fdir.mkdir()
@@ -658,7 +712,7 @@ def _run_sample(a, repo: Path, work: Path) -> None:
         raise Fatal("no APK")
     api_key = uuid.uuid4().hex  # a throwaway key: requests then carry an actor "api-key:<sha256 prefix>"
     actor = "api-key:" + __import__("hashlib").sha256(api_key.encode()).hexdigest()[:8]
-    api, scans, device_id, runner_log = start_services(a, repo, work, jar, str(Path(a.frida_server).resolve()),
+    api, scans, device_id, runner_log = start_services(a, repo, work, jar, a.frida_server and str(Path(a.frida_server).resolve()),
                                                        api_key=api_key)
     (work / "api-key.txt").write_text(api_key)  # for the UI check of a kept run
 
