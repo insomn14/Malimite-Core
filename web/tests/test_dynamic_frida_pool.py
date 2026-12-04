@@ -136,3 +136,11 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FridaPromptThrottleTests(BridgeTestCase):
+    def test_a_throttled_prompt_is_429_not_sent(self):
+        FakeAgent(self._connect(), lambda c: {"ok": True, "data": {"throttled": True}})
+        r = self.client.post(f"/api/v1/dynamic/agents/{self.agent_id}/frida-prompt", headers=KEY)
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("less than a minute ago", r.json()["detail"])

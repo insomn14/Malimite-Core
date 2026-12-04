@@ -127,6 +127,17 @@ class WorkerProcessTests(_Base):
         time.sleep(0.3)  # the reader thread sees the worker's exit after frida_run raised
         self.assertEqual(self.ended, [])  # a start that failed is reported by the exception only
 
+    def test_a_failing_event_consumer_does_not_stop_the_reader(self):
+        calls = []
+        def emit(ev):
+            calls.append(ev)
+            raise ValueError("consumer bug")
+        run = android.frida_run("127.0.0.1:40001", "com.example", [_probe()], emit, self._on_end, None,
+                                self.cleanup, python=self.python)
+        self.assertEqual(len(calls), 1)
+        run.stop()  # the reader still saw the worker's end: stop finishes and ends once
+        self.assertEqual(self.ended, [None])
+
     def test_a_killed_worker_ends_the_run(self):
         run = self._run()
         run._proc.kill()
@@ -182,8 +193,9 @@ class PoolTests(_Base):
                          {"frida_client": "16.5.1", "frida_match": True, "frida_client_status": "available"})
         self.assertEqual(frida_pool.client_info("17.28.0")["frida_client_status"], "missing")
         self.assertEqual(frida_pool.client_info("none")["frida_client_status"], "no_server")
+        # An unreadable version does not block the session (status None); ensure() explains it at start.
         self.assertEqual(frida_pool.client_info("unknown"),
-                         {"frida_client": "none", "frida_match": None, "frida_client_status": "missing"})
+                         {"frida_client": "none", "frida_match": None, "frida_client_status": None})
         os.environ["MALIMITE_FRIDA_AUTO_INSTALL"] = "1"
         self.assertEqual(frida_pool.client_info("17.28.0"),
                          {"frida_client": "17.28.0", "frida_match": True, "frida_client_status": "installable"})
@@ -199,7 +211,8 @@ class PoolTests(_Base):
     def test_install_validates_locks_renames_and_logs(self):
         with tempfile.TemporaryDirectory() as d:
             os.environ["MALIMITE_FRIDA_CLIENTS"] = d
-            for bad in ("17.5", "1.2.3; rm -rf /", "../17.5.2"):
+            for bad in ("17.5", "1.2.3; rm -rf /", "../17.5.2", "1.2.3 --index-url x", "\u0661\u0667.5.2",
+                        "17.5.2.1"):
                 with self.assertRaisesRegex(RuntimeError, "not a Frida release version"):
                     frida_pool.install(bad)
 
@@ -224,6 +237,31 @@ class PoolTests(_Base):
             log = [json.loads(line) for line in (Path(d) / "install.log").read_text().splitlines()]
             self.assertEqual([(e["version"], e["ok"]) for e in log], [("16.6.0", True), ("16.7.0", False)])
             self.assertEqual(log[0]["wheels"][0]["wheel"], "frida-16.6.0-cp37-abi3-x.whl")
+
+    def test_a_version_with_a_trailing_newline_is_the_clean_version(self):
+        # A phone's status line could carry "16.5.1\n": it must reach neither a path nor pip as is.
+        self.assertEqual(frida_pool.resolve("16.5.1\n"), ("16.5.1", self.python, "exact"))
+        self.assertEqual(frida_pool.client_info(" 16.5.1\n")["frida_client_status"], "available")
+        self.assertIsNone(frida_pool.VERSION_RE.fullmatch("16.5.1\n"))
+
+    def test_install_env_ignores_extra_indexes(self):
+        with patch.dict(os.environ, {"PIP_EXTRA_INDEX_URL": "https://evil.example/simple",
+                                     "UV_EXTRA_INDEX_URL": "https://evil.example/simple", "PATH": "/usr/bin"}):
+            env = frida_pool._env()
+        self.assertNotIn("PIP_EXTRA_INDEX_URL", env)
+        self.assertNotIn("UV_EXTRA_INDEX_URL", env)
+        self.assertEqual((env["PIP_CONFIG_FILE"], env["UV_NO_CONFIG"], env["PATH"]), (os.devnull, "1", "/usr/bin"))
+
+    def test_a_broken_entry_is_checked_again_after_the_ttl(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"MALIMITE_FRIDA_CLIENTS": d}):
+            (Path(d) / "16.9.9" / "bin").mkdir(parents=True)
+            (Path(d) / "16.9.9" / "bin" / "python").write_text("")  # not runnable yet
+            self.assertEqual(frida_pool.available(), {})
+            (Path(d) / "16.9.9" / "bin" / "python").unlink()
+            make_venv(Path(d) / "16.9.9", STUB.replace("16.5.1", "16.9.9"))  # the venv is finished
+            self.assertEqual(frida_pool.available(), {})  # still cached as broken
+            with patch.object(frida_pool, "NEGATIVE_TTL", -1):
+                self.assertEqual(sorted(frida_pool.available()), ["16.9.9"])
 
     def test_ensure_installs_when_allowed(self):
         os.environ["MALIMITE_FRIDA_AUTO_INSTALL"] = "1"

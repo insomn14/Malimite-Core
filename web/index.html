@@ -5118,7 +5118,7 @@ function dynFridaFixHtml(d) {
     <div>
       <a class="btn btn-outline btn-sm" href="${DYN_FRIDA_LINK}">Open Malimite Agent's Frida screen</a>
       <div class="muted" style="font-size:.78rem;margin-top:.3rem">The link works when this page is open on the phone. Or scan the code with the phone's camera.</div>
-      ${agent ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:.4rem" onclick="dynFridaPrompt(this,'${escAttr(agent)}')">${ico('send')} Send prompt to phone</button><span class="muted dyn-frida-sent" role="status" style="font-size:.78rem;margin-left:.4rem"></span>` : ''}
+      ${agent ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-top:.4rem" data-agent="${escAttr(agent)}" onclick="dynFridaPrompt(this, this.dataset.agent)">${ico('send')} Send prompt to phone</button><span class="muted dyn-frida-sent" role="status" style="font-size:.78rem;margin-left:.4rem"></span>` : ''}
     </div>
   </div>`;
 }

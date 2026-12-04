@@ -9,7 +9,9 @@ before they are loaded.
 import base64
 import json
 import logging
+import os
 import re
+import secrets
 import shlex
 import subprocess
 import threading
@@ -369,11 +371,8 @@ class AndroidBackend(Backend):
         return rc == 0 and "package:" in out
 
     def _agent_status(self, serial: str) -> dict[str, Any] | None:
-        """The agent's last MALIMITE_AGENT status line, after asking it for a fresh one."""
-        self._dev(serial, "shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status", timeout=15)
-        # No -t: it counts lines before the tag filter, so on a busy device the agent's lines fall outside it.
-        _, out = self._dev(serial, "logcat", "-d", "-s", "MalimiteAgent:I", timeout=15)
-        return agent_status_from_log(out)
+        """The agent's MALIMITE_AGENT status line, after asking it for a fresh one."""
+        return fresh_agent_status(lambda *a: self._dev(serial, *a, timeout=15))
 
     def _agent_probe(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None
                      ) -> tuple[str, dict[str, Any]] | None:
@@ -383,8 +382,7 @@ class AndroidBackend(Backend):
         apk = next((line[len("package:"):].strip() for line in out.splitlines() if line.startswith("package:")), "")
         if rc != 0 or not apk.endswith("/base.apk"):
             return None
-        adb("shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status")
-        return apk[:-len("/base.apk")], agent_status_from_log(adb("logcat", "-d", "-s", "MalimiteAgent:I")[1]) or {}
+        return apk[:-len("/base.apk")], fresh_agent_status(adb) or {}
 
     def _agent_frida(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None,
                      probe: tuple[str, dict[str, Any]] | None | bool = False) -> tuple[str | None, str | None]:
@@ -402,7 +400,7 @@ class AndroidBackend(Backend):
         if not isinstance(frida, dict) or not frida.get("version"):
             return None, "Malimite Agent has no frida-server yet; get one in the app (Frida server › Get)"
         version = str(frida["version"])[:20]
-        if not frida_pool.VERSION_RE.match(version):
+        if not frida_pool.VERSION_RE.fullmatch(version):
             return None, f"Malimite Agent reports frida-server version {version!r}, which is not a release version"
         self._agent_frida_version[serial] = version
         # The user picks the port in the app. Only a number in range is taken from the (forgeable) status line: a
@@ -607,15 +605,42 @@ def ca_der(ca_pem: Path) -> bytes:
     return base64.b64decode("".join(body.split()))
 
 
-def agent_status_from_log(logcat: str) -> dict[str, Any] | None:
-    """The JSON of the last "MALIMITE_AGENT {...}" line, or None."""
+def agent_status_from_log(logcat: str, nonce: str | None = None) -> dict[str, Any] | None:
+    """The JSON of the last "MALIMITE_AGENT {...}" line (with that nonce, when given), or None."""
     for line in reversed(logcat.splitlines()):
         if "MALIMITE_AGENT " in line:
             try:
-                return json.loads(line.split("MALIMITE_AGENT ", 1)[1])
+                status = json.loads(line.split("MALIMITE_AGENT ", 1)[1])
             except json.JSONDecodeError:
+                if nonce:
+                    continue
                 return None
+            if nonce is None or (isinstance(status, dict) and status.get("nonce") == nonce):
+                return status
     return None
+
+
+AGENT_STATUS_WAIT = float(os.environ.get("MALIMITE_AGENT_STATUS_WAIT", "3"))
+
+
+def fresh_agent_status(adb: Callable[..., tuple[int, str]]) -> dict[str, Any] | None:
+    """Ask the agent for a status line and read that one. The agent writes it off the main thread, after `am start -W`
+    returns, so the line is matched by a nonce; an agent too old to echo it gives its last line after a short wait."""
+    nonce = secrets.token_hex(8)
+    adb("shell", "am", "start", "-W", "-n", AGENT_CONTROL, "--es", "cmd", "status", "--es", "nonce", nonce)
+    deadline, out = time.monotonic() + AGENT_STATUS_WAIT, ""
+    while True:
+        # No -t: it counts lines before the tag filter, so on a busy device the agent's lines fall outside it.
+        out = adb("logcat", "-d", "-s", "MalimiteAgent:I")[1]
+        status = agent_status_from_log(out, nonce)
+        if status is not None or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    if status is None:
+        status = agent_status_from_log(out)
+    if isinstance(status, dict):
+        status.pop("nonce", None)
+    return status
 
 
 def ca_file_name(ca_pem: Path) -> str:
@@ -735,9 +760,15 @@ class _WorkerRun(RunHandle):
             except ValueError:
                 log.warning("frida worker %d wrote a line that is not JSON: %.200s", self._proc.pid, line)
                 continue
+            if not isinstance(msg, dict):
+                log.warning("frida worker %d wrote JSON that is not an object: %.200s", self._proc.pid, line)
+                continue
             kind = msg.get("type")
             if kind == "event" and isinstance(msg.get("event"), dict):
-                self._emit(msg["event"])
+                try:  # a failing consumer must not stop this thread: the worker would block on a full pipe
+                    self._emit(msg["event"])
+                except Exception:
+                    log.exception("dropping an event from frida worker %d", self._proc.pid)
             elif kind == "ready":
                 self.started.set()
             elif kind in ("error", "ended"):

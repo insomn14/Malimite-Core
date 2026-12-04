@@ -370,6 +370,9 @@ async def frida_prompt(agent_id: str, reason: str) -> None:
         raise HTTPException(status_code=409, detail="The agent disconnected")
     if not res.get("ok"):
         raise HTTPException(status_code=502, detail=str(res.get("error") or "The agent refused the prompt")[:300])
+    if isinstance(res.get("data"), dict) and res["data"].get("throttled"):
+        raise HTTPException(status_code=429, detail="The phone showed this prompt less than a minute ago; check "
+                                                    "its notifications, or try again in a minute.")
 
 
 async def disconnect(agent_id: str) -> None:

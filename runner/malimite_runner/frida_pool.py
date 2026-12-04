@@ -24,11 +24,14 @@ from typing import Any, Callable
 
 log = logging.getLogger("malimite_runner")
 
-VERSION_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+# ASCII digits only, whole string: \d would take other scripts' digits and $ a trailing newline, and the version
+# becomes a directory name and a pip argument.
+VERSION_RE = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){2}")
+NEGATIVE_TTL = 60.0  # a broken pool entry (e.g. a venv still being built) is checked again after this
 PYPI = "https://pypi.org/simple"
 INSTALL_TIMEOUT = 900.0
 _lock = threading.Lock()
-_checked: dict[str, str | None] = {}  # python path -> the frida version it imports (None: broken), checked once
+_checked: dict[str, tuple[str | None, float]] = {}  # python path -> (frida version it imports or None, checked at)
 
 
 def pool_dir() -> Path:
@@ -54,7 +57,7 @@ def _frida_version(python: Path) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     out = proc.stdout.strip()
-    return out if proc.returncode == 0 and VERSION_RE.match(out) else None
+    return out if proc.returncode == 0 and VERSION_RE.fullmatch(out) else None
 
 
 def available() -> dict[str, str]:
@@ -65,15 +68,19 @@ def available() -> dict[str, str]:
         return found
     for entry in root.iterdir():
         python = entry / "bin" / "python"
-        if not VERSION_RE.match(entry.name) or not python.exists():
+        if not VERSION_RE.fullmatch(entry.name) or not python.exists():
             continue
         with _lock:
-            if str(python) not in _checked:
-                _checked[str(python)] = _frida_version(python)
-                if _checked[str(python)] != entry.name:
-                    log.warning("Frida client pool entry %s is skipped: its Python imports frida %s", entry,
-                                _checked[str(python)] or "nothing")
-            version = _checked[str(python)]
+            cached = _checked.get(str(python))
+        if cached is None or (cached[0] is None and time.monotonic() - cached[1] > NEGATIVE_TTL):
+            version = _frida_version(python)  # outside the lock: it starts a Python, which can take seconds
+            with _lock:
+                _checked[str(python)] = (version, time.monotonic())
+            if version != entry.name:
+                log.warning("Frida client pool entry %s is skipped: its Python imports frida %s", entry,
+                            version or "nothing")
+        else:
+            version = cached[0]
         if version == entry.name:
             found[version] = str(python)
     return found
@@ -81,10 +88,11 @@ def available() -> dict[str, str]:
 
 def resolve(server: str) -> tuple[str, str, str] | None:
     """(client version, python, "exact" | "major") for a frida-server version, or None."""
+    server = (server or "").strip()
     have = available()
     if server in have:
         return server, have[server], "exact"
-    if match_mode() == "major" and VERSION_RE.match(server or ""):
+    if match_mode() == "major" and VERSION_RE.fullmatch(server or ""):
         same = sorted((v for v in have if v.split(".")[0] == server.split(".")[0]), key=_key)
         if same:
             return same[-1], have[same[-1]], "major"
@@ -94,20 +102,25 @@ def resolve(server: str) -> tuple[str, str, str] | None:
 def client_info(server: str | None) -> dict[str, Any]:
     """The preflight fields for a device whose frida-server is `server` ("none"/None: no frida-server,
     "unknown": one runs but its version could not be read)."""
+    server = (server or "").strip()
     if not server or server == "none":
         return {"frida_client": "none", "frida_match": None, "frida_client_status": "no_server"}
     found = resolve(server)
     if found:
         return {"frida_client": found[0], "frida_match": True, "frida_client_status": "available"}
-    if auto_install() and VERSION_RE.match(server):
+    if not VERSION_RE.fullmatch(server):
+        # Not readable yet (no root before prepare, probe cut short): don't block the session for it; ensure()
+        # fails at start with what to do if it is still unreadable then.
+        return {"frida_client": "none", "frida_match": None, "frida_client_status": None}
+    if auto_install():
         return {"frida_client": server, "frida_match": True, "frida_client_status": "installable"}
-    return {"frida_client": "none", "frida_match": False if VERSION_RE.match(server) else None,
+    return {"frida_client": "none", "frida_match": False if VERSION_RE.fullmatch(server) else None,
             "frida_client_status": "missing"}
 
 
 def missing_reason(server: str) -> str:
     """What to do when the pool has no client for `server` and none will be installed."""
-    if not VERSION_RE.match(server):
+    if not VERSION_RE.fullmatch(server):
         return (f"frida-server reports version {server[:20]!r}, not a release version such as 17.5.2, so no Frida "
                 "client can be chosen for it")
     return (f"No Frida client {server} and automatic install is off; set MALIMITE_FRIDA_AUTO_INSTALL=1 or add a venv "
@@ -127,8 +140,9 @@ def ensure(server: str, emit: Callable[[dict[str, Any]], None]) -> str:
         emit({"kind": "runner.frida_client", "source": "runner", "probe_id": None, "stack": [], "thread": None,
               "data": data})
 
-    if not VERSION_RE.match(server or ""):
-        msg = (f"the device's frida-server reports no usable version ({server or 'nothing'}); reading it needs root "
+    server = (server or "").strip()
+    if not VERSION_RE.fullmatch(server):
+        msg = (f"the device's frida-server reports no usable version; reading it needs root "
                "(adb root or su), and a client is only chosen for a release version such as 17.5.2")
         event("failed", server or "unknown", "exact", msg)
         raise RuntimeError(msg)
@@ -152,7 +166,7 @@ def ensure(server: str, emit: Callable[[dict[str, Any]], None]) -> str:
 
 def install(version: str) -> str:
     """Create <pool>/<version>, a venv with frida==<version> (wheels only, from PyPI). Returns its python."""
-    if not VERSION_RE.match(version):
+    if not VERSION_RE.fullmatch(version):
         raise RuntimeError(f"not a Frida release version: {version!r}")
     root = pool_dir()
     root.mkdir(parents=True, exist_ok=True)
@@ -174,13 +188,21 @@ def install(version: str) -> str:
         _record(root, {"version": version, "ok": True, "wheels": wheels})
         python = root / version / "bin" / "python"
         with _lock:
-            _checked[str(python)] = version
+            _checked[str(python)] = (version, time.monotonic())
         log.info("installed Frida client %s in %s", version, root / version)
         return str(python)
 
 
+def _env() -> dict[str, str]:
+    """Only PyPI: no extra index or config file inherited from the runner's environment."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("PIP_", "UV_INDEX", "UV_EXTRA_INDEX", "UV_DEFAULT_INDEX", "UV_FIND_LINKS"))}
+    env.update(PIP_CONFIG_FILE=os.devnull, UV_NO_CONFIG="1")
+    return env
+
+
 def _run(cmd: list[str]) -> None:
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=INSTALL_TIMEOUT)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=INSTALL_TIMEOUT, env=_env())
     if proc.returncode != 0:
         raise RuntimeError(f"{Path(cmd[0]).name} failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
 
