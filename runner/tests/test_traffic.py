@@ -128,6 +128,15 @@ class AddonTests(unittest.TestCase):
         ev = traffic.decode_line(buf.getvalue().strip())
         self.assertEqual((ev["kind"], ev["data"]["host"], ev["data"]["side"]), ("net.tls.pin", "p.example.com", "client"))
 
+    def test_tls_failed_client_names_the_sni_host_behind_socks5(self):
+        data = SimpleNamespace(context=SimpleNamespace(server=SimpleNamespace(address=("54.172.45.38", 443))),
+                               conn=SimpleNamespace(error="unknown ca", sni="httpbin.org"))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mitm_addon.MalimiteAddon().tls_failed_client(data)
+        ev = traffic.decode_line(buf.getvalue().strip())
+        self.assertEqual((ev["data"]["host"], ev["data"]["port"]), ("httpbin.org", 443))
+
 
 if __name__ == "__main__":
     unittest.main()
