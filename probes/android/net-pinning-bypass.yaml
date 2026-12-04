@@ -1,5 +1,5 @@
 id: android.net.pinning-bypass
-version: 1.0.0
+version: 1.0.1
 platform: android
 title: Defeat TLS pinning so a pinned app's traffic can be captured (intrusive bypass)
 category: NETWORK

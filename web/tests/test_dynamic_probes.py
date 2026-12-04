@@ -34,6 +34,14 @@ class ProbeLintTests(unittest.TestCase):
                      if p.manifest.intrusiveness != "passive"}
         self.assertEqual(intrusive, {"android.net.pinning-bypass": "bypass"})
 
+    def test_no_probe_wraps_every_loaded_class(self):
+        # Java.use over Java.enumerateLoadedClassesSync() blocked the Frida agent past its 25 s transport timeout
+        # when attaching to a running app (agent bridge, frida-server 17.28.0); Java.enumerateMethods finds the few
+        # classes that matter instead.
+        for pid, defn in self.catalog.items():
+            with self.subTest(probe=pid):
+                self.assertNotIn("enumerateLoadedClassesSync", defn.source)
+
     def test_mapped_rules_and_controls_exist(self):
         for pid, defn in self.catalog.items():
             with self.subTest(probe=pid):

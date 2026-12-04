@@ -74,10 +74,17 @@ Java.perform(function () {
 
   // 3. The app's own X509TrustManager implementations: checkServerTrusted is the usual home of a manual pin
   //    comparison. Every loaded implementor is neutralized, including the ones obfuscation renamed.
+  //    Only classes that declare checkServerTrusted, found by ART's method index: wrapping every loaded class with
+  //    Java.use blocks the agent for minutes when attaching to an app that is already running (thousands of classes).
   tryHook(function () {
-    Java.enumerateLoadedClassesSync().forEach(function (name) {
+    var found = [];
+    Java.enumerateMethods('*!checkServerTrusted').forEach(function (group) {
+      group.classes.forEach(function (c) { found.push([group.loader, c.name]); });
+    });
+    found.forEach(function (entry) {
+      var name = entry[1];
       tryHook(function () {
-        var klass = Java.use(name);
+        var klass = (entry[0] === null ? Java : Java.ClassFactory.get(entry[0])).use(name);
         if (!klass.class.getInterfaces) {
           return;
         }
