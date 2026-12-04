@@ -134,7 +134,8 @@ emulator profile above, so the page can be tried without a device.
 2. Runs `adb root`, picks the frida-server for the device (see above), makes sure it runs on the device (pushes it to
    `/data/local/tmp/malimite-frida-server` and starts it on port 27042, replacing an old copy when
    the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t`.
-3. Verifies every probe's pinned hash, then spawns the app under Frida, attaches, loads one
+3. Verifies every probe's pinned hash (and refuses a `bypass`-intrusiveness probe unless the start
+   command's `bypass_confirmed` is set), then spawns the app under Frida, attaches, loads one
    combined script, and resumes the app.
 4. Streams numbered events to the web service and keeps each one until it is acked, so a dropped
    connection does not lose events.
@@ -174,7 +175,9 @@ the system-CA mode. Neither is bundled or installed for you.
   The Android 14+ path is written from the documented technique and is not verified on hardware.
 - Without system CA mode the CA is copied to `Downloads/malimite-mitm-ca.crt` and you install it by hand. Apps
   that only trust system CAs will still reject it.
-- A client that refuses the proxy certificate is reported as `net.tls.pin`. Nothing is bypassed.
+- A client that refuses the proxy certificate is reported as `net.tls.pin`. Nothing is bypassed, unless the
+  session deliberately loads the `net-pinning-bypass` probe (intrusiveness `bypass`, double-confirmed), which
+  defeats pinning so the pinned app's traffic can be captured and emits `net.tls.pin` with `action: "bypassed"`.
 
 | Symptom | Cause and fix |
 |---|---|

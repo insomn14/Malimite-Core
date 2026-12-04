@@ -102,12 +102,18 @@ class SessionManager:
         self._state(sess, "preparing")
         try:
             probes = [ProbeSpec(id=p["id"], version=p["version"], sha256=p["sha256"], lib=p["lib"], body=p["body"],
-                                params=dict(p.get("params") or {})) for p in cmd.get("probes") or []]
+                                params=dict(p.get("params") or {}),
+                                intrusiveness=str(p.get("intrusiveness") or "passive"))
+                      for p in cmd.get("probes") or []]
             if not probes:
                 raise RuntimeError("the start command carried no probes")
+            bypass_confirmed = bool(cmd.get("bypass_confirmed"))
             for spec in probes:
                 if not spec.verified():
                     raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
+                if spec.intrusiveness == "bypass" and not bypass_confirmed:
+                    raise RuntimeError(f"probe {spec.pinned_id} is a bypass probe; refusing to load it without "
+                                       "the human confirmation (bypass_confirmed)")
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
             await asyncio.to_thread(self._backend.prepare, serial, str(apk), package, start=cmd)

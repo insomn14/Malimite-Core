@@ -239,6 +239,10 @@ class SessionCreate(BaseModel):
     probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
     options: SessionOptions = Field(default_factory=SessionOptions)
     consent: ConsentIn
+    # A bypass probe (intrusiveness=bypass, e.g. net-pinning-bypass) disables a security control the app relies on.
+    # The plan requires a second confirmation on top of the consent gate: the request must set this, the consent
+    # record keeps it, and the runner refuses the bypass probe unless the start command carries it (PLAN.md 9, 11).
+    confirm_bypass: bool = False
 
 
 class ChecklistTick(BaseModel):
@@ -274,6 +278,31 @@ class VerdictOverrideIn(BaseModel):
             # Typed by a reviewer, then shown in the UI, the report and SARIF: line breaks yes, control codes no.
             if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
                 raise ValueError("reason must not contain control characters")
+        return v
+
+
+class EvidenceIn(BaseModel):
+    """A reviewer marks one captured flow as evidence for a rule, with an optional note. Never changes a verdict."""
+    model_config = ConfigDict(extra="forbid")
+
+    rule_id: str
+    flow_id: str = Field(min_length=1, max_length=128)
+    session_id: str = Field(min_length=1, max_length=64)
+    note: str = Field(default="", max_length=500)
+
+    @field_validator("rule_id")
+    @classmethod
+    def _rule_shape(cls, v: str) -> str:
+        return validate_rule_id(v)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _note_trimmed(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            # Shown in the UI, the history and dynamic_summary.json: line breaks yes, control codes no.
+            if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in v):
+                raise ValueError("note must not contain control characters")
         return v
 
 

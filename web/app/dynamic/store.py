@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 6
+DYNAMIC_SCHEMA_VERSION = 7
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -118,6 +118,20 @@ CREATE TABLE IF NOT EXISTS dyn_verdict_overrides (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dyn_verdict_overrides_rule ON dyn_verdict_overrides(rule_id, id);
+
+-- A reviewer attaches one captured flow to a rule as evidence (schema v7). Add-only. Marking never changes a
+-- verdict; it records why a flow matters. Unmarking deletes the row. One mark per (rule_id, flow_id).
+CREATE TABLE IF NOT EXISTS dyn_flow_evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  rule_id TEXT NOT NULL,
+  flow_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  note TEXT,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (rule_id, flow_id)
+);
+CREATE INDEX IF NOT EXISTS dyn_flow_evidence_rule ON dyn_flow_evidence(rule_id);
 """
 
 

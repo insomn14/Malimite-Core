@@ -110,6 +110,7 @@ def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
         "session_id", "scan_id", "runner_id", "device_id", "device_label", "platform", "state", "mode",
         "package", "static_engine", "created_at", "started_at", "finished_at", "error")}
     out["probes"] = json.loads(row["probes_json"] or "[]")
+    out["capture_traffic"] = bool(json.loads(row["options_json"] or "{}").get("capture_traffic"))
     out["consent"] = json.loads(row["consent_json"] or "null")
     out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
@@ -237,10 +238,19 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
         probe_rows.append({"id": defn.manifest.id, "version": defn.manifest.version,
                            "sha256": defn.sha256, "params": params})
 
+    # Double confirmation for a bypass probe: the consent gate is the first, confirm_bypass the second. The runner
+    # checks it again (defense in depth), so a bypass probe cannot load without a human saying so here.
+    bypass_probes = [r["id"] for r in probe_rows if catalog[r["id"]].manifest.intrusiveness == "bypass"]
+    if bypass_probes and not body.confirm_bypass:
+        raise InvalidRequest(
+            "This selection includes a bypass probe (" + ", ".join(bypass_probes) + ") that disables a security "
+            "control. Set confirm_bypass=true to proceed; it is recorded in the consent.")
+
     session_id = uuid.uuid4().hex
     created = int(time.time())
     consent = {"accepted": True, "statement_version": body.consent.statement_version,
-               "scope_note": body.consent.scope_note, "actor": actor, "ts": created}
+               "scope_note": body.consent.scope_note, "actor": actor, "ts": created,
+               **({"bypass_confirmed": True, "bypass_probes": bypass_probes} if bypass_probes else {})}
     await ensure_dynamic_store(scan_dir)
     async with _connect(scan_dir) as db:
         await db.execute(
@@ -264,9 +274,11 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str = "api-
                     "system_ca": body.options.capture_traffic and body.options.system_ca,
                     **({"mode": body.options.traffic_mode}
                        if body.options.capture_traffic and body.options.traffic_mode else {})},
+        "bypass_confirmed": bool(bypass_probes),
         "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
-             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits}
+             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
+             "intrusiveness": defn.manifest.intrusiveness}
             for row in probe_rows for defn in [catalog[row["id"]]]],
     }
     # 'preparing' is written before the command leaves, so the runner's own replies (preparing, running,

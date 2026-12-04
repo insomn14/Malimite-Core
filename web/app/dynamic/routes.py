@@ -13,9 +13,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agent_hub, agents, flows, overrides, probes, qr, runners, sessions
-from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, ProbeOut,
-                     RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
+from . import agent_hub, agents, evidence, flows, overrides, probes, qr, runners, sessions
+from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
+                     ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
                      validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
@@ -381,6 +381,46 @@ async def list_overrides(scan_id: str) -> list[dict[str, Any]]:
     _gate()
     try:
         return await overrides.list_current(scan_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/evidence", status_code=201)
+async def mark_evidence(scan_id: str, body: EvidenceIn) -> dict[str, Any]:
+    """Attach one captured flow to a rule as evidence, with an optional note. Does not change any verdict."""
+    _gate()
+    try:
+        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note, actor="api-key")
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.delete("/scans/{scan_id}/dynamic/evidence")
+async def unmark_evidence(scan_id: str, rule_id: str = Query(..., max_length=80),
+                          flow_id: str = Query(..., max_length=128)) -> dict[str, Any]:
+    """Remove a flow's evidence mark for a rule."""
+    _gate()
+    try:
+        rule_id = validate_rule_id(rule_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.unmark(scan_id, rule_id, flow_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/evidence")
+async def list_evidence(scan_id: str, rule_id: str | None = Query(None, max_length=80)) -> dict[str, Any]:
+    """Evidence flows for one rule, or {by_rule: {...}} for the whole scan."""
+    _gate()
+    if rule_id is not None:
+        try:
+            rule_id = validate_rule_id(rule_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return await evidence.list_evidence(scan_id, rule_id)
     except sessions.SessionError as exc:
         _raise(exc)
 
