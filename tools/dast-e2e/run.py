@@ -316,7 +316,7 @@ def main() -> int:
         if st is not None and "frida_pids" in initial_state:
             # The runner leaves frida-server running for the next session; this run started it, so it goes, and
             # port 27042 is free again for whoever uses the device next.
-            ours = [p for p in adb(a.serial, "shell", "pidof", "malimite-frida-server")[1].split()
+            ours = [p for p in adb(a.serial, "shell", "pidof", frida_name(a))[1].split()
                     if p not in initial_state["frida_pids"]]
             if ours:
                 adb(a.serial, "shell", "kill", "-9", *ours)
@@ -397,6 +397,12 @@ def start_services(a, repo: Path, work: Path, jar: Path, frida_server: str | Non
     return api, scans, device_id, runner_log
 
 
+def frida_name(a) -> str:
+    """Process name of the runner's managed frida-server: its own file per --frida-port, so Malimite Agent's
+    malimite-frida-server on 27042 is never the one stopped at the end."""
+    return "malimite-frida-server" + (f"-{a.frida_port}" if a.frida_port and a.frida_port != 27042 else "")
+
+
 def preflight(a, work: Path, package: str) -> None:
     """Device up, runner python, frida port free, initial device state, no stale copy of the test app."""
     global emulator_started
@@ -425,7 +431,7 @@ def preflight(a, work: Path, package: str) -> None:
     if not check(f"device port {port} free or held by malimite-frida-server", not holder, holder):
         raise Fatal("another frida-server holds that device port (not started by Malimite); use --frida-port")
     initial_state.update(device_state(serial))
-    initial_state["frida_pids"] = adb(serial, "shell", "pidof", "malimite-frida-server")[1].split()
+    initial_state["frida_pids"] = adb(serial, "shell", "pidof", frida_name(a))[1].split()
     # Every build signs the test app with a fresh throwaway key, so a copy installed earlier blocks `adb install -r`.
     if package in adb(serial, "shell", "pm", "list", "packages", package)[1]:
         adb(serial, "uninstall", package)
