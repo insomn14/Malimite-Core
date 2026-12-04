@@ -59,6 +59,16 @@ class InvalidTransition(Conflict):
     pass
 
 
+# Device frida_client_status values that block a session (PROTOCOL.md section 4), with the fix to show.
+FRIDA_BLOCKED = {
+    "missing": "The runner has no Frida client for this device's frida-server and automatic install is off. Turn on "
+               "automatic install (MALIMITE_FRIDA_AUTO_INSTALL=1, or DYNAMIC_FRIDA_AUTO_INSTALL=true for the agent "
+               "bridge) or add a venv under <pool>/<version> (MALIMITE_FRIDA_CLIENTS).",
+    "no_server": "This device has no frida-server. Install one with Malimite Agent (its Frida server screen, "
+                 "malimite://frida), or start frida-server on the device yourself.",
+}
+
+
 # In-memory indexes. They are rebuilt from the databases at startup (reconcile_on_startup).
 _scan_of: dict[str, Path] = {}          # session_id -> scan directory
 _active_device: dict[str, str] = {}      # session_id -> device_id, while the session is active
@@ -224,6 +234,10 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
         raise NotFound("device not found on that runner")
     if body.device_id in _active_device.values():
         raise Conflict("This device already has an active session. Stop it first.")
+    # The runner picks a Frida client per session, so a version mismatch no longer blocks; only these two do.
+    blocked = FRIDA_BLOCKED.get(device.get("frida_client_status"))
+    if blocked:
+        raise Conflict(blocked)
 
     catalog = probes.load_catalog()
     probe_rows: list[dict[str, Any]] = []
@@ -364,6 +378,11 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
         return
     if kind == "hello":
         conn.devices = _runner_devices(conn, msg.get("devices"))
+        clients = msg.get("frida_clients")
+        if isinstance(clients, list):
+            conn.frida_clients = [str(v)[:32] for v in clients if isinstance(v, str)][:64]
+        if isinstance(msg.get("frida_auto_install"), bool):
+            conn.frida_auto_install = msg["frida_auto_install"]
         reported = [str(s) for s in msg.get("active_sessions") or []]
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]

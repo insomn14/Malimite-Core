@@ -326,6 +326,12 @@ class RunnerTokenOut(BaseModel):
     token: str  # shown once; only its SHA-256 is stored
 
 
+class FridaPromptIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(default="A Malimite session needs a frida-server on this phone.", max_length=200)
+
+
 class AgentPairingIn(BaseModel):
     """Server URLs the app should try, in order (the page's own origin first)."""
     model_config = ConfigDict(extra="forbid")
@@ -407,8 +413,9 @@ class DeviceOut(BaseModel):
     abi: str | None = None
     root: str | None = None                 # adb | su | none | unknown
     frida_server: str | None = None         # running version, none, or unknown
-    frida_client: str | None = None         # the runner's frida module version, or none
-    frida_match: bool | None = None
+    frida_client: str | None = None         # the pool client the runner would use, or none
+    frida_match: bool | None = None         # a matching client is available or installable
+    frida_client_status: Literal["available", "installable", "missing", "no_server"] | None = None
     frida_server_binary: str | None = None  # managed mode: the binary the runner would push
     frida_server_binary_error: str | None = None
     agent_version: str | None = None        # Malimite Agent installed on the device, or None

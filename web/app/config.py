@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 
 _WEB = Path(__file__).parent.parent
@@ -71,8 +73,16 @@ class Settings(BaseSettings):
     # to the phone. On, the web starts `<python> -m malimite_runner` (MALIMITE_BACKEND=agent) from the repo's runner/
     # directory and restarts it if it exits. Off by default.
     dynamic_agent_bridge: bool = False
-    # A Python with the `frida` module whose version matches the agents' frida-server. Empty: the web's own Python.
+    # The Python that runs the bridge runner. It needs no `frida` module: each session uses a client from the Frida
+    # client pool below. Empty: the web's own Python.
     dynamic_agent_bridge_python: str = ""
+    # Frida client pool of the bridge runner (MALIMITE_FRIDA_CLIENTS): one venv per Frida version, <dir>/<version>/.
+    # The runner picks the client that matches each device's frida-server.
+    dynamic_frida_clients: str = str(Path.home() / ".cache" / "malimite" / "frida-clients")
+    # Install a missing client version from PyPI into the pool on first use (MALIMITE_FRIDA_AUTO_INSTALL).
+    dynamic_frida_auto_install: bool = True
+    # exact: the client version must equal the frida-server's. major: a pool client of the same major version will do.
+    dynamic_frida_match: Literal["exact", "major"] = "exact"
     # Frida 17 Java bridge bundle, passed to the bridge runner as MALIMITE_JAVA_BRIDGE.
     dynamic_agent_bridge_java_bridge: str = ""
     # Where the bridge runner reaches this server. Empty: http://127.0.0.1:<PORT>, which assumes uvicorn listens on

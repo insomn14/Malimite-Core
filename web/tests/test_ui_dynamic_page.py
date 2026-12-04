@@ -71,6 +71,23 @@ class DynamicPageTests(unittest.TestCase):
             cls.live = _render(port, root / "chrome-live", "dynamic/devices")
         finally:
             runners.reset_live()
+        # The bridge runner with one device per Frida client status (no_server first, so its preflight is shown).
+        conn = runners.RunnerConn(runner_id="r-br", label=agent_hub.BRIDGE_LABEL, ws=None)
+        pool = [dict(HEALTHY, serial="agent:a-1", frida_server="none", frida_client="none", frida_match=False,
+                     frida_client_status="no_server"),
+                dict(HEALTHY, serial="agent:a-2", frida_server="17.2.1", frida_client="none", frida_match=False,
+                     frida_client_status="missing"),
+                dict(HEALTHY, serial="agent:a-3", frida_server="17.28.0", frida_client="17.28.0",
+                     frida_client_status="installable")]
+        conn.devices = [dict(d, device_id="r-br:" + d["serial"], runner_id="r-br") for d in pool]
+        runners._live["r-br"] = conn
+        try:
+            cls.pool_devices = _render(port, root / "chrome-pool-devices", "dynamic/devices")
+            cls.pool_launcher = _render(port, root / "chrome-pool-launcher", f"scan/{SCAN}/dynamic")
+            conn.devices = conn.devices[:1]
+            cls.blocked_launcher = _render(port, root / "chrome-blocked-launcher", f"scan/{SCAN}/dynamic")
+        finally:
+            runners.reset_live()
         # A paired agent: first with no bridge socket, then connected over the bridge with sessions on.
         agent_id, _ = agents.redeem(agents.create_pairing(["http://x"])["code"], {"model": "Pixel 7"})
         cls.agent_launcher = _render(port, root / "chrome-agent-launcher", f"scan/{SCAN}/dynamic")
@@ -187,6 +204,35 @@ class DynamicPageTests(unittest.TestCase):
         self.assertNotIn("Overridden", rows["MASTG-TEST-0232"])
         self.assertIn("<td>2</td>", rows["MASTG-TEST-0232"])   # sessions count
         self.assertIn('aria-expanded="false"', rows["MASTG-TEST-0016"])
+
+    def test_devices_table_shows_the_frida_client_state(self):
+        table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.pool_devices, re.S).group(0)
+        row = lambda s: re.search(rf'<tr [^>]*data-device="r-br:agent:{s}".*?</tr>', table, re.S).group(0)
+        self.assertIn("no frida-server", row("a-1"))
+        self.assertIn("client missing", row("a-2"))
+        self.assertIn("Turn on automatic install or add a venv under", row("a-2"))
+        self.assertIn("17.28.0", row("a-3"))
+        self.assertIn("client will be installed on first session", row("a-3"))
+
+    def test_no_server_preflight_links_to_the_agent_with_a_qr_code_and_a_prompt_button(self):
+        panel = re.search(r'<aside [^>]*id="dyng-preflight".*?</aside>', self.pool_devices, re.S).group(0)
+        self.assertIn("it has no frida-server", panel)
+        self.assertIn('href="malimite://frida"', panel)
+        self.assertRegex(panel, r'<div class="dyn-frida-qr"[^>]*><svg')   # filled from /agents/frida-link
+        self.assertIn("Send prompt to phone", panel)
+
+    def test_launcher_blocks_start_without_a_frida_server(self):
+        plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.blocked_launcher, re.S).group(0)
+        self.assertIn("disabled", re.search(r'<button [^>]*id="dyn-start"[^>]*>', plan).group(0))
+        self.assertIn("This device has no frida-server", plan)
+        self.assertIn('href="malimite://frida"', plan)
+
+    def test_launcher_picks_a_runnable_device_and_says_the_client_installs_first(self):
+        checked = re.search(r'<input type="radio" name="dyn-dev" value="([^"]+)"[^>]*checked', self.pool_launcher)
+        self.assertEqual(checked.group(1), "r-br:agent:a-3")
+        plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.pool_launcher, re.S).group(0)
+        self.assertIn("Frida client 17.28.0 will be installed first (~1 min)", plan)
+        self.assertNotIn("disabled", re.search(r'<button [^>]*id="dyn-start"[^>]*>', plan).group(0))
 
     def test_a_verdicts_row_expands_to_its_history(self):
         card = re.search(r'<div class="card dyn-verdicts" id="dyn-verdicts">.*?</table>', self.verdicts, re.S).group(0)

@@ -119,6 +119,24 @@ of the wrong type.
 | `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |
 | `agent_modes` | string array or null | Capture modes the agent supports: `proxy`, `tunnel` (an agent before 0.2.0 reports only `proxy`) |
 
+#### Frida client pool
+
+The runner runs Frida in a worker subprocess per session, with a client from its pool whose version matches the
+device's frida-server (`MALIMITE_FRIDA_MATCH`: `exact`, the default, or `major`). Runner environment:
+`MALIMITE_FRIDA_CLIENTS` (pool directory, one venv per version `<dir>/<version>/`, default
+`~/.cache/malimite/frida-clients`), `MALIMITE_FRIDA_AUTO_INSTALL` (`1`, the default, or `0`), `MALIMITE_FRIDA_MATCH`.
+The web refuses a session (409, with the fix) only when the device's `frida_client_status` is `missing` or
+`no_server`; any other version difference is the runner's to resolve. A device without the field (an older
+runner) is never blocked.
+
+While it prepares a session, the runner reports the client with a `runner.frida_client` event (source `runner`):
+
+| `data.state` | Other fields |
+|---|---|
+| `installing` | `version`, `match` (`exact` or `major`) |
+| `ready` | `version`, `match` |
+| `failed` | `version`, `match`, `error` |
+
 ### Session states
 
 `created` → `preparing` → `running` ⇄ `paused`; `running` → `stopping` → `done`; any active state
@@ -174,11 +192,11 @@ duplicates. The stream reads from the database, so it also works for finished se
 |---|---|
 | `GET /api/v1/dynamic/status` | `{enabled, runners[], devices[]}`. The only route that answers when the flag is off. |
 | `POST /api/v1/dynamic/runners/token` | Create a runner token (`{label}`). |
-| `GET /api/v1/dynamic/runners` | Runner records, with `connected` (no token material). |
+| `GET /api/v1/dynamic/runners` | Runner records, with `connected` (no token material), `frida_clients` and `frida_auto_install` from the runner's hello (`null` when not reported), and `frida_pool` (the pool directory; only for the web's own bridge runner). `GET /status` lists the same fields for connected runners. |
 | `GET /api/v1/dynamic/devices` | Devices from connected runners, with `busy_session_id` and the preflight fields from section 4 (`null` when the runner did not report one). |
 | `GET /api/v1/dynamic/probes` | Catalog, filterable by `platform` and `intrusiveness`. |
 | `GET /api/v1/dynamic/probes/{id}` | One probe, including its pinned `sha256`. |
-| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline or the device is busy. 201 on success. |
+| `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline, the device is busy, or its `frida_client_status` is `missing` or `no_server`. 201 on success. |
 | `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count`. |
 | `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session, with `mode` and `checklist` (`{rule_id: unix time of the tick}`). |
 | `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session, before the session is `running` (created, preparing), or once it has ended (the checklist is frozen then); ticks are accepted while `running`, `paused` or `stopping`. |
@@ -186,6 +204,8 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `GET .../{sid}/events?after_seq=&limit=&kind=` | History, keyset pagination by `seq`. `kind` filters by prefix. |
 | `GET /api/v1/dynamic/apk/{token}` | The runner's APK download. |
 | `WS /api/v1/dynamic/runners/connect` | Section 4. |
+| `GET /api/v1/dynamic/agents/frida-link` | `{link, qr_svg}`: `malimite://frida`, which opens Malimite Agent's Frida server screen, and a QR code of it. |
+| `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` | Body `{reason?}` (at most 200 characters). Sends `frida_prompt` (AGENT_BRIDGE.md section 1) to a bridge-connected agent: `{sent: true}`; 409 when the agent is not connected, 502 when it refuses, 504 on timeout. |
 
 All routes except `status` return 404 while `DYNAMIC_ENABLED` is false. The REST routes need the
 API key when the server has one, like every other `/api/v1` route.
