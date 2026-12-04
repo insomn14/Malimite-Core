@@ -24,6 +24,16 @@ nav{background:var(--surface);border-bottom:1px solid var(--border);padding:0 1.
 nav a.nav-link{color:var(--muted);font-size:.875rem;padding:.25rem .5rem;border-radius:4px}
 nav a.nav-link:hover,nav a.nav-link.active{color:var(--text);background:var(--bg)}
 .nav-spacer{flex:1;min-width:0}
+/* The REC chip: a dynamic session is recording (and may be intercepting traffic) whatever page the tester is on. */
+.nav-rec{display:inline-flex;align-items:center;gap:.45rem;min-width:0;max-width:26rem;padding:.25rem .65rem;border-radius:999px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2;white-space:nowrap}
+.nav-rec:hover{text-decoration:none;background:#fee2e2}
+.nav-rec::before{content:"";flex:none;width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.nav-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
+.nav-rec.is-paused:hover{background:#fef3c7}
+.nav-rec-txt{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nav-rec-icpt{flex:none;padding:0 .4rem;border-radius:4px;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff;font-size:.68rem;letter-spacing:.02em}
+@media (prefers-reduced-motion:no-preference){.nav-rec:not(.is-paused)::before{animation:navrec 1.6s ease-in-out infinite}}
+@keyframes navrec{50%{opacity:.3}}
 .nav-apikey{display:flex;align-items:center;gap:.5rem;min-width:0;font-size:.8rem;color:var(--muted)}
 .nav-apikey input{min-width:0;padding:.3rem .5rem;border:1px solid var(--border);border-radius:4px;font-size:.8rem;width:160px;max-width:100%}
 @media(max-width:900px){
@@ -1637,6 +1647,11 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
   <a class="nav-link" href="#/dynamic" data-route="dynamic" id="nav-dynamic" hidden>Dynamic</a>
   <a class="nav-link" href="#/config" data-route="config">Config</a>
   <span class="nav-spacer"></span>
+  <a class="nav-rec" id="nav-rec" href="#/dynamic" hidden>
+    <span class="nav-rec-txt" id="nav-rec-txt" aria-hidden="true"></span>
+    <span class="nav-rec-icpt" id="nav-rec-icpt" aria-hidden="true" hidden>INTERCEPTING</span>
+    <span class="sr-only" id="nav-rec-sr" role="status"></span>
+  </a>
   <span class="nav-apikey">
     <label for="nav-key">API Key</label>
     <input id="nav-key" type="password" placeholder="required if API_KEY is set" autocomplete="off"/>
@@ -4315,7 +4330,52 @@ async function loadDynamicStatus() {
   catch (_) { dynGlobal.enabled = false; }
   const link = document.getElementById('nav-dynamic');
   if (link) link.hidden = !dynGlobal.enabled;   // the global Dynamic page exists only when the server enables it
+  if (dynGlobal.enabled) dynNavRecStart();
   return dynGlobal.enabled;
+}
+
+/* The REC chip in the navigation. A session keeps recording, and may keep intercepting a device's traffic, after
+   the tester leaves the scan it belongs to, so the indicator lives on every page and asks the server which
+   sessions are active (GET /dynamic/sessions/active) instead of relying on the page that started one. It polls
+   while the tab is visible, and the Dynamic tab refreshes it at once when a session changes state. */
+const dynNavRec = { sessions: [], sig: '', tick: null, poll: null };
+function dynNavRecStart() {
+  if (dynNavRec.poll) return;
+  dynNavRecRefresh();
+  dynNavRec.poll = setInterval(() => { if (!document.hidden) dynNavRecRefresh(); }, 4000);
+}
+async function dynNavRecRefresh() {
+  if (!dynGlobal.enabled) return;
+  try { dynNavRec.sessions = await api('/dynamic/sessions/active'); }
+  catch (_) { return; }   // a failed poll keeps what is on screen: the chip must not vanish on a network blip
+  dynNavRecPaint();
+}
+function dynNavRecPaint() {
+  const chip = document.getElementById('nav-rec');
+  if (!chip) return;
+  if (dynNavRec.tick) { clearInterval(dynNavRec.tick); dynNavRec.tick = null; }
+  const list = dynNavRec.sessions;
+  chip.hidden = !list.length;
+  if (!list.length) { dynNavRec.sig = ''; return; }
+  const first = list[0], many = list.length > 1;
+  const paused = list.every(s => s.state === 'paused');
+  const starting = !many && !first.started_at;   // created / preparing: nothing is recording yet
+  const label = many ? `${list.length} sessions` : (first.package || first.device_label || 'session');
+  const hms = s => [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, '0')).join(':');
+  const text = () => `${paused ? 'PAUSED' : starting ? 'STARTING' : 'REC'} · ${label}${many || starting ? '' : ' · ' + hms(Math.max(0, Math.floor(Date.now() / 1000 - first.started_at)))}`;
+  const icpt = list.some(s => s.capture_traffic);
+  chip.classList.toggle('is-paused', paused);
+  chip.href = `#/scan/${encodeURIComponent(first.scan_id)}/dynamic`;
+  document.getElementById('nav-rec-icpt').hidden = !icpt;
+  const txt = document.getElementById('nav-rec-txt');
+  txt.textContent = text();
+  if (!many && !starting && !paused) dynNavRec.tick = setInterval(() => { txt.textContent = text(); }, 1000);
+  // A screen reader hears a change of state, not the clock: the status text only changes with the sessions.
+  const sig = list.map(s => `${s.session_id}:${s.state}:${s.capture_traffic}`).join('|');
+  if (sig !== dynNavRec.sig) {
+    dynNavRec.sig = sig;
+    document.getElementById('nav-rec-sr').textContent = `${paused ? 'Paused' : starting ? 'Starting' : 'Recording'}: ${many ? list.length + ' dynamic sessions' : 'dynamic session on ' + label}${icpt ? ', intercepting HTTPS traffic' : ''}. Open ${many ? 'the first' : 'it'}.`;
+  }
 }
 function dynamicAvailable(detail) {
   return dynGlobal.enabled && String(detail?.state || '') === 'done' && /\.apk$/i.test(String(detail?.filename || ''));
@@ -5007,8 +5067,10 @@ async function dynStart(id, scopeNote = '') {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     abortDynamicStream();
     // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
+    // A session started from here counts as having run here even when it fails before the console is drawn (a missing
+    // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
     Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null,
-      wasLive: false, focusOff: false});
+      wasLive: true, focusOff: false});
     goTab(id, 'dynamic');
   } catch (e) {
     if (msg) msg.innerHTML = `<div class="alert alert-error" style="margin-top:.75rem">${esc(e.message)}</div>`;
@@ -5504,6 +5566,7 @@ function dynSetFilter(v) {
 
 function dynSetState(state, error) {
   const wasActive = DYN_ACTIVE.includes(dynView.state);
+  const changed = state !== dynView.state;
   dynView.state = state;
   dynView.error = error || null;
   const st = document.getElementById('dyn-state');
@@ -5530,6 +5593,7 @@ function dynSetState(state, error) {
   dynSyncRow();
   // The launcher was drawn while this session held the device: bring it up to date now that the session is over.
   if (wasActive && !active && state) dynRefreshDevices(dynView.scanId, dynView.sid);
+  if (changed && state) dynNavRecRefresh();   // the navigation's REC chip follows at once, not on its next poll
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
     const b = document.getElementById(sel);
