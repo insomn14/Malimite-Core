@@ -6,10 +6,41 @@ emulator (Pixel 7 image, Android 13, google_apis x86_64) with frida-server 16.5.
 
 ## Requirements
 
-- Python 3.10 or newer, with `websockets` and `frida==17.5.2` (see `runner/requirements.txt`).
-  The Frida client version must match the frida-server version exactly.
+- Python 3.10 or newer, with `websockets` (see `runner/requirements.txt`). The runner process does not import
+  `frida`: each session runs Frida in a worker process with a client from the Frida client pool (below).
 - adb on the PATH, or `MALIMITE_ADB` pointing at it.
-- frida-server 17.5.2 for the device architecture, running on the device as root.
+- A frida-server for the device architecture, running on the device as root. Any version: official 16.x/17.x,
+  Florida, strongR and other builds that report a release version (`frida-server --version`, for example `17.5.2`).
+
+### Frida client pool
+
+The Frida client must be the same version as the device's frida-server, and each device may run another version.
+So the runner keeps one virtualenv per Frida version under `MALIMITE_FRIDA_CLIENTS` (default
+`~/.cache/malimite/frida-clients`):
+
+    ~/.cache/malimite/frida-clients/16.5.1/bin/python    # a venv with frida==16.5.1
+    ~/.cache/malimite/frida-clients/17.28.0 -> /opt/venvs/frida17   # a symlink to an existing venv works too
+
+An entry counts only when `<entry>/bin/python -I -c "import frida"` reports the entry's version (checked once per
+runner process). For each session the runner reads the version of the frida-server it will use, picks the client of
+that version, and runs `runner/malimite_runner/frida_worker.py` with it (`python -I`, so only the venv's packages are
+seen). The worker does the spawn or attach, loads the probes (it checks their hashes again) and relays events as JSON
+lines; its stderr goes to the runner log. On stop the runner asks it to detach, waits 4 s, then terminates it by its
+own pid.
+
+- `MALIMITE_FRIDA_MATCH=exact` (default) needs the exact version. `major` uses the newest pool client with the same
+  major version when there is no exact one (the `runner.frida_client` event then says `match: "major"`).
+- `MALIMITE_FRIDA_AUTO_INSTALL=1` (default) installs a missing exact version: a new venv (`uv venv` when `uv` is on
+  the PATH, else `python -m venv`) with `frida==<version>` from PyPI, wheels only (`--only-binary=:all:`). The version
+  must look like `17.5.2`. Two sessions never install the same version at once (a file lock), the venv is built in a
+  temporary directory and renamed into place, and a failed install leaves nothing behind. Each install, and each
+  failure, is one JSON line in `<pool>/install.log` (time, version, wheel file names and the SHA-256 of each
+  installed dist's `RECORD`). Set `0` to use only what is already in the pool.
+
+A session emits `runner.frida_client` (`state`: `installing`, `ready` or `failed`, `version`, `match`, `error`)
+before the worker starts. Without a usable client the session ends with what to do, for example "No Frida client
+17.28.0 and automatic install is off; set MALIMITE_FRIDA_AUTO_INSTALL=1 or add a venv under
+~/.cache/malimite/frida-clients/17.28.0".
 
 Two ways to provide frida-server:
 
@@ -19,9 +50,9 @@ Two ways to provide frida-server:
 - **Managed (emulators, userdebug builds):** set `MALIMITE_FRIDA_SERVER` to a frida-server binary,
   or to a directory of frida-server release files (see below). The runner runs `adb root`, pushes the
   binary, starts it on device port 27042, and manages the forward. This needs adbd running as root.
-- **Managed, from Malimite Agent:** leave both variables unset and install a Malimite Agent build that bundles
-  frida-server (see [Malimite Agent](#malimite-agent-per-app-traffic-no-root)). When the bundled version equals
-  the runner's `frida` module, the runner uses it as in managed mode. Nothing has to be downloaded.
+- **Managed, from Malimite Agent:** leave both variables unset and use the frida-server Malimite Agent bundles or
+  downloaded (see [Malimite Agent](#malimite-agent-per-app-traffic-no-root)), whatever its version. The runner uses
+  it as in managed mode, with the pool client of its version.
 
 ### A directory of frida-server binaries
 
@@ -31,11 +62,12 @@ releases page, extracted with `xz -d`:
     ~/frida-servers/frida-server-16.5.1-android-x86_64
     ~/frida-servers/frida-server-17.5.2-android-arm64
 
-For each device the runner picks `frida-server-<version>-android-<arch>`, where `<version>` is its own
-`frida` module version and `<arch>` comes from the device ABI (`arm64-v8a` → `arm64`, `armeabi-v7a` →
-`arm`, `x86_64`, `x86`). When that file is missing, the session fails with an error that names the
-missing file and lists what the directory has. A single file is used as is, without a version or ABI
-check, as before.
+For each device the runner picks a `frida-server-<version>-android-<arch>` file, `<arch>` from the device ABI
+(`arm64-v8a` → `arm64`, `armeabi-v7a` → `arm`, `x86_64`, `x86`), and `<version>`: the version the device
+already runs, when the directory has it; else the newest version that has a client in the pool; else the newest
+version (its client is then installed, see above). When no file fits the ABI, the session fails with an error that
+lists what the directory has. A single file is used as is; its version comes from its name when it follows the
+pattern, else from the running server.
 
 In external mode, use one device per runner: the forward is for one port.
 
@@ -46,7 +78,10 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_RUNNER_TOKEN` | yes | From `POST /api/v1/dynamic/runners/token`. Shown once. |
 | `MALIMITE_WEB_URL` | no | Default `http://127.0.0.1:7070`. The runner joins it with the WebSocket path. |
 | `MALIMITE_FRIDA_PORT` | external mode | Local port where you forwarded your frida-server (`adb forward tcp:<port> tcp:<port>`). |
-| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary matching the `frida` module and the device architecture, or a directory of them (see above). Unset: the frida-server bundled in Malimite Agent, when its version matches. |
+| `MALIMITE_FRIDA_SERVER` | managed mode | Path to a frida-server binary for the device architecture, or a directory of them (see above). Unset: the frida-server of Malimite Agent. |
+| `MALIMITE_FRIDA_CLIENTS` | no | The Frida client pool, default `~/.cache/malimite/frida-clients` (see above). |
+| `MALIMITE_FRIDA_MATCH` | no | `exact` (default) or `major`. |
+| `MALIMITE_FRIDA_AUTO_INSTALL` | no | `1` (default): install a missing client from PyPI. `0`: never. |
 | `MALIMITE_FRIDA_SERVER_PORT` | no | Managed mode: device port the managed frida-server listens on. Default 27042; set another port when a frida-server someone else runs already holds 27042. The binary is then pushed as `malimite-frida-server-<port>`, so a `malimite-frida-server` Malimite Agent started is neither replaced nor killed. |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
@@ -61,7 +96,8 @@ with Node and npm installed:
 The versions are pinned in the script (`frida-java-bridge` 7.1.0, `frida-compile` 19.1.0). The
 bundle is not committed to the repository, because `frida-java-bridge` is LGPL-2.0 with the
 WxWindows exception, and that choice belongs to the maintainers. The runner refuses to start a
-Frida 17 session without the bundle, and says so in the session error.
+Frida 17 session without the bundle, and says so in the session error. One bundle serves every 17.x client
+(one built with 17.5.2 runs on 17.28.0); the worker prepends it only when its client is 17 or newer.
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
@@ -88,13 +124,13 @@ refused.
 
 ## Emulator profile (Frida 16.5.1)
 
-The repository pins `frida==17.5.2` for devices. On the Android 13 (SDK 33) x86_64 emulator used for
+On the Android 13 (SDK 33) x86_64 emulator used for
 testing, Frida 17.5.2 attaches but cannot spawn: `device.spawn()` times out with
 `unexpectedly timed out while waiting for app to launch`, for the test app and for system apps alike.
 Frida 16.5.1 spawns normally on the same emulator, so use that profile there:
 
-- A virtualenv with the matching client: `python3 -m venv venv-emu16 && venv-emu16/bin/pip install "frida==16.5.1" "websockets>=13"`.
-  The client and the frida-server must be the same version.
+- The 16.5.1 client in the pool: installed on the first session (`MALIMITE_FRIDA_AUTO_INSTALL=1`), or a venv
+  linked in by hand (`ln -s /path/to/venv-emu16 ~/.cache/malimite/frida-clients/16.5.1`).
 - frida-server 16.5.1 for `x86_64`, from the Frida releases page, extracted with `xz -d`. Point
   `MALIMITE_FRIDA_SERVER` at it. The runner pushes it and starts it in managed mode (root is needed).
 - No Java bridge: Frida 16 provides `Java` itself, so leave `MALIMITE_JAVA_BRIDGE` unset.
@@ -113,10 +149,12 @@ When the runner lists devices it gathers, with short read-only adb calls (5 s ea
 in total, up to four devices in parallel): Android version and SDK (`getprop`), ABI
 (`ro.product.cpu.abi`), root (`adb shell id` or `su -c id` giving uid 0; `adb-available` when neither
 does but the build is debuggable and not a `user` build), the version of a running frida-server
-(`/proc/<pid>/exe --version`, which needs root), and whether it equals the runner's `frida` module. In
+(`/proc/<pid>/exe --version`, which needs root), and the Frida client for the frida-server a session would use (the
+managed binary or Malimite Agent's when there is one, else the running one): `frida_client_status` is `available`
+(in the pool), `installable` (auto install is on), `missing`, or `no_server`. In
 managed mode it also reports which frida-server file it would push, or why none fits; without
 `MALIMITE_FRIDA_SERVER` that is "frida-server 16.5.1 from Malimite Agent", or why the agent's copy cannot be used
-(no bundle, or a version that differs from the runner's `frida` module). Listing never
+(no frida-server in the app yet). Listing never
 runs `adb root`, since restarting adbd drops every adb forward and reverse on the device; a managed
 session still runs it in its prepare step, as before. The result is reused for 30 seconds and sent in
 `hello` (PROTOCOL.md section 4), so it reflects the moment the runner connected; restart the runner to
@@ -136,8 +174,8 @@ emulator profile above, so the page can be tried without a device.
    `/data/local/tmp/malimite-frida-server` and starts it on port 27042, replacing an old copy when
    the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t`.
 3. Verifies every probe's pinned hash (and refuses a `bypass`-intrusiveness probe unless the start
-   command's `bypass_confirmed` is set), then spawns the app under Frida, attaches, loads one
-   combined script, and resumes the app.
+   command's `bypass_confirmed` is set), picks (or installs) the Frida client of the frida-server's version, then,
+   in the Frida worker, spawns the app, attaches, loads one combined script, and resumes the app.
 4. Streams numbered events to the web service and keeps each one until it is acked, so a dropped
    connection does not lose events.
 5. On stop, unloads the script, detaches, and removes the forward. The app keeps running. The
@@ -218,7 +256,8 @@ Flows from the SOCKS5 listener are marked `app_owned: true`: only the app under 
 
 A Malimite Agent build made with `-PfridaServerDir=<dir>` carries frida-server for each ABI in `<dir>` and reports
 it in its status line as `frida: {abi, version, path}`. When `MALIMITE_FRIDA_SERVER` and `MALIMITE_FRIDA_PORT` are
-unset and that version equals the runner's `frida` module, prepare copies the binary from the agent's install
+unset, prepare copies the binary (whatever its version; the session uses the pool client of that version; a
+downloaded binary must report the version the status line names) from the agent's install
 directory (`<dir of pm path>/lib/<arch>/libfrida-server.so`; the path in the status line is not used, since any app
 can write to logcat) to `/data/local/tmp/malimite-frida-server` as root and starts it there, with the same SHA-256
 check and replacement as a pushed binary. It is copied rather than run in place so the process keeps the name the

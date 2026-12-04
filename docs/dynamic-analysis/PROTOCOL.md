@@ -59,7 +59,7 @@ added without breaking v1.
 | `log` | `log.leak` |
 | `biometric` | `biometric.prompt` |
 | `runtime` | `runtime.error` |
-| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently) |
+| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts) |
 
 Any other first segment is rejected.
 
@@ -85,7 +85,7 @@ Every message is a JSON object with a `type` field.
 
 | Direction | `type` | Fields |
 |---|---|---|
-| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`, and the optional preflight fields below), `active_sessions[]` |
+| runner to web | `hello` | `runner_id` (label, informational), `version`, `devices[]` (`serial`, `label`, `platform`, and the optional preflight fields below), `active_sessions[]`, `frida_clients[]` (optional: versions in the runner's Frida client pool, oldest first), `frida_auto_install` (optional bool: a missing client is installed for a session) |
 | web to runner | `hello_ack` | `accepted`, `server_version`, `min_schema_version`, `stop_sessions[]` (sessions the web no longer considers active; the runner stops them) |
 | runner to web | `heartbeat` | `ts_ms`. Every 15 seconds. |
 | runner to web | `devices` | `devices[]`, as in `hello`: the whole new list. Sent by a runner whose devices come and go (the agent bridge, every 3 s when it changed); replaces the list from `hello`. |
@@ -111,8 +111,9 @@ of the wrong type.
 | `abi` | string | `ro.product.cpu.abi`, e.g. `"x86_64"`, `"arm64-v8a"`, or `"unknown"` |
 | `root` | string | `"adb"` (adbd runs as root now), `"su"` (`su -c id` gives uid 0), `"adb-available"` (neither, but `ro.debuggable=1` on a non-`user` build, so the `adb root` a managed session runs should work), `"none"`, or `"unknown"` |
 | `frida_server` | string | Version reported by a running frida-server (a process named `frida-server*`, `re.frida.server*` or `malimite-frida-*`; `/proc/<pid>/exe --version`, needs `adb` or `su` root), `"none"` when none runs, or `"unknown"` |
-| `frida_client` | string | The runner's `frida` module version, or `"none"` when it is not installed |
-| `frida_match` | bool or null | `frida_server == frida_client`; `null` when either is not a known version |
+| `frida_client` | string | The Frida client pool version a session on this device would use (RUNNER.md, Frida client pool), the version that would be installed when `frida_client_status` is `"installable"`, or `"none"` |
+| `frida_match` | bool or null | `true` when a matching client is available or installable, `false` when it is missing, `null` when the frida-server version is not known (or there is none) |
+| `frida_client_status` | string | `"available"` (in the pool), `"installable"` (automatic install is on), `"missing"`, or `"no_server"` (no frida-server: the agent reports none, or adb sees none running and the runner manages none) |
 | `frida_server_binary` | string or null | Managed mode: file name of the frida-server the runner would push to this device |
 | `frida_server_binary_error` | string or null | Managed mode: why no frida-server could be picked (for example the file for this version and ABI is missing) |
 | `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |

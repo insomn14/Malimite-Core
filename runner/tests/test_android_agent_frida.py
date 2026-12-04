@@ -1,4 +1,4 @@
-"""Managed mode without MALIMITE_FRIDA_SERVER: the frida-server bundled in Malimite Agent, when its version matches."""
+"""Managed mode without MALIMITE_FRIDA_SERVER: the frida-server bundled in (or downloaded by) Malimite Agent."""
 import json
 import shlex
 import unittest
@@ -57,7 +57,7 @@ class _Device(AndroidBackend):
 BUNDLED = {"abi": "x86_64", "version": "16.5.1", "path": "/data/local/tmp/evil; reboot", "running": False}
 
 
-@patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+@patch("malimite_runner.frida_pool.available", lambda: {"16.5.1": "/pool/16.5.1/bin/python"})
 @patch("malimite_runner.backends.android.time.sleep", lambda _s: None)
 class AgentFridaTests(unittest.TestCase):
     def test_matching_agent_binary_is_copied_from_its_install_dir_and_started_as_root(self):
@@ -75,19 +75,24 @@ class AgentFridaTests(unittest.TestCase):
         dev._ensure_frida_server("emu-1")
         self.assertFalse(any(c.startswith(("shell cp", "shell kill")) or "-l 127.0.0.1" in c for c in dev.calls))
 
-    def test_version_mismatch_falls_back_with_a_reason(self):
+    def test_any_agent_version_is_used_and_remembered_for_the_client_choice(self):
         dev = _Device(dict(BUNDLED, version="17.5.2"))
-        with self.assertLogs("malimite_runner", "INFO") as logs:
-            dev._ensure_frida_server("emu-1")
-        self.assertFalse(any(c.startswith("shell cp") or "-l 127.0.0.1" in c for c in dev.calls))
-        self.assertIn("has frida-server 17.5.2 but the runner's frida module is 16.5.1", "\n".join(logs.output))
+        dev._root_mode("emu-1")
+        dev._ensure_frida_server("emu-1")
+        self.assertIn(f"shell cp {AGENT_LIB} {REMOTE_FRIDA}", dev.calls)
+        self.assertEqual(dev._server_version["emu-1"], "17.5.2")
 
-    def test_preflight_names_the_source_or_the_reason(self):
+    def test_preflight_names_the_source_and_the_client(self):
         info = _Device(BUNDLED).device_info("emu-1")
         self.assertEqual(info["frida_server_binary"], "frida-server 16.5.1 from Malimite Agent")
-        info = _Device(dict(BUNDLED, version="17.5.2")).device_info("emu-1")
+        self.assertEqual((info["frida_client"], info["frida_client_status"]), ("16.5.1", "available"))
+        info = _Device(dict(BUNDLED, version="17.5.2")).device_info("emu-1")  # the pool has no 17.5.2
+        self.assertEqual(info["frida_server_binary"], "frida-server 17.5.2 from Malimite Agent")
+        self.assertEqual((info["frida_client"], info["frida_match"], info["frida_client_status"]),
+                         ("none", False, "missing"))
+        info = _Device(dict(BUNDLED, version="17.5.2; reboot")).device_info("emu-1")
         self.assertIsNone(info["frida_server_binary"])
-        self.assertIn("17.5.2", info["frida_server_binary_error"])
+        self.assertIn("not a release version", info["frida_server_binary_error"])
 
     def test_downloaded_frida_server_wins_and_its_real_version_is_checked_as_root(self):
         downloaded = dict(BUNDLED, downloaded=True, source="Florida<script>")
@@ -101,7 +106,7 @@ class AgentFridaTests(unittest.TestCase):
         # A forged status line claims 16.5.1, the binary itself says otherwise: nothing is started.
         liar = _Device(downloaded, real_version="17.5.2")
         liar._root_mode("emu-1")
-        with self.assertRaisesRegex(RuntimeError, "reports version 17.5.2"):
+        with self.assertRaisesRegex(RuntimeError, "reports version 17.5.2, but Malimite Agent said 16.5.1"):
             liar._ensure_frida_server("emu-1")
         self.assertFalse(any(c.startswith("shell cp") or "-l 127.0.0.1" in c for c in liar.calls))
 

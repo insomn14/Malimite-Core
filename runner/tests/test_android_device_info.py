@@ -1,5 +1,6 @@
 """Device info for the hello payload, and frida-server selection from a directory. Adb is scripted, not run."""
 import subprocess
+import os
 import tempfile
 import threading
 import time
@@ -52,7 +53,7 @@ ROOTED = {"shell getprop": (0, GETPROP), "shell id": (0, "uid=0(root) gid=0(root
           "shell ps -A": (0, PS), "shell /proc/812/exe --version": (0, "16.5.1\n")}
 
 
-@patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+@patch("malimite_runner.frida_pool.available", lambda: {"16.5.1": "/pool/16.5.1/bin/python"})
 class DeviceInfoTests(unittest.TestCase):
     def test_rooted_emulator_with_matching_frida_server(self):
         b = _Adb(ROOTED)
@@ -62,6 +63,7 @@ class DeviceInfoTests(unittest.TestCase):
                                               "frida_client", "frida_match")},
                          {"adb_ok": True, "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb",
                           "frida_server": "16.5.1", "frida_client": "16.5.1", "frida_match": True})
+        self.assertEqual(dev["frida_client_status"], "available")
         self.assertNotIn("shell /proc/830/exe --version", b.calls)  # the helper is not asked
 
     def test_info_is_cached_per_device(self):
@@ -83,6 +85,7 @@ class DeviceInfoTests(unittest.TestCase):
                   "shell su -c id": (1, "su: not found"), "shell ps -A": (0, "  PID NAME\n    1 init\n")})
         info = b.device_info("emu-1")
         self.assertEqual((info["root"], info["frida_server"], info["frida_match"]), ("none", "none", None))
+        self.assertEqual((info["frida_client"], info["frida_client_status"]), ("none", "no_server"))
 
     def test_running_server_without_root_is_unknown_not_guessed(self):
         b = _Adb({"shell getprop": (0, GETPROP), "shell id": (0, "uid=2000(shell)"), "shell ps -A": (0, PS)})
@@ -174,14 +177,29 @@ class DeviceInfoTests(unittest.TestCase):
             info = _Adb(dict(ROOTED, **{"shell getprop": (0, GETPROP.replace("x86_64", "arm64-v8a"))}),
                         frida_server=d).device_info("emu-1")
             self.assertIsNone(info["frida_server_binary"])
-            self.assertIn("frida-server-16.5.1-android-arm64 is missing", info["frida_server_binary_error"])
+            self.assertIn("no frida-server-<version>-android-arm64 in", info["frida_server_binary_error"])
 
 
-class FridaClientMissingTests(unittest.TestCase):
-    @patch("malimite_runner.backends.android.frida_client_version", lambda: None)
-    def test_no_frida_module_means_no_match_claim(self):
+class FridaClientPoolTests(unittest.TestCase):
+    @patch("malimite_runner.frida_pool.available", lambda: {})
+    def test_a_version_the_pool_lacks_is_missing_or_installable(self):
         info = _Adb(ROOTED).device_info("emu-1")
-        self.assertEqual((info["frida_client"], info["frida_server"], info["frida_match"]), ("none", "16.5.1", None))
+        self.assertEqual((info["frida_client"], info["frida_server"], info["frida_match"], info["frida_client_status"]),
+                         ("none", "16.5.1", False, "missing"))
+        with patch.dict(os.environ, {"MALIMITE_FRIDA_AUTO_INSTALL": "1"}):
+            info = _Adb(ROOTED).device_info("emu-1")
+        self.assertEqual((info["frida_client"], info["frida_match"], info["frida_client_status"]),
+                         ("16.5.1", True, "installable"))
+
+    @patch("malimite_runner.frida_pool.available", lambda: {"17.5.2": "/pool/17.5.2/bin/python"})
+    def test_managed_binary_version_wins_over_no_running_server(self):
+        with tempfile.TemporaryDirectory() as d:
+            for v in ("16.5.1", "17.5.2"):
+                (Path(d) / f"frida-server-{v}-android-x86_64").write_bytes(b"x")
+            info = _Adb(dict(ROOTED, **{"shell ps -A": (0, "  PID NAME\n")}), frida_server=d).device_info("emu-1")
+        self.assertEqual((info["frida_server"], info["frida_server_binary"], info["frida_client"],
+                          info["frida_client_status"]),
+                         ("none", "frida-server-17.5.2-android-x86_64", "17.5.2", "available"))
 
 
 class ParserTests(unittest.TestCase):
@@ -233,7 +251,7 @@ class RootModeTests(unittest.TestCase):
         self.assertNotIn("wait-for-device", b.calls)
         self.assertIn("shell su -c 'cat /proc/net/tcp'", b.calls)
 
-    @patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+    @patch("malimite_runner.frida_pool.available", lambda: {"16.5.1": "/pool/16.5.1/bin/python"})
     def test_managed_prepare_waits_for_adbd_before_touching_frida_server(self):
         with tempfile.TemporaryDirectory() as d:
             binary = Path(d) / "frida-server"
@@ -259,7 +277,7 @@ class RootModeTests(unittest.TestCase):
         self.assertFalse(any("chmod" in c for c in b.calls))
 
 
-@patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+@patch("malimite_runner.frida_pool.available", lambda: {"16.5.1": "/pool/16.5.1/bin/python"})
 class ProbeCachingTests(unittest.TestCase):
     def test_su_is_asked_once_until_prepare(self):
         answers = {"shell getprop": (0, GETPROP), "shell id": (0, "uid=2000(shell)"), "shell su -c id": (1, "denied"),
@@ -309,33 +327,36 @@ class PickFridaServerTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_picks_by_frida_version_and_abi(self):
-        self.assertEqual(pick_frida_server(self.dir, "16.5.1", "x86_64").name, "frida-server-16.5.1-android-x86_64")
-        self.assertEqual(pick_frida_server(self.dir, "17.5.2", "arm64-v8a").name, "frida-server-17.5.2-android-arm64")
+    def test_picks_the_running_version_then_a_pooled_one_then_the_newest(self):
+        for v in ("17.5.2", "17.28.0"):
+            (self.dir / f"frida-server-{v}-android-x86_64").write_bytes(b"x")
+        pick = lambda running=None, clients=(): pick_frida_server(self.dir, "x86_64", running, clients).name
+        self.assertEqual(pick(), "frida-server-17.28.0-android-x86_64")   # numeric, not string, order
+        self.assertEqual(pick(clients={"17.5.2", "1.0.0"}), "frida-server-17.5.2-android-x86_64")
+        self.assertEqual(pick("16.5.1", {"17.5.2"}), "frida-server-16.5.1-android-x86_64")
+        self.assertEqual(pick("15.0.0", {"17.5.2"}), "frida-server-17.5.2-android-x86_64")
+        self.assertEqual(pick_frida_server(self.dir, "arm64-v8a").name, "frida-server-17.5.2-android-arm64")
 
     def test_single_file_is_used_as_is(self):
         f = self.dir / "frida-server-17.5.2-android-arm64"
-        self.assertEqual(pick_frida_server(f, None, None), f)
+        self.assertEqual(pick_frida_server(f, None), f)
 
-    def test_missing_combination_names_the_file_and_what_is_there(self):
+    def test_missing_arch_names_what_is_there(self):
         with self.assertRaises(RuntimeError) as ctx:
-            pick_frida_server(self.dir, "16.5.1", "arm64-v8a")
+            pick_frida_server(self.dir, "armeabi-v7a")
         msg = str(ctx.exception)
-        self.assertIn("frida-server-16.5.1-android-arm64 is missing", msg)
+        self.assertIn("no frida-server-<version>-android-arm in", msg)
         self.assertIn("frida-server-17.5.2-android-arm64", msg)
 
-    def test_unknown_abi_no_frida_or_bad_path(self):
+    def test_unknown_abi_or_bad_path(self):
         with self.assertRaisesRegex(RuntimeError, "ABI mips"):
-            pick_frida_server(self.dir, "16.5.1", "mips")
+            pick_frida_server(self.dir, "mips")
         with self.assertRaisesRegex(RuntimeError, "ABI unknown"):
-            pick_frida_server(self.dir, "16.5.1", None)
-        with self.assertRaisesRegex(RuntimeError, "frida module is not installed"):
-            pick_frida_server(self.dir, None, "x86_64")
+            pick_frida_server(self.dir, None)
         with self.assertRaisesRegex(RuntimeError, "neither a frida-server binary nor a directory"):
-            pick_frida_server(self.dir / "nope", "16.5.1", "x86_64")
+            pick_frida_server(self.dir / "nope", "x86_64")
 
-    @patch("malimite_runner.backends.android.frida_client_version", lambda: "17.5.2")
-    def test_ensure_frida_server_pushes_the_picked_binary(self):
+    def test_ensure_frida_server_pushes_the_picked_binary_and_remembers_its_version(self):
         b = _Adb({"shell getprop": (0, GETPROP.replace("x86_64", "arm64-v8a")), "shell id": (0, "uid=0"),
                   "shell pidof": (0, ""), "push": (0, "1 file pushed")}, frida_server=str(self.dir))
         with patch("malimite_runner.backends.android.time.sleep"):
@@ -343,6 +364,7 @@ class PickFridaServerTests(unittest.TestCase):
                 b._ensure_frida_server("emu-1")
         push = [c for c in b.calls if c.startswith("push")]
         self.assertEqual(push, [f"push {self.dir}/frida-server-17.5.2-android-arm64 /data/local/tmp/malimite-frida-server"])
+        self.assertEqual(b._server_version["emu-1"], "17.5.2")
 
     def test_single_file_does_not_probe_the_device_for_its_abi(self):
         f = self.dir / "frida-server-17.5.2-android-arm64"
@@ -353,10 +375,10 @@ class PickFridaServerTests(unittest.TestCase):
         self.assertNotIn("shell getprop", b.calls)
         self.assertIn(f"push {f} /data/local/tmp/malimite-frida-server", b.calls)
 
-    @patch("malimite_runner.backends.android.frida_client_version", lambda: "16.5.1")
+    @patch("malimite_runner.frida_pool.available", lambda: {"16.5.1": "/pool/16.5.1/bin/python"})
     def test_ensure_frida_server_fails_clearly_when_nothing_matches(self):
-        b = _Adb({"shell getprop": (0, GETPROP.replace("x86_64", "arm64-v8a"))}, frida_server=str(self.dir))
-        with self.assertRaisesRegex(RuntimeError, "frida-server-16.5.1-android-arm64 is missing"):
+        b = _Adb({"shell getprop": (0, GETPROP.replace("x86_64", "armeabi-v7a"))}, frida_server=str(self.dir))
+        with self.assertRaisesRegex(RuntimeError, "no frida-server-<version>-android-arm in"):
             b._ensure_frida_server("emu-1")
         self.assertFalse(any(c.startswith("push") for c in b.calls))
 

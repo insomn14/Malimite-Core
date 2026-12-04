@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["websockets>=13"]
 
 [project.optional-dependencies]
-android = ["frida==17.5.2"]
+android = []  # kept so `pip install './runner[android]'` still works; Frida comes from the client pool (RUNNER.md)
 
 [project.scripts]
 malimite-runner = "malimite_runner.__main__:main"
