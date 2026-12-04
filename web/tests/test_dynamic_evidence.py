@@ -48,7 +48,9 @@ class EvidenceTests(base.DynamicSessionTestCase):
             self.assertEqual(r.status_code, 201, r.text)
             ev = r.json()["evidence"]
             self.assertEqual(len(ev), 1)
-            self.assertEqual((ev[0]["flow_id"], ev[0]["note"], ev[0]["actor"]), ("f1", "login over http", "api-key"))
+            # The same actor as overrides and consent: the test server runs without API_KEY.
+            self.assertEqual((ev[0]["flow_id"], ev[0]["note"], ev[0]["actor"]),
+                             ("f1", "login over http", "unauthenticated"))
             self.assertEqual((ev[0]["flow"]["host"], ev[0]["flow"]["path"]), ("api.example.com", "/login"))
             # listed for the rule and in the whole-scan map
             self.assertEqual([e["flow_id"] for e in self.client.get(EV, params={"rule_id": RULE}).json()["evidence"]], ["f1"])
