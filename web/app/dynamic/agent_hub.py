@@ -367,6 +367,24 @@ async def disconnect(agent_id: str) -> None:
             pass
 
 
+async def release_session(device_id: str, session_id: str) -> None:
+    """The bridge runner went away during a session (crash, restart), so its teardown never ran: undo the traffic
+    redirect and the system CA on the phone the way teardown_traffic would, so the app is not left without network.
+    Best effort; an agent whose socket dropped cleans up by itself (section 7.3)."""
+    prefix = f"{_bridge_runner}:agent:"
+    if not _bridge_runner or not device_id.startswith(prefix):
+        return
+    conn = _live.get(device_id[len(prefix):])
+    if conn is None or conn.status is None:
+        return
+    for op in ("redirect_stop", "system_ca_remove"):
+        try:
+            await conn.cmd(op, {"session_id": session_id}, 30)
+        except Exception as exc:  # AgentGone, timeout: the agent's own cleanup on disconnect remains
+            log.warning("could not %s for session %s after the bridge runner left: %s", op, session_id, exc)
+    conn.close_target("socks")
+
+
 def reset() -> None:
     """Tests only."""
     global _bridge_runner

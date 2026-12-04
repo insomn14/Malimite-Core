@@ -442,6 +442,8 @@ async def on_runner_lost(runner_id: str) -> None:
                     await _set_state(scan_dir, sid, "aborted", error="runner disconnected")
                 except InvalidTransition:
                     pass
+            from . import agent_hub  # agent_hub imports this module
+            await agent_hub.release_session(did, sid)
 
 
 async def reconcile_on_startup() -> int:
