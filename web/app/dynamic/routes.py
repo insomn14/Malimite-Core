@@ -401,7 +401,8 @@ async def mark_evidence(scan_id: str, body: EvidenceIn) -> dict[str, Any]:
     """Attach one captured flow to a rule as evidence, with an optional note. Does not change any verdict."""
     _gate()
     try:
-        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note, actor=request_actor())
+        return await evidence.mark(scan_id, body.rule_id, body.flow_id, body.session_id, body.note,
+                                   actor=request_actor())
     except sessions.SessionError as exc:
         _raise(exc)
 

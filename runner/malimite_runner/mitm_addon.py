@@ -33,7 +33,10 @@ class MalimiteAddon:
     def tls_failed_client(self, data) -> None:
         server = getattr(data.context, "server", None)
         address = getattr(server, "address", None) or ("unknown", 0)
-        _emit(traffic.tls_failure_event(str(address[0]), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
+        # The SNI the app sent names the host; the address is only an IP when the flow came in through SOCKS5 (the
+        # agent bridge redirect and tunnel mode CONNECT to the original IP).
+        host = getattr(data.conn, "sni", None) or address[0]
+        _emit(traffic.tls_failure_event(str(host), int(address[1]), getattr(data.conn, "error", "") or "tls failed",
                                         "client"), data.conn)
 
     def tls_failed_server(self, data) -> None:

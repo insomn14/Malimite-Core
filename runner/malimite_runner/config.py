@@ -13,6 +13,7 @@ class Config:
     adb: str = "adb"
     frida_server: str | None = None  # managed mode: a frida-server binary, or a directory of frida-server-<ver>-android-<arch>
     frida_port: int | None = None    # external mode: local port the operator forwarded to frida-server
+    frida_server_port: int | None = None  # managed mode: device port the managed frida-server listens on (27042)
     java_bridge: str | None = None   # Frida 17: bundle built by runner/tools/build-java-bridge.sh
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]
     workdir: Path = Path.home() / ".malimite-runner"
@@ -31,15 +32,15 @@ class Config:
         return base + "/api/v1/dynamic/runners/connect"
 
 
-def _port(raw: str) -> int | None:
+def _port(raw: str, name: str = "MALIMITE_FRIDA_PORT") -> int | None:
     if not raw.strip():
         return None
     try:
         port = int(raw)
     except ValueError:
-        raise SystemExit(f"MALIMITE_FRIDA_PORT must be a port number, got {raw!r}")
+        raise SystemExit(f"{name} must be a port number, got {raw!r}")
     if not 1 <= port <= 65535:
-        raise SystemExit("MALIMITE_FRIDA_PORT is out of range")
+        raise SystemExit(f"{name} is out of range")
     return port
 
 
@@ -71,6 +72,7 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         adb=env.get("MALIMITE_ADB", "adb"),
         frida_server=env.get("MALIMITE_FRIDA_SERVER") or None,
         frida_port=_port(env.get("MALIMITE_FRIDA_PORT", "")),
+        frida_server_port=_port(env.get("MALIMITE_FRIDA_SERVER_PORT", ""), "MALIMITE_FRIDA_SERVER_PORT"),
         java_bridge=env.get("MALIMITE_JAVA_BRIDGE") or None,
         adb_connect=connect,
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),

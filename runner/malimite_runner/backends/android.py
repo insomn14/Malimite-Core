@@ -24,7 +24,6 @@ from .base import Backend, ProbeSpec, RunHandle
 log = logging.getLogger("malimite_runner")
 
 REMOTE_FRIDA = "/data/local/tmp/malimite-frida-server"
-REMOTE_FRIDA_PROCESS = REMOTE_FRIDA.rsplit("/", 1)[-1]  # pidof matches the process name, which is the file name
 REMOTE_FRIDA_PORT = 27042
 TRAFFIC_DIR = "/data/local/tmp/malimite-ca"      # holds the CA store copy used for the system-CA overlay
 USER_CA_FILE = "/sdcard/Download/malimite-mitm-ca.crt"
@@ -50,8 +49,12 @@ FRIDA_ARCH = {"arm64-v8a": "arm64", "armeabi-v7a": "arm", "armeabi": "arm", "x86
 
 class AndroidBackend(Backend):
     def __init__(self, adb: str = "adb", frida_server: str | None = None, adb_connect: list[str] | None = None,
-                 external_port: int | None = None, java_bridge: str | None = None):
+                 external_port: int | None = None, java_bridge: str | None = None,
+                 server_port: int | None = None):
         self._adb = adb
+        # Device port of the managed frida-server (MALIMITE_FRIDA_SERVER_PORT): another port than 27042 leaves a
+        # frida-server someone else runs there alone. Malimite Agent's own port, when its server is used, wins.
+        self._server_port = server_port or REMOTE_FRIDA_PORT
         self._frida_server = Path(frida_server) if frida_server else None
         self._connect = list(adb_connect or [])
         self._ports: dict[str, int] = {}
@@ -245,9 +248,13 @@ class AndroidBackend(Backend):
             binary = pick_frida_server(self._frida_server, frida_client_version(), abi)
             import hashlib
             local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
-        _, remote = self._dev(serial, "shell", f"sha256sum {REMOTE_FRIDA} 2>/dev/null")
-        running = self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip()
-        port = self._frida_port.get(serial, REMOTE_FRIDA_PORT)
+        # On another port the file (and so the process name) is its own: Malimite Agent starts its frida-server as
+        # REMOTE_FRIDA on 27042, and that copy must be neither replaced nor killed here.
+        path = REMOTE_FRIDA if self._server_port == REMOTE_FRIDA_PORT else f"{REMOTE_FRIDA}-{self._server_port}"
+        name = path.rsplit("/", 1)[-1]
+        _, remote = self._dev(serial, "shell", f"sha256sum {path} 2>/dev/null")
+        running = self._dev(serial, "shell", f"pidof {name}")[1].strip()
+        port = self._frida_port.get(serial, self._server_port)
         if remote.split()[:1] == [local_sha] and running and self._listening(serial, port):
             return
         if running:
@@ -255,25 +262,25 @@ class AndroidBackend(Backend):
             # an emulator) next to the new one.
             self._root_shell(serial, "kill -9 " + " ".join(running.split()))
             for _ in range(20):
-                if not self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
+                if not self._dev(serial, "shell", f"pidof {name}")[1].strip():
                     break
                 time.sleep(0.1)
         self._forget_info(serial)  # the running frida-server changes; gather it again on the next listing
         if self._frida_server is None:
             # Copied rather than run in place, so the process keeps the name the runner looks for and kills, and its
             # path does not change when the agent is updated. As root: a copy the app started with su is root's.
-            rc, out = self._root_shell(serial, f"cp {shlex.quote(agent_path)} {REMOTE_FRIDA}", timeout=120)
+            rc, out = self._root_shell(serial, f"cp {shlex.quote(agent_path)} {path}", timeout=120)
             what = "copy the Malimite Agent frida-server"
         else:
-            rc, out = self._dev(serial, "push", str(binary), REMOTE_FRIDA, timeout=300)
+            rc, out = self._dev(serial, "push", str(binary), path, timeout=300)
             what = f"push {binary.name}"
         if rc != 0:
             raise RuntimeError(f"could not {what} to the device: {out.strip()[-200:]}")
-        self._dev(serial, "shell", f"chmod 755 {REMOTE_FRIDA}")
-        self._root_shell(serial, f"sh -c '({REMOTE_FRIDA} -l 127.0.0.1:{port} >/dev/null 2>&1 &)'")
+        self._dev(serial, "shell", f"chmod 755 {path}")
+        self._root_shell(serial, f"sh -c '({path} -l 127.0.0.1:{port} >/dev/null 2>&1 &)'")
         for _ in range(20):
             time.sleep(0.25)
-            if self._dev(serial, "shell", f"pidof {REMOTE_FRIDA_PROCESS}")[1].strip():
+            if self._dev(serial, "shell", f"pidof {name}")[1].strip():
                 return
         raise RuntimeError("frida-server did not start on the device (is adbd running as root?)")
 
@@ -281,7 +288,7 @@ class AndroidBackend(Backend):
         if serial not in self._ports:
             self._ports[serial] = 27200 + len(self._ports)
         port = self._ports[serial]
-        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{self._frida_port.get(serial, REMOTE_FRIDA_PORT)}")
+        self._dev(serial, "forward", f"tcp:{port}", f"tcp:{self._frida_port.get(serial, self._server_port)}")
         return port
 
     def _listening(self, serial: str, port: int) -> bool:
