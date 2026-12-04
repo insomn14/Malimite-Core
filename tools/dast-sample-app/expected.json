@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "package": "io.malimite.sample.wallet",
+  "launch": {
+    "activity": "io.malimite.sample.wallet/.MainActivity",
+    "extra": {"key": "scenario", "type": "string", "values": ["all", "crypto", "storage", "root", "login", "apikey", "pinning", "webview", "ipc"]},
+    "command": "adb shell am start -n io.malimite.sample.wallet/.MainActivity --es scenario all",
+    "log_tag": "MalimiteSample",
+    "log_line": "MALIMITE_SAMPLE <scenario> <ok|fail> <detail>",
+    "done_line": "MALIMITE_SAMPLE all ok 8/8 scenarios ok",
+    "run_all_seconds": 25,
+    "notes": [
+      "Scenarios run in this order on one worker thread: crypto, storage, root, login, apikey, pinning, webview, ipc.",
+      "Lines named <scenario>.<step> (e.g. pinning.pin, ipc.deeplink, ipc.push) are per-step details; match the bare scenario token for the result.",
+      "MainActivity is singleTop: a second am start while it is on top goes to onNewIntent (am prints 'intent has been delivered'), so ipc.intent.recv for MainActivity is only emitted on a cold start.",
+      "Under a MITM proxy the pinning scenario fails by design ('PIN FAIL'), so the done line is 'all fail 7/8'."
+    ]
+  },
+  "static_rules_not_expected": {
+    "MASTG-TEST-0324b": "ABSENCE rule: the app's root check names /system/xbin/su and magisk, so 0324 fires and 0324b cannot. The probe's REFUTED verdict for 0324b has no static row to land on.",
+    "MASTG-TEST-0286": "The NSC trusts user CAs, but the scanner reads res/xml from the raw APK (binary AXML), Files.readString fails and is ignored (JadxIngest.ingestResources), so no NSC snippet is ever stored. A scanner gap, not the app."
+  },
+  "scenarios": [
+    {
+      "name": "crypto",
+      "probe": "android.crypto.cipher-trace",
+      "events": ["crypto.cipher.init"],
+      "verdicts": {"MASTG-TEST-0232": "CONFIRMED", "MASTG-TEST-0221": "CONFIRMED"},
+      "static_rules": ["MASTG-TEST-0232", "MASTG-TEST-0221", "MASTG-TEST-0212", "MASTG-TEST-0208", "MASTG-TEST-0307"],
+      "assessment_controls": {"ASSESS-KEYSTORE": "PRESENT"},
+      "network_findings": []
+    },
+    {
+      "name": "storage",
+      "probe": "android.storage.prefs-write + android.storage.file-write",
+      "events": ["storage.prefs.write", "storage.file.write"],
+      "verdicts": {"MASTG-TEST-0287": "CONFIRMED", "MASTG-TEST-0202": "CONFIRMED"},
+      "static_rules": ["MASTG-TEST-0287", "MASTG-TEST-0202", "MASTG-TEST-0202b"],
+      "file_writes": {
+        "profile.json": {"append": false, "external": false},
+        "history.log": {"append": true, "external": false},
+        "statement.csv": {"append": false, "external": true},
+        "transactions.log": {"append": true, "external": true},
+        "audit.log": {"append": true, "external": true},
+        "session_backup.txt": {"append": false, "external": true},
+        "receipt.html": {"append": false, "external": false}
+      },
+      "prefs_keys": ["session_token", "password", "user_name"],
+      "network_findings": []
+    },
+    {
+      "name": "root",
+      "probe": "android.detect.root-frida",
+      "events": ["detect.root", "detect.frida"],
+      "verdicts": {"MASTG-TEST-0324": "CONFIRMED", "MASTG-TEST-0324b": "REFUTED"},
+      "static_rules": ["MASTG-TEST-0324", "MASTG-TEST-0369"],
+      "dyn_findings": {},
+      "assessment_controls": {"ASSESS-ROOT-DETECTION": "PRESENT", "ASSESS-FRIDA-DETECTION": "PRESENT"},
+      "notes": "detect.frida fires when /data/local/tmp/frida-server exists; correlate then makes any otherwise undecided rule INCONCLUSIVE.",
+      "network_findings": []
+    },
+    {
+      "name": "login",
+      "probe": null,
+      "events": ["net.http"],
+      "verdicts": {},
+      "static_rules": ["MASTG-TEST-0233", "MASTG-TEST-0233b", "MASTG-TEST-0235"],
+      "network_findings": [
+        {"rule": "DYN-NET-CLEARTEXT", "affected": "httpbin.org", "severity": "MEDIUM"},
+        {"rule": "DYN-NET-CREDS", "affected": "httpbin.org", "severity": "HIGH", "params": ["authorization", "cookie", "x-api-key"]}
+      ],
+      "notes": "Body credentials (username/password form) are not analyzed by flows.analyze; only headers count. https://jsonplaceholder.typicode.com/posts/1 is a TLS flow with no finding."
+    },
+    {
+      "name": "apikey",
+      "probe": null,
+      "events": ["net.http"],
+      "verdicts": {},
+      "static_rules": ["MASTG-TEST-0233", "MASTG-TEST-0233b"],
+      "network_findings": [
+        {"rule": "DYN-NET-URLSECRET", "affected": "httpbin.org/get", "severity": "MEDIUM", "params": ["api_key", "token"]},
+        {"rule": "DYN-NET-CLEARTEXT", "affected": "httpbin.org", "severity": "MEDIUM"}
+      ],
+      "notes": "The https flow needs TLS interception (user or system CA) to be seen; the http flow is seen either way."
+    },
+    {
+      "name": "pinning",
+      "probe": "android.net.pinning-observe",
+      "events": ["net.tls.pin"],
+      "verdicts": {},
+      "static_rules": [],
+      "assessment_controls": {"ASSESS-SSL-PINNING": "PRESENT"},
+      "network_candidates": [{"kind": "pinning_observed", "severity": "INFO", "hosts": ["httpbin.org"]}],
+      "network_findings": [],
+      "notes": "Without a proxy: 'PIN PASS'. With a MITM CA: 'PIN FAIL', the proxy reports a client-side TLS failure (net.tls.pin source mitm, likely_pinning). The conscrypt hook does not fire: platform validation passes (user CA trusted), the pin check after it fails."
+    },
+    {
+      "name": "webview",
+      "probe": "android.webview.load",
+      "events": ["webview.load"],
+      "verdicts": {"MASTG-TEST-0233": "CONFIRMED", "MASTG-TEST-0252": "CONFIRMED"},
+      "static_rules": ["MASTG-TEST-0252", "MASTG-TEST-0334", "MASTG-TEST-0233"],
+      "loads": ["file:///data/user/0/io.malimite.sample.wallet/files/receipt.html", "loadData(text/html)", "https://example.org/", "http://example.com/wallet/help"],
+      "network_findings": [{"rule": "DYN-NET-CLEARTEXT", "affected": "example.com", "severity": "MEDIUM"}]
+    },
+    {
+      "name": "ipc",
+      "probe": "android.ipc.intent-recv",
+      "events": ["ipc.intent.recv"],
+      "verdicts": {},
+      "static_rules": ["MASTG-TEST-0364", "MASTG-TEST-0366", "MASTG-TEST-0393", "MASTG-TEST-0394"],
+      "intent_recv_components": ["io.malimite.sample.wallet.MainActivity", "io.malimite.sample.wallet.TransferActivity"],
+      "network_findings": [],
+      "notes": "TransferActivity gets has_data=true (malimitewallet://transfer?to=demo-merchant&amount=12.50) and closes itself after 1.5 s when opened by the app."
+    }
+  ],
+  "static_rules_expected": [
+    "MASTG-TEST-0202", "MASTG-TEST-0202b", "MASTG-TEST-0208", "MASTG-TEST-0212", "MASTG-TEST-0216",
+    "MASTG-TEST-0221", "MASTG-TEST-0232", "MASTG-TEST-0233", "MASTG-TEST-0233b", "MASTG-TEST-0235",
+    "MASTG-TEST-0242", "MASTG-TEST-0252", "MASTG-TEST-0262", "MASTG-TEST-0287", "MASTG-TEST-0307",
+    "MASTG-TEST-0324", "MASTG-TEST-0334", "MASTG-TEST-0364", "MASTG-TEST-0366", "MASTG-TEST-0369",
+    "MASTG-TEST-0393", "MASTG-TEST-0394"
+  ],
+  "verdicts_expected": {
+    "MASTG-TEST-0221": "CONFIRMED",
+    "MASTG-TEST-0232": "CONFIRMED",
+    "MASTG-TEST-0202": "CONFIRMED",
+    "MASTG-TEST-0287": "CONFIRMED",
+    "MASTG-TEST-0233": "CONFIRMED",
+    "MASTG-TEST-0252": "CONFIRMED",
+    "MASTG-TEST-0324": "CONFIRMED",
+    "MASTG-TEST-0324b": "REFUTED"
+  },
+  "network_findings_expected": {
+    "DYN-NET-CLEARTEXT": ["httpbin.org", "example.com"],
+    "DYN-NET-CREDS": ["httpbin.org"],
+    "DYN-NET-URLSECRET": ["httpbin.org/get"]
+  }
+}
