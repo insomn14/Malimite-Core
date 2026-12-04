@@ -92,10 +92,10 @@
           "anyOf": [
             {
               "enum": [
-                "HIGH",
-                "MEDIUM",
+                "INFO",
                 "LOW",
-                "INFO"
+                "MEDIUM",
+                "HIGH"
               ],
               "type": "string"
             },
