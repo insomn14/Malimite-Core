@@ -134,7 +134,8 @@ transition not in the table is rejected by the web service, and the rejection is
 ```json
 {"type":"command","op":"start","session_id":"...","serial":"emulator-5554",
  "package":"com.example.app","apk_path":"/api/v1/dynamic/apk/<token>","apk_sha256":"...",
- "probes":[{"id":"android.crypto.cipher-trace","version":"1.0.0","sha256":"...",
+ "bypass_confirmed":false,
+ "probes":[{"id":"android.crypto.cipher-trace","version":"1.0.0","sha256":"...","intrusiveness":"passive",
             "lib":"<helper source>","body":"<probe source>","params":{"max_events_per_sec":50}}]}
 ```
 
@@ -143,6 +144,9 @@ transition not in the table is rejected by the web service, and the rejection is
   `DYNAMIC_APK_TOKEN_TTL_S` seconds (default 600).
 - A probe is pinned by `sha256 = SHA-256(lib + "\n" + body)`. The runner recomputes it and refuses
   to start the session if any probe differs. The runner never loads probe code from disk.
+- `bypass_confirmed` is `true` only when the session includes a probe whose `intrusiveness` is
+  `bypass` and the reviewer confirmed it at the launcher. The runner refuses to load a `bypass`
+  probe unless this is set, so a bypass needs both the launcher confirmation and the consent gate.
 - All probes of a session go into one Frida script. The helper appears once, and each probe body is
   wrapped in its own function with its own `Malimite`. Two separate Frida scripts in one Android
   process terminated the app during testing, so this rule is required, not a preference.
@@ -210,7 +214,7 @@ Events (all redacted in the runner before they leave it):
 | kind | source | data |
 |---|---|---|
 | `net.http` | `mitm` | `flow_id, method, scheme, host, port, path, query, status, req_headers, resp_headers, cleartext, token_in_url[], sensitive_req_headers[], req_body{size,sha256_8}, resp_body{size,sha256_8}` |
-| `net.tls.pin` | `mitm` or `frida` | `host, port, side, error, likely_pinning` (client refused the proxy certificate) |
+| `net.tls.pin` | `mitm` or `frida` | `host, port, side, error, likely_pinning` (client refused the proxy certificate). The bypass probe emits it with `action: "bypassed", bypassed: true` and no `likely_pinning` for each pinning check it defeated. |
 | `runner.traffic` | `runner` | `state: capturing, system_ca, notes[]` |
 | `runner.cleanup` | `runner` | `clean, failed[]`. `severity_hint: HIGH` when the device may still route traffic through the proxy |
 
@@ -223,6 +227,13 @@ that an earlier runner process left on a device with no session of ours.
 
 REST (scan-scoped, under `/dynamic/sessions/{sid}`): `GET /flows?after_seq=&limit=&host=&q=&cleartext=`,
 `GET /flows/{flow_id}`, `GET /net-candidates`.
+
+**Mark as evidence.** A reviewer attaches one captured flow to a rule that has a finding, with an optional note.
+Scan-scoped (under `/dynamic`): `POST /evidence` (body `{rule_id, flow_id, session_id, note?}`; 404 for an unknown
+flow or a rule with no finding), `DELETE /evidence?rule_id=&flow_id=` (unmark), `GET /evidence?rule_id=` (one rule,
+or `{by_rule}` for all). Stored in `dyn_flow_evidence` (schema v7, add-only). Marking never changes a verdict; it
+shows on the finding's Dynamic panel, in the rule history and in `dynamic_summary.json` (`evidence` keyed by rule).
+Writes take the per-scan lock and refresh the summary.
 
 ## 8. Verdicts (D3)
 

@@ -169,6 +169,8 @@ async def _set_locked(scan_id, detail, scan_dir, rule_id, verdict, reason, actor
     overrides = await current(scan_dir)  # read after the insert: the table, not a snapshot, is the truth
     await stamp_rows(detail.db_path, rule_id, overrides.get(rule_id))
     stamp_summary(scan_dir, overrides, by_session)
+    from . import evidence  # lazy: evidence imports scan_lock from here
+    await evidence.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
     return {"override": dict(ov, rule_id=rule_id), "effective": verdict or by_session.get(rule_id),
             "report_regenerated": report_ok}
@@ -216,7 +218,11 @@ async def history(scan_id: str, rule_id: str | None = None) -> dict[str, Any]:
                            "sessions": len({s["session_id"] for s in sess if s["rule_id"] == r}),
                            "last_session_verdict": last_sess[r]["verdict"] if r in last_sess else None}
                           for r in rules]}
+    evs = await _query(scan_dir, "SELECT * FROM dyn_flow_evidence WHERE rule_id = ? ORDER BY id", (rule_id,))
     entries = [(o["created_at"], 1, o["id"], dict(kind="override", **_ov(o))) for o in ovs]
+    entries += [(e["created_at"], 2, e["id"],
+                 {"kind": "evidence", "at": e["created_at"], "flow_id": e["flow_id"], "session_id": e["session_id"],
+                  "note": e["note"] or "", "actor": e["actor"]}) for e in evs]
     entries += [(s["finished_at"] or s["created_at"] or 0, 0, s["id"],
                  {"kind": "session", "at": s["finished_at"] or s["created_at"], "session_id": s["session_id"],
                   "device_label": s["device_label"], "mode": s["mode"], "verdict": s["verdict"],

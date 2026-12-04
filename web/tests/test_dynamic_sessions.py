@@ -206,6 +206,28 @@ class SessionCreationTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_bypass_probe_needs_confirmation_and_the_command_carries_it(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            dev = f"{runner_id}:emu-5554"
+            # Without confirm_bypass the session is refused and nothing is sent to the runner.
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, probes=[{"id": "android.net.pinning-bypass"}]))
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("confirm_bypass", r.json()["detail"])
+            # With it, the start command carries bypass_confirmed and the probe's intrusiveness, and the consent
+            # records the confirmation.
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, probes=[{"id": "android.net.pinning-bypass"}], confirm_bypass=True))
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertTrue(r.json()["consent"]["bypass_confirmed"])
+            cmd = ws.receive_json()
+            self.assertTrue(cmd["bypass_confirmed"])
+            self.assertEqual(cmd["probes"][0]["intrusiveness"], "bypass")
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_unknown_probe_and_bad_param_are_refused(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
@@ -549,8 +571,10 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
     def test_probe_listing_filters_by_intrusiveness(self):
         rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
         self.assertEqual(rows, [])
+        bypass = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "bypass"}).json()
+        self.assertEqual([r["id"] for r in bypass], ["android.net.pinning-bypass"])
         rows = self.client.get("/api/v1/dynamic/probes").json()
-        self.assertEqual(len(rows), 7)
+        self.assertEqual(len(rows), 8)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
 
 

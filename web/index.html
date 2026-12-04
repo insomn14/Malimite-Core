@@ -1458,6 +1458,11 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
 .dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
 .dyn-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
+.dyn-icpt{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;letter-spacing:.02em;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff}
+.dyn-icpt::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.dyn-flow-detail-head{display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.dyn-flow-ev{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.dyn-ev-chip{display:inline-flex;align-items:center;gap:.4rem;font-size:.78rem;padding:.2rem .55rem;border-radius:6px;border:1px solid var(--border);background:var(--surface-2,rgba(0,0,0,.03))}
 .dyn-chip{display:inline-flex;align-items:center;gap:.3rem;padding:.2rem .55rem;border:1px solid var(--border);border-radius:6px;font-size:.76rem;color:var(--text);background:var(--surface);max-width:100%;overflow-wrap:anywhere}
 .dyn-kbd{font:inherit;font-size:.7rem;padding:0 .3rem;border:1px solid currentColor;border-radius:4px;margin-left:.35rem;opacity:.85}
 .dynlc{display:grid;grid-template-columns:230px minmax(0,1fr) 280px;gap:1rem;align-items:start}
@@ -4391,7 +4396,11 @@ function dynHistoryHtml(h, id) {
   return `<ol class="dynh-list">${h.entries.map(e => e.kind === 'override' ? `
     <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
       ${e.verdict ? `${dynVerdictChip(e.verdict)} <strong>Override</strong>` : '<strong>Override cleared</strong>'} by ${esc(e.actor || 'unknown')}
-      <div class="dynv-meta">${esc(e.reason || '')}</div></div></li>` : `
+      <div class="dynv-meta">${esc(e.reason || '')}</div></div></li>` : e.kind === 'evidence' ? `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ◎ <strong>Evidence</strong> flow <span class="mono">${esc(String(e.flow_id || '').slice(0, 12))}</span> marked by ${esc(e.actor || 'unknown')}
+      ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
+      ${e.note ? `<div class="dynv-meta">${esc(e.note)}</div>` : ''}</div></li>` : `
     <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
       ${dynVerdictChip(e.verdict)} Session <span class="mono">${esc(String(e.session_id || '').slice(0, 8))}</span>
       ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
@@ -4464,7 +4473,7 @@ async function tabDynamic(el, id, detail) {
   }
   if (dynView.scanId !== id) {
     abortDynamicStream();
-    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null});
+    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, evidence: null});
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   const [devices, probes, sessions, findings, agents, hist] = await Promise.all([
@@ -4502,8 +4511,11 @@ const DYN_MODES = [
   ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. A rule can be reported as not reproduced only when its step is ticked, its probe recorded an event and the session ran long enough. That is still not proof of safety.'],
 ];
 function dynPresetProbes(key, probes) {
-  if (key === 'findings') return probes.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
-  if (key === 'all') return probes.map(p => p.id);
+  // A bypass probe disables a security control, so it is never auto-selected: the tester ticks it by hand and
+  // confirms it at Review. Neither preset includes it.
+  const auto = probes.filter(p => p.intrusiveness !== 'bypass');
+  if (key === 'findings') return auto.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
+  if (key === 'all') return auto.map(p => p.id);
   return null;   // custom: keep what is ticked
 }
 
@@ -4613,6 +4625,7 @@ function dynConsoleShell(id) {
     <div class="card" id="dyn-console">
       <div class="dyn-strip">
         <span class="dyn-rec" id="dyn-rec" hidden></span>
+        <span class="dyn-icpt" id="dyn-icpt" hidden></span>
         <span id="dyn-state"></span>
         <span class="muted mono" id="dyn-sid"></span>
         <span id="dyn-chips" style="display:contents"></span>
@@ -4688,6 +4701,17 @@ function dynRec(state) {
   };
   tick();
   if (state === 'running') dynView.recTimer = setInterval(tick, 1000);
+}
+
+// The INTERCEPTING strip (mockup screen 3): shown, next to the REC chip, while the session is live AND it was
+// started with traffic capture. Like the REC chip it is hidden once the session ends and the proxy is reverted.
+function dynIntercept(state) {
+  const chip = document.getElementById('dyn-icpt');
+  if (!chip) return;
+  const live = state === 'running' || state === 'paused';
+  const on = live && !!dynView.session?.capture_traffic;
+  chip.hidden = !on;
+  if (on) chip.textContent = `INTERCEPTING HTTPS${state === 'paused' ? ' · PAUSED' : ''}`;
 }
 
 // Left: the session's probes with their event counts. Right: the rules they cover, with activity until
@@ -4857,8 +4881,12 @@ async function dynReview(id) {
     `Store the runtime events with this scan. Stopping the session detaches${c.traffic ? ' and removes the proxy' : ''}.`,
     c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
   ].filter(Boolean);
+  const bypass = c.probes.filter(p => p.intrusiveness === 'bypass');
   const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
   if (intrusive.length) checks.push(`<strong>I understand ${intrusive.length === 1 ? 'one probe changes' : intrusive.length + ' probes change'} app behavior</strong> (${intrusive.map(p => esc(p.title)).join(', ')}). It can trigger fraud or RASP alerts and change what the app does.`);
+  // Second confirmation for a bypass probe (the first is the consent gate itself): its own required check, which
+  // the API records in the consent and the runner re-checks before loading the probe.
+  if (bypass.length) checks.push(`<strong>I confirm the bypass probe${bypass.length === 1 ? '' : 's'}</strong> (${bypass.map(p => esc(p.title)).join(', ')}) will <strong>disable certificate pinning</strong> so this app's TLS traffic can be captured. This is a deliberate security bypass.`);
   const note = await uiDialog({
     title: 'Confirm you are authorized to test this app', icon: 'shield', confirmLabel: 'Start session', wide: true,
     html: `<p style="margin:0">If you continue, Malimite will:</p><ul class="ui-dlg-list">${items.map(i => `<li>${i}</li>`).join('')}</ul>`,
@@ -4878,6 +4906,7 @@ async function dynStart(id, scopeNote = '') {
     options: {capture_traffic: c.traffic, system_ca: c.sysca,
       ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
+    ...(c.probes.some(p => p.intrusiveness === 'bypass') ? {confirm_bypass: true} : {}),
   };
   try {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -5305,6 +5334,7 @@ function dynSetState(state, error) {
   const active = DYN_ACTIVE.includes(state);
   if (dynView.session?.mode === 'guided') dynRenderSide();
   dynRec(state);
+  dynIntercept(state);
   document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
@@ -5377,14 +5407,76 @@ async function dynFlowOpen(id, flowId) {
       `${k}: ${typeof v === 'object' ? `[masked, ${v.len} chars, sha256:${v.sha256_8}]` : v}`).join('\n');
     box.innerHTML = `
       <div class="card" style="margin-top:.5rem">
-        <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
+        <div class="dyn-flow-detail-head">
+          <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
+          <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${id}','${escAttr(flowId)}')">◎ Mark as evidence</button>
+        </div>
         <div class="muted">Status ${esc(f.status == null ? '-' : f.status)}${f.cleartext ? ' · cleartext' : ''} · request ${esc(f.size_req ?? 0)} B · response ${esc(f.size_resp ?? 0)} B. Masked values are not recoverable here by design.</div>
+        <div id="dyn-flow-ev"></div>
         <div class="vuln-section-title">Request headers</div><pre class="dyn-pre">${esc(hdr(f.req_headers))}</pre>
         <div class="vuln-section-title">Response headers</div><pre class="dyn-pre">${esc(hdr(f.resp_headers))}</pre>
       </div>`;
+    dynFlowEvidence(id, flowId);
   } catch (e) {
     box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+// The marks this flow already carries, with an Unmark button each. Marking a flow attaches it to a rule that has
+// a finding; the mark shows on that finding's Dynamic verification panel and never changes the verdict.
+async function dynEvidenceMap(id) {
+  if (dynView.evidence) return dynView.evidence;
+  const map = {};
+  try {
+    const byRule = (await api(`/scans/${id}/dynamic/evidence`)).by_rule || {};
+    for (const [rule, list] of Object.entries(byRule)) for (const e of list) (map[e.flow_id] ||= []).push({...e, rule_id: rule});
+  } catch (_) { /* older store: no evidence */ }
+  dynView.evidence = map;
+  return map;
+}
+
+async function dynFlowEvidence(id, flowId) {
+  const box = document.getElementById('dyn-flow-ev');
+  if (!box) return;
+  const marks = (await dynEvidenceMap(id))[flowId] || [];
+  box.innerHTML = marks.length ? `<div class="dyn-flow-ev">${marks.map(m =>
+    `<span class="dyn-ev-chip">◎ ${esc(m.rule_id)}${m.note ? ' · ' + esc(m.note) : ''}
+      <button type="button" class="btn-link" onclick="dynUnmarkEvidence('${id}','${escAttr(m.rule_id)}','${escAttr(flowId)}')">Unmark</button></span>`).join('')}</div>` : '';
+}
+
+async function dynMarkEvidence(id, flowId) {
+  const rules = [...dynLaunch.titles.entries()];
+  if (!rules.length) { await uiDialog({alert: true, icon: 'alert', title: 'No findings to attach to',
+    message: 'This scan has no findings, so there is no rule to attach this flow to as evidence.'}); return; }
+  const opts = rules.map(([r, t]) => `<option value="${escAttr(r)}">${esc(r)}${t ? ' — ' + esc(t) : ''}</option>`).join('');
+  const res = await uiDialog({
+    title: 'Mark flow as evidence', icon: 'info', confirmLabel: 'Mark as evidence', wide: true,
+    html: `<p style="margin:0 0 .5rem">Attach this flow to a rule that has a finding in this scan. It is recorded as evidence and shown on the finding; it does not change the verdict.</p>
+      <label class="ui-dlg-lbl" for="dyn-ev-rule">Rule</label>
+      <select class="ctl" id="dyn-ev-rule">${opts}</select>
+      <label class="ui-dlg-lbl" for="dyn-ev-note" style="margin-top:.5rem">Note (optional)</label>
+      <textarea class="ctl" id="dyn-ev-note" rows="2" placeholder="Why this flow is evidence for the rule"></textarea>`,
+    accept: ov => {
+      const rule = ov.querySelector('#dyn-ev-rule')?.value;
+      if (!rule) return 'Pick a rule.';
+      return {rule, note: (ov.querySelector('#dyn-ev-note')?.value || '').trim()};
+    },
+  });
+  if (!res) return;
+  try {
+    await api(`/scans/${id}/dynamic/evidence`, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({rule_id: res.rule, flow_id: flowId, session_id: dynView.sid, note: res.note})});
+    dynView.evidence = null;
+    dynFlowEvidence(id, flowId);
+  } catch (e) { await uiDialog({alert: true, icon: 'alert', title: 'Could not mark as evidence', message: e.message}); }
+}
+
+async function dynUnmarkEvidence(id, ruleId, flowId) {
+  try {
+    await api(`/scans/${id}/dynamic/evidence?rule_id=${encodeURIComponent(ruleId)}&flow_id=${encodeURIComponent(flowId)}`, {method: 'DELETE'});
+    dynView.evidence = null;
+    dynFlowEvidence(id, flowId);
+  } catch (e) { await uiDialog({alert: true, icon: 'alert', title: 'Could not unmark', message: e.message}); }
 }
 
 async function dynNetLoad(id) {
@@ -8890,6 +8982,11 @@ async function tabVulnerabilities(el, id, detail) {
     }
     const hasDyn = vulnDyn.available || findings.some(f => f.dyn_verdict);
     vulnDyn.over = {};
+    // Flows a reviewer marked as evidence (D2), keyed by base rule id; shown on each finding's Dynamic panel.
+    vulnDyn.evidence = {};
+    if (vulnDyn.available) {
+      try { vulnDyn.evidence = (await api(`/scans/${id}/dynamic/evidence`)).by_rule || {}; } catch (_) { /* older store */ }
+    }
 
     const groups = groupFindingsByRule(findings);
     const counts = countUniqueIssueSeverities(groups);
@@ -9067,6 +9164,12 @@ function renderVulnCard(group, i, id) {
   const dynProbes = vulnDyn.byRule[dynRule] || [];
   // NOT_TESTED only where a probe could give a verdict; a rule no probe covers has no dynamic state at all.
   const dynState = dynV || (vulnDyn.available && dynProbes.length ? 'NOT_TESTED' : '');
+  // Flows a reviewer marked as evidence for this rule (D2). Shown here; marking never changed any verdict above.
+  const dynEv = (vulnDyn.evidence && vulnDyn.evidence[dynRule]) || [];
+  const dynEvHtml = dynEv.length ? `<div class="dynv-ev">
+    <div class="dynv-meta">◎ Evidence from captured traffic (${dynEv.length})</div>
+    ${dynEv.map(e => `<div class="dyn-ev-chip">${e.flow ? `<span class="mono">${esc(e.flow.method || '')} ${esc(e.flow.host || '')}${esc(e.flow.path || '')}</span>` : `<span class="mono">${esc(String(e.flow_id).slice(0, 12))}</span>`}${e.note ? ' · ' + esc(e.note) : ''}${e.session_id && vulnDyn.available ? ` <button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}</div>`).join('')}
+  </div>` : '';
   let dynRef = null;
   try { dynRef = v.dyn_evidence_ref ? JSON.parse(v.dyn_evidence_ref) : null; } catch (_) { dynRef = null; }
   // The reviewer's override (D3): DynVerdict already holds it as the effective verdict; the session's is kept here.
@@ -9081,13 +9184,13 @@ function renderVulnCard(group, i, id) {
        dynRef?.events?.length ? `event${dynRef.events.length === 1 ? '' : 's'} ${dynRef.events.slice(0, 5).map(e => '#' + esc(String(e))).join(', ')}` : '']
       .filter(Boolean).join(' · ')
     : `${dynProbes.length === 1 ? 'Probe that covers' : 'Probes that cover'} this rule: ${dynProbes.map(p => esc(p.title)).join(', ')}`;
-  const dynPanel = dynState ? `
+  const dynPanel = (dynState || dynEv.length) ? `
         <div class="vuln-section">
-          <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(one verdict for rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
+          <div class="vuln-section-title">◎ Dynamic verification <em style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)">(rule ${esc(dynRule)}${occCount > 1 ? `, covering all ${occCount} occurrences` : ''})</em></div>
           <div class="dynv-panel ${dynV === 'CONFIRMED' ? 'is-confirmed' : dynV === 'REFUTED' ? 'is-refuted' : ''}">
             <div class="dynv-head">
-              ${dynVerdictChip(dynState)}${dynOver ? dynOverMark() : ''}
-              <span>${esc(dynOver ? DYN_OVERRIDE_LINES[dynOver.verdict] || '' : DYN_VERDICT[dynState]?.line || '')}</span>
+              ${dynState ? `${dynVerdictChip(dynState)}${dynOver ? dynOverMark() : ''}
+              <span>${esc(dynOver ? DYN_OVERRIDE_LINES[dynOver.verdict] || '' : DYN_VERDICT[dynState]?.line || '')}</span>` : '<span>No verdict yet. Flows below were attached as evidence.</span>'}
               <span class="dyn-spacer"></span>
               ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
               ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
@@ -9095,7 +9198,8 @@ function renderVulnCard(group, i, id) {
             ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
             ${dynRef?.reason ? `<div class="dynv-note">${dynOver ? 'Session: ' : ''}${esc(dynRef.reason)}</div>` : ''}
             ${dynV === 'CONFIRMED' && !dynOver ? dynOccurrencesHtml(dynRef?.occurrences, assets, id) : ''}
-            ${dynMeta ? `<div class="dynv-meta">${dynMeta}</div>` : ''}
+            ${dynMeta && dynState ? `<div class="dynv-meta">${dynMeta}</div>` : ''}
+            ${dynEvHtml}
             ${dynV === 'REFUTED' ? '<div class="dynv-meta">Review it: it may be a false positive. The verdict does not change its triage.</div>'
               : dynV && dynV !== 'CONFIRMED' ? '<div class="dynv-meta">Not proof that the behavior cannot occur: the code path may simply not have run.</div>' : ''}
             ${vulnDyn.available ? `<div class="dynv-actions">

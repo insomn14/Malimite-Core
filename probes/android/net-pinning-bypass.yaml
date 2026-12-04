@@ -1,0 +1,15 @@
+id: android.net.pinning-bypass
+version: 1.0.0
+platform: android
+title: Defeat TLS pinning so a pinned app's traffic can be captured (intrusive bypass)
+category: NETWORK
+phase: TRANSPORT
+intrusiveness: bypass
+tests:
+  rules: []
+  assessment_controls: [ASSESS-SSL-PINNING]
+script: net-pinning-bypass.js
+params:
+  max_events_per_sec: {type: int, default: 20}
+emits: [net.tls.pin]
+requires: {frida: ">=16"}
