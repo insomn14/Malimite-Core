@@ -356,8 +356,9 @@ def bridge_state(agent_id: str) -> dict[str, Any] | None:
             "runner": bool(_bridge_runner and runners.get(_bridge_runner))}
 
 
-async def frida_prompt(agent_id: str, reason: str) -> None:
-    """The agent shows a notification that opens its Frida server screen. 409 without a bridge socket."""
+async def frida_prompt(agent_id: str, reason: str) -> bool:
+    """The agent shows a notification that opens its Frida server screen. 409 without a bridge socket. True when the
+    agent did not show it because it showed one less than 60 s ago (it answers {throttled: true})."""
     conn = _live.get(agent_id)
     if conn is None or conn.status is None:
         raise HTTPException(status_code=409, detail="This phone is not connected to the server. Open Malimite Agent "
@@ -370,9 +371,8 @@ async def frida_prompt(agent_id: str, reason: str) -> None:
         raise HTTPException(status_code=409, detail="The agent disconnected")
     if not res.get("ok"):
         raise HTTPException(status_code=502, detail=str(res.get("error") or "The agent refused the prompt")[:300])
-    if isinstance(res.get("data"), dict) and res["data"].get("throttled"):
-        raise HTTPException(status_code=429, detail="The phone showed this prompt less than a minute ago; check "
-                                                    "its notifications, or try again in a minute.")
+    data = res.get("data")
+    return isinstance(data, dict) and data.get("throttled") is True
 
 
 async def disconnect(agent_id: str) -> None:

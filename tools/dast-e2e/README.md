@@ -45,6 +45,21 @@ Branch checks, added on top of the baseline (which always runs in full):
 
 | `--sample-app` | D2/D3 (feat/d2d3-finish) | replaces the lab baseline: `tools/dast-sample-app` against its `expected.json`. A1 static rules and assessment controls; A2 the seven passive probes with `--es scenario all` (verdicts, static rows, occurrences, report.html, SARIF); A3 capture with the system CA (DYN-NET-* findings, PIN FAIL, `pinning_observed`, teardown incl. iptables, CA mounts, VPN); A4 `net-pinning-bypass` refused without `confirm_bypass`, then PIN PASS and the pinned flow; A5 override set/clear (actor, history, report) and evidence mark/unmark. The web runs with a throwaway `API_KEY` |
 
+Frida client pool: the run uses its own pool in the temp dir (`MALIMITE_FRIDA_CLIENTS`, never
+`~/.cache/malimite/frida-clients`), with a symlink per `--frida-client VERSION=VENV`. Automatic install is off unless
+`--frida-auto-install`. The runner Python only needs `websockets`. Each session's `runner.frida_client` events are
+printed and kept in `result.json` (`frida_clients`); `--expect-frida-client 16.5.1` checks every session used that client.
+
+    # managed 16.5.1 on device port 27052, next to Malimite Agent's frida-server on 27042
+    run.py --repo . --sample-app --frida-port 27052 --frida-server frida-server-16.5.1-android-x86_64 \
+      --frida-client 16.5.1=venv-emu16 --frida-client 17.28.0=venv-17.28 --expect-frida-client 16.5.1
+    # external mode: the frida-server already on device port 27042 (17.28.0), forwarded by the harness
+    run.py --repo . --sample-app --frida-external 27042 --java-bridge java-bridge.js \
+      --frida-client 17.28.0=venv-17.28 --expect-frida-client 17.28.0
+
+When frida-server cannot spawn (17.28.0 on the Android 13 emulator), the harness opens the app as soon as the
+session's `runner.launch` `waiting` event appears, and the probes attach.
+
 `--frida-port 27052` runs the managed frida-server on another device port (`MALIMITE_FRIDA_SERVER_PORT`), so a
 frida-server someone else runs on 27042 (for example the one Malimite Agent starts) is left alone.
 
