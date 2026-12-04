@@ -43,6 +43,7 @@ class FakeBackend(Backend):
         return [{"serial": "fake-0", "label": "Fake device", "platform": "android", "adb_ok": True,
                  "android_version": "13", "sdk": "33", "abi": "x86_64", "root": "adb",
                  "frida_server": "16.5.1", "frida_client": "16.5.1", "frida_match": True,
+                 "frida_client_status": "available",
                  "frida_server_binary": None, "frida_server_binary_error": None,
                  "agent_version": None, "agent_modes": None}]
 

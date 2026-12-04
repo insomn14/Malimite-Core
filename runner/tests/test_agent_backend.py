@@ -3,7 +3,6 @@ import base64
 import hashlib
 import json
 import tempfile
-import sys
 import threading
 import types
 import unittest
@@ -11,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from malimite_runner import frida_worker
 from malimite_runner.backends import agent, android
 from malimite_runner.backends.agent import NO_ROOT, AgentBridgeBackend
 from malimite_runner.backends.base import ProbeSpec
@@ -21,6 +21,7 @@ AGENT = {"agent_id": "a1", "connected_at": 1,
          "status": {"root": True, "sessions_enabled": True, "modes": ["proxy", "tunnel"],
                     "frida": {"version": "17.5.2", "running": True, "port": 4321, "downloaded": True,
                               "source": "Florida"}}}
+PY17 = "/pool/17.5.2/bin/python"
 START = {"session_id": "s1", "apk_path": "/api/v1/dynamic/apk/tok", "traffic": {"enabled": False},
          "probes": [{"id": "crypto.cipher"}, {"id": "net.okhttp"}]}
 
@@ -81,7 +82,7 @@ def _fake_frida():
     return mod
 
 
-@patch("malimite_runner.backends.agent.frida_client_version", lambda: "17.5.2")
+@patch("malimite_runner.frida_pool.available", lambda: {"17.5.2": PY17})
 class AgentBackendTests(unittest.TestCase):
     def setUp(self):
         self.bridge = _Bridge()
@@ -93,15 +94,17 @@ class AgentBackendTests(unittest.TestCase):
         self.assertEqual(dev["serial"], "agent:a1")
         self.assertEqual((dev["label"], dev["android_version"], dev["sdk"], dev["abi"], dev["root"]),
                          ("Pixel 7", "14", "34", "arm64-v8a", "su"))
-        self.assertEqual((dev["frida_server"], dev["frida_client"], dev["frida_match"]), ("17.5.2", "17.5.2", True))
+        self.assertEqual((dev["frida_server"], dev["frida_client"], dev["frida_match"], dev["frida_client_status"]),
+                         ("17.5.2", "17.5.2", True, "available"))
         self.assertEqual(dev["frida_server_binary"], "frida-server 17.5.2 on Malimite Agent (Florida) on port 4321")
         self.assertEqual((dev["agent_version"], dev["agent_modes"], dev["adb_ok"]),
                          ("0.3.0", ["proxy", "tunnel"], True))
         self.assertEqual(self.bridge.calls[0][3], "Bearer tok-1")
 
     def test_device_without_root_or_frida(self):
-        dev = agent.device_info({"agent_id": "x", "device": {}, "status": {"root": False, "frida": {}}}, "17.5.2")
+        dev = agent.device_info({"agent_id": "x", "device": {}, "status": {"root": False, "frida": None}})
         self.assertEqual((dev["root"], dev["frida_server"], dev["frida_match"]), ("none", "none", None))
+        self.assertEqual((dev["frida_client"], dev["frida_client_status"]), ("none", "no_server"))
         self.assertIn("no frida-server yet", dev["frida_server_binary_error"])
 
     def test_prepare_runs_consent_force_stop_install_frida_start_in_order(self):
@@ -187,33 +190,45 @@ class AgentBackendTests(unittest.TestCase):
         self.assertTrue(AgentBridgeBackend.traffic_needs_socks)
         self.assertFalse(android.AndroidBackend.traffic_needs_socks)
 
-    def test_open_run_goes_through_the_tunnel_and_stop_cleans_up(self):
+    def test_open_run_goes_through_the_tunnel_with_the_pool_client_and_stop_cleans_up(self):
         self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
-        fake = _fake_frida()
-        with patch.dict(sys.modules, {"frida": fake}), patch.object(agent, "frida_run") as run:
-            self.b.open_run("agent:a1", "com.example", [], lambda e: None, lambda r: None)
+        events = []
+        with patch.object(agent, "frida_run") as run:
+            self.b.open_run("agent:a1", "com.example", [], events.append, lambda r: None)
             self.assertEqual(run.call_args.args[0], "127.0.0.1:40001")
+            self.assertEqual(run.call_args.kwargs["python"], PY17)
             self.assertIn(("POST", "/api/v1/dynamic/bridge/agents/a1/tunnels", {"port": 4321, "session_id": "s1"},
                            "Bearer tok-1"), self.bridge.calls)
             self.bridge.calls.clear()
             run.call_args.kwargs["cleanup"]()  # what the run handle calls on stop
-            fake.manager.remove_remote_device.assert_called_once_with("127.0.0.1:40001")
         self.assertEqual(self.bridge.ops(), ["DELETE /tunnels/40001", "force_stop"])
+        self.assertEqual([(e["kind"], e["data"]) for e in events],
+                         [("runner.frida_client", {"state": "ready", "version": "17.5.2", "match": "exact"})])
 
     def test_open_run_failure_closes_the_tunnel(self):
         self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
-        with patch.dict(sys.modules, {"frida": _fake_frida()}), \
-                patch.object(agent, "frida_run", side_effect=RuntimeError("spawn failed")):
+        with patch.object(agent, "frida_run", side_effect=RuntimeError("spawn failed")):
             with self.assertRaisesRegex(RuntimeError, "spawn failed"):
                 self.b.open_run("agent:a1", "com.example", [], lambda e: None, lambda r: None)
         self.assertIn("DELETE /tunnels/40001", self.bridge.ops())
 
-    def test_version_mismatch_names_both_versions(self):
+    def test_a_server_version_without_a_client_fails_before_the_tunnel(self):
+        """The runner's own frida version no longer matters; the pool has no 16.5.1 and installing is off."""
         self.bridge.answers = {"frida_start": (200, {"ok": True, "data": {"port": 4321, "version": "16.5.1"}})}
         self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
-        with self.assertRaisesRegex(RuntimeError, "16.5.1.*17.5.2"):
-            self.b.open_run("agent:a1", "com.example", [], lambda e: None, lambda r: None)
+        events = []
+        with self.assertRaisesRegex(RuntimeError, "No Frida client 16.5.1 and automatic install is off; set "
+                                                  "MALIMITE_FRIDA_AUTO_INSTALL=1 or add a venv under .*16.5.1"):
+            self.b.open_run("agent:a1", "com.example", [], events.append, lambda r: None)
         self.assertNotIn("POST /tunnels", self.bridge.ops())
+        self.assertEqual(events[0]["data"]["state"], "failed")
+
+    def test_no_frida_server_is_refused_with_where_to_get_one(self):
+        self.bridge.answers = {"frida_start": (200, {"ok": True, "data": {"port": 4321, "version": ""}})}
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        with self.assertRaisesRegex(RuntimeError, "This device has no frida-server. Install one in Malimite Agent "
+                                                  "› Frida server"):
+            self.b.open_run("agent:a1", "com.example", [], lambda e: None, lambda r: None)
 
 
 def _probe():
@@ -222,27 +237,30 @@ def _probe():
                      lib=lib, body=body)
 
 
-class FridaRunTests(unittest.TestCase):
-    """The spawn/attach/script path both backends share."""
+class WorkerStartTests(unittest.TestCase):
+    """The spawn/attach/script path inside the Frida worker, against a fake frida module."""
 
-    def test_spawn_load_resume_and_stop_runs_cleanup_once(self):
+    def _req(self, probes=None):
+        return {"op": "start", "address": "127.0.0.1:40001", "package": "com.example", "java_bridge": None,
+                "probes": probes or [android.probe_payload(_probe())]}
+
+    def test_spawn_load_then_resume(self):
         fake = _fake_frida()
         fake.__version__ = "16.5.1"  # no Java bridge bundle needed
         device = fake.manager.add_remote_device.return_value
         device.spawn.return_value = 99
-        cleanup, ended = MagicMock(), []
-        with patch.dict(sys.modules, {"frida": fake}):
-            run = android.frida_run("127.0.0.1:40001", "com.example", [_probe()], lambda e: None, ended.append, None,
-                                    cleanup)
+        session, script, resume = frida_worker.start(fake, self._req(), lambda e: None)
         fake.manager.add_remote_device.assert_called_once_with("127.0.0.1:40001")
         device.attach.assert_called_once_with(99)
-        device.attach.return_value.create_script.return_value.load.assert_called_once()
+        script.load.assert_called_once()
+        device.resume.assert_not_called()  # the worker resumes after it has hooked "detached"
+        resume()
         device.resume.assert_called_once_with(99)
-        run.stop()
-        run.stop()
-        cleanup.assert_called_once()
-        self.assertEqual(ended, [None])
 
+    def test_a_probe_that_does_not_match_its_hash_is_refused_in_the_worker_too(self):
+        bad = dict(android.probe_payload(_probe()), body="send(2);")
+        with self.assertRaisesRegex(RuntimeError, "does not match its pinned hash"):
+            frida_worker.start(_fake_frida(), self._req([bad]), lambda e: None)
 
     def test_spawn_not_supported_attaches_once_the_app_runs(self):
         fake = _fake_frida()
@@ -253,11 +271,10 @@ class FridaRunTests(unittest.TestCase):
         apps = [types.SimpleNamespace(identifier="com.example", pid=0), types.SimpleNamespace(identifier="com.example", pid=77)]
         device.enumerate_applications.side_effect = lambda: [apps.pop(0)]
         events = []
-        with patch.dict(sys.modules, {"frida": fake}), patch.object(android.time, "sleep"):
-            android.frida_run("127.0.0.1:40001", "com.example", [_probe()], events.append, lambda r: None, None,
-                              MagicMock())
+        with patch.object(frida_worker.time, "sleep"):
+            _, _, resume = frida_worker.start(fake, self._req(), events.append)
         device.attach.assert_called_once_with(77)
-        device.resume.assert_not_called()  # attached to a running app: nothing to resume
+        self.assertIsNone(resume)  # attached to a running app: nothing to resume
         self.assertEqual([(e["kind"], e["data"]["state"]) for e in events], [("runner.launch", "waiting")])
 
     def test_spawn_not_supported_and_app_never_opened_fails_clearly(self):
@@ -267,10 +284,9 @@ class FridaRunTests(unittest.TestCase):
         device = fake.manager.add_remote_device.return_value
         device.spawn.side_effect = fake.NotSupportedError("setArgV0")
         device.enumerate_applications.return_value = []
-        with patch.dict(sys.modules, {"frida": fake}), patch.object(android, "SPAWN_FALLBACK_WAIT", 0.0):
+        with patch.object(frida_worker, "SPAWN_FALLBACK_WAIT", 0.0):
             with self.assertRaisesRegex(RuntimeError, "cannot spawn.*com.example was not opened"):
-                android.frida_run("127.0.0.1:40001", "com.example", [_probe()], lambda e: None, lambda r: None,
-                                  None, MagicMock())
+                frida_worker.start(fake, self._req(), lambda e: None)
         device.attach.assert_not_called()
 
 

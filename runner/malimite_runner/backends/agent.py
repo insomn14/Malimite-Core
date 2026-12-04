@@ -13,7 +13,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from .android import UNKNOWN, ca_der, frida_client_version, frida_run
+from .. import frida_pool
+from .android import NO_FRIDA_SERVER, UNKNOWN, ca_der, frida_run
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -106,8 +107,7 @@ class AgentBridgeBackend(Backend):
         except (RuntimeError, TimeoutError) as exc:
             log.warning("could not list Malimite Agent devices: %s", exc)
             return []
-        client = frida_client_version()
-        return [device_info(a, client) for a in agents or [] if isinstance(a, dict) and a.get("agent_id")]
+        return [device_info(a) for a in agents or [] if isinstance(a, dict) and a.get("agent_id")]
 
     # ── session ────────────────────────────────────────────────────────────────
 
@@ -148,10 +148,10 @@ class AgentBridgeBackend(Backend):
         with self._lock:
             frida = self._frida.get(serial) or {}
             session_id = self._sessions.get(serial, ("", ""))[0]
-        server, client = str(frida.get("version") or ""), frida_client_version()
-        if server != client:
-            raise RuntimeError(f"Malimite Agent runs frida-server {server or 'of an unknown version'}, but the bridge "
-                               f"runner's frida module is {client or 'not installed'}; they must be the same version")
+        server = str(frida.get("version") or "")[:20]
+        if not server:
+            raise RuntimeError(NO_FRIDA_SERVER + ".")
+        python = frida_pool.ensure(server, emit)  # the client for this frida-server, installed when allowed
         port = frida.get("port")
         if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
             raise RuntimeError(f"Malimite Agent reported no usable frida-server port ({port!r})")
@@ -168,7 +168,7 @@ class AgentBridgeBackend(Backend):
 
         try:
             return frida_run(f"127.0.0.1:{local}", package, probes, emit, ended, self._java_bridge,
-                             cleanup=lambda: self._teardown(serial))
+                             cleanup=lambda: self._teardown(serial), python=python)
         except Exception:
             self._teardown(serial)
             raise
@@ -178,11 +178,6 @@ class AgentBridgeBackend(Backend):
             local = self._tunnels.pop(serial, None)
         if local is None:
             return
-        try:
-            import frida  # forget the device, so a later tunnel that gets the same port is not served a stale one
-            frida.get_device_manager().remove_remote_device(f"127.0.0.1:{local}")
-        except Exception:
-            pass
         try:
             self._http("DELETE", f"{self._agent_path(serial)}/tunnels/{local}")
         except Exception as exc:  # the agent or the web may be gone; the web closes tunnels with the agent
@@ -255,7 +250,7 @@ class AgentBridgeBackend(Backend):
         return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
 
 
-def device_info(agent: dict[str, Any], client: str | None) -> dict[str, Any]:
+def device_info(agent: dict[str, Any]) -> dict[str, Any]:
     """One bridge listing entry as a device with the preflight fields AndroidBackend reports (PROTOCOL.md)."""
     dev = agent.get("device") if isinstance(agent.get("device"), dict) else {}
     status = agent.get("status") if isinstance(agent.get("status"), dict) else {}
@@ -268,8 +263,7 @@ def device_info(agent: dict[str, Any], client: str | None) -> dict[str, Any]:
         "platform": "android", "adb_ok": True,
         "android_version": str(dev.get("android") or UNKNOWN), "sdk": str(dev.get("sdk") or UNKNOWN),
         "abi": str(dev.get("abi") or UNKNOWN), "root": "su" if status.get("root") is True else "none",
-        "frida_server": server, "frida_client": client or "none",
-        "frida_match": server == client if client and server != "none" else None,
+        "frida_server": server, **frida_pool.client_info(version or None),
         "frida_server_binary": None, "frida_server_binary_error": None,
         "agent_version": str(dev.get("agent_version") or status.get("agent_version") or UNKNOWN)[:20],
         "agent_modes": [m for m in ("proxy", "tunnel") if m in modes] if isinstance(modes, list) else ["proxy"],
@@ -277,10 +271,9 @@ def device_info(agent: dict[str, Any], client: str | None) -> dict[str, Any]:
     if not version:
         info["frida_server_binary_error"] = ("Malimite Agent has no frida-server yet; get one in the app "
                                              "(Frida server › Get)")
-    elif version != client:
-        info["frida_server_binary_error"] = (f"Malimite Agent has frida-server {version} but the bridge runner's frida "
-                                             f"module is {client or 'not installed'}; pick {client} in the app")
     else:
+        if info["frida_client_status"] == "missing":
+            info["frida_server_binary_error"] = frida_pool.missing_reason(version)
         source = re.sub(r"[^\w .()/-]", "", str(frida.get("source") or ""))[:40] if frida.get("downloaded") else ""
         source = f" ({source})" if source else ""
         port = frida.get("port")

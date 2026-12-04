@@ -1,10 +1,10 @@
 """Android backend: adb for device control, Frida for instrumentation.
 
 Requirements on the device: adbd running as root (adb root works on emulators and userdebug builds) or a working su,
-and a frida-server binary whose version matches the Frida Python client: pushed from MALIMITE_FRIDA_SERVER, or
-copied from the Malimite Agent app when its build bundles that version. The binary is copied once per device and
-replaced when its SHA-256 changes. Probes run as separate Frida scripts; each one
-receives the probe's own source, and the source is hashed and compared before it is loaded.
+and a frida-server: pushed from MALIMITE_FRIDA_SERVER, copied from the Malimite Agent app, or started by the operator.
+The binary is copied once per device and replaced when its SHA-256 changes. Frida runs in a worker process with the
+pool client of the frida-server's version (frida_pool.py, frida_worker.py); the probe sources are hashed and compared
+before they are loaded.
 """
 import base64
 import json
@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import traffic
+from .. import frida_pool, frida_worker, traffic
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -38,6 +38,7 @@ AGENT_WAIT = 6.0
 AGENT_FRIDA_DOWNLOADED = f"/data/data/{AGENT_PACKAGE}/files/frida/frida-server"
 CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
 UNKNOWN = "unknown"
+NO_FRIDA_SERVER = "This device has no frida-server. Install one in Malimite Agent › Frida server"
 PROBE_TIMEOUT = 5.0     # per adb call while gathering device info; a device that does not answer is reported unknown
 PROBE_DEADLINE = 20.0   # for all the calls on one device together
 INFO_TTL = 30.0         # seconds a device's info is reused (hello and reconcile list devices back to back)
@@ -62,6 +63,8 @@ class AndroidBackend(Backend):
         # http_proxy before setup_traffic changed it, restored by teardown_traffic (None: it was not set).
         self._orig_proxy: dict[str, str | None] = {}
         self._frida_port: dict[str, int] = {}  # the port Malimite Agent's frida-server is set to, per serial
+        self._server_version: dict[str, str] = {}  # version of the frida-server prepare() started, when it knows it
+        self._agent_frida_version: dict[str, str] = {}  # the version Malimite Agent's status gives its frida-server
         self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
@@ -119,12 +122,12 @@ class AndroidBackend(Backend):
             return cached[1]
 
     def _probe_device(self, serial: str) -> dict[str, Any]:
-        client = frida_client_version()
         info: dict[str, Any] = {"adb_ok": False, "android_version": UNKNOWN, "sdk": UNKNOWN, "abi": UNKNOWN,
-                                "root": UNKNOWN, "frida_server": UNKNOWN, "frida_client": client or "none",
-                                "frida_match": None, "frida_server_binary": None, "frida_server_binary_error": None,
-                                "agent_version": None, "agent_modes": None}
+                                "root": UNKNOWN, "frida_server": UNKNOWN, "frida_server_binary": None,
+                                "frida_server_binary_error": None, "agent_version": None, "agent_modes": None}
         deadline = time.monotonic() + PROBE_DEADLINE
+        # The frida-server a session would use: the managed binary or Malimite Agent's, else the one running now.
+        target: str | None = None
 
         def adb(*args: str) -> tuple[int, str]:
             left = deadline - time.monotonic()
@@ -132,22 +135,16 @@ class AndroidBackend(Backend):
                 raise subprocess.TimeoutExpired("adb", PROBE_DEADLINE)
             return self._dev(serial, *args, timeout=min(PROBE_TIMEOUT, left))
 
-        if self._frida_server is not None and self._frida_server.is_file():
-            info["frida_server_binary"] = self._frida_server.name  # a single file is pushed as is
+        props: dict[str, str] = {}
         try:  # every step after the first failure to answer is skipped: the device would only time out again
             rc, out = adb("shell", "getprop")
             props = parse_getprop(out) if rc == 0 else {}
             if not props:
+                info.update(frida_pool.client_info(UNKNOWN))
                 return info
             self._props[serial] = props
             info.update(adb_ok=True, android_version=props.get("ro.build.version.release") or UNKNOWN,
                         sdk=props.get("ro.build.version.sdk") or UNKNOWN, abi=props.get("ro.product.cpu.abi") or UNKNOWN)
-            if self._frida_server is not None and info["frida_server_binary"] is None:
-                try:
-                    info["frida_server_binary"] = pick_frida_server(self._frida_server, client,
-                                                                    props.get("ro.product.cpu.abi")).name
-                except RuntimeError as exc:
-                    info["frida_server_binary_error"] = str(exc)
             if "uid=0" in adb("shell", "id")[1]:
                 info["root"] = "adb"
             elif self._su_answer(serial, adb):
@@ -167,11 +164,21 @@ class AndroidBackend(Backend):
             if self._frida_server is None and self._external_port is None:
                 path, note = self._agent_frida(serial, adb, probe)
                 info["frida_server_binary" if path else "frida_server_binary_error"] = note
+                if path:
+                    target = self._agent_frida_version[serial]
             info["frida_server"] = self._running_frida_version(adb, info["root"])
-            if client and info["frida_server"] not in (UNKNOWN, "none"):
-                info["frida_match"] = info["frida_server"] == client
         except (subprocess.SubprocessError, OSError):
             pass
+        running = info["frida_server"] if re.fullmatch(r"\d+\.\d+\.\d+", info["frida_server"]) else None
+        if self._frida_server is not None and self._external_port is None:
+            try:
+                binary = pick_frida_server(self._frida_server, props.get("ro.product.cpu.abi"), running,
+                                           frida_pool.available())
+                info["frida_server_binary"] = binary.name
+                target = binary_version(binary)
+            except RuntimeError as exc:
+                info["frida_server_binary_error"] = str(exc)
+        info.update(frida_pool.client_info(target or info["frida_server"]))
         return info
 
     def _su_answer(self, serial: str, adb: Callable[..., tuple[int, str]]) -> bool:
@@ -206,6 +213,7 @@ class AndroidBackend(Backend):
     def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
         self._root.pop(serial, None)  # the device may have rebooted since the last session; check root again
         self._su_ok.pop(serial, None)
+        self._server_version.pop(serial, None)
         if self._external_port is None:
             # adb root, and wait while adbd restarts. Fails on production builds; frida-server then fails below
             # with a clear error.
@@ -229,23 +237,30 @@ class AndroidBackend(Backend):
                          "and Malimite Agent is not installed")
                 return
             log.info("frida-server on %s: %s", serial, note)
+            claimed = self._agent_frida_version[serial]
             if agent_path == AGENT_FRIDA_DOWNLOADED:
-                # The status line that named this version can be forged: ask the binary itself, as root.
+                # The status line that named this version can be forged: ask the binary itself, as root. The pool
+                # client is chosen by this version, so it must be the real one.
                 _, real = self._root_shell(serial, f"{agent_path} --version", timeout=30)
-                real, client = real.strip().splitlines()[-1:] or [""], frida_client_version()
-                if real[0] != client:
+                real = (real.strip().splitlines()[-1:] or [""])[0]
+                if real != claimed:
                     raise RuntimeError(f"the frida-server downloaded in Malimite Agent reports version "
-                                       f"{real[0][:40] or 'nothing'}, but the runner's frida module is {client}")
+                                       f"{real[:40] or 'nothing'}, but Malimite Agent said {claimed[:20]}")
+            self._server_version[serial] = claimed
             # As root: a downloaded file is in the app's private storage.
             _, out = self._root_shell(serial, f"sha256sum {shlex.quote(agent_path)}")
             local_sha = out.split()[0] if re.match(r"[0-9a-f]{64}\s", out) else "?"
         else:
-            abi = None
-            if not self._frida_server.is_file():  # a directory: the device ABI picks the file
+            abi = running = None
+            if not self._frida_server.is_file():  # a directory: the device ABI and the running version pick the file
                 if serial not in self._props:  # the listing could not read it; try once more
                     self.device_info(serial, fresh=True)
                 abi = self._props.get(serial, {}).get("ro.product.cpu.abi")
-            binary = pick_frida_server(self._frida_server, frida_client_version(), abi)
+                running = self._running_frida_version(lambda *a: self._dev(serial, *a, timeout=15),
+                                                      self._root_mode(serial) or "none")
+            binary = pick_frida_server(self._frida_server, abi, running, frida_pool.available())
+            if binary_version(binary):
+                self._server_version[serial] = binary_version(binary)
             import hashlib
             local_sha = hashlib.sha256(binary.read_bytes()).hexdigest()
         # On another port the file (and so the process name) is its own: Malimite Agent starts its frida-server as
@@ -373,8 +388,8 @@ class AndroidBackend(Backend):
 
     def _agent_frida(self, serial: str, adb: Callable[..., tuple[int, str]] | None = None,
                      probe: tuple[str, dict[str, Any]] | None | bool = False) -> tuple[str | None, str | None]:
-        """The device path of Malimite Agent's frida-server when its version equals the runner's frida module, and a
-        note for preflight: the source, or why it cannot be used (None: the agent is not installed). A frida-server
+        """The device path of Malimite Agent's frida-server, and a note for preflight: the source, or why it cannot be
+        used (None: the agent is not installed). The session's Frida client is picked by its version. A frida-server
         the user downloaded in the agent wins over one bundled in the APK. The path is fixed or built from `pm path`,
         never taken from the status line, which any app could write to logcat; _ensure_frida_server checks the
         downloaded file's real version as root before running it."""
@@ -386,11 +401,10 @@ class AndroidBackend(Backend):
         frida = status.get("frida")
         if not isinstance(frida, dict) or not frida.get("version"):
             return None, "Malimite Agent has no frida-server yet; get one in the app (Frida server › Get)"
-        version, client = str(frida["version"])[:20], frida_client_version()
-        if version != client:
-            return None, (f"Malimite Agent has frida-server {version} but the runner's frida module is "
-                          f"{client or 'not installed'}; pick {client} in the app, set MALIMITE_FRIDA_SERVER, "
-                          f"or install frida=={version}")
+        version = str(frida["version"])[:20]
+        if not frida_pool.VERSION_RE.match(version):
+            return None, f"Malimite Agent reports frida-server version {version!r}, which is not a release version"
+        self._agent_frida_version[serial] = version
         # The user picks the port in the app. Only a number in range is taken from the (forgeable) status line: a
         # wrong one makes attach fail, nothing worse.
         port = frida.get("port")
@@ -532,17 +546,13 @@ class AndroidBackend(Backend):
                  emit: Callable[[dict[str, Any]], None],
                  on_end: Callable[[str | None], None]) -> RunHandle:
         port = self._external_port if self._external_port is not None else self._ports[serial]
+        server = self._server_version.get(serial) or self._running_frida_version(
+            lambda *a: self._dev(serial, *a, timeout=15), self._root_mode(serial) or "none")
+        if server == "none":
+            raise RuntimeError(NO_FRIDA_SERVER + ", or set MALIMITE_FRIDA_SERVER (see RUNNER.md)")
+        python = frida_pool.ensure(server, emit)
         return frida_run(f"127.0.0.1:{port}", package, probes, emit, on_end, self._java_bridge,
-                         cleanup=lambda: self._unforward(serial))
-
-
-def frida_client_version() -> str | None:
-    """The runner's own frida module version, or None when it is not installed."""
-    try:
-        import frida
-        return str(frida.__version__)
-    except Exception:  # not installed, or a broken native module
-        return None
+                         cleanup=lambda: self._unforward(serial), python=python)
 
 
 def parse_getprop(out: str) -> dict[str, str]:
@@ -561,25 +571,33 @@ def frida_pids(ps_out: str) -> list[int]:
     return pids
 
 
-def pick_frida_server(path: Path, version: str | None, abi: str | None) -> Path:
+def binary_version(path: Path) -> str | None:
+    """The version in a release file name (frida-server-<version>-android-<arch>), or None."""
+    m = re.match(r"frida-server-(\d{1,3}\.\d{1,3}\.\d{1,3})(?:-|$)", path.name)
+    return m.group(1) if m else None
+
+
+def pick_frida_server(path: Path, abi: str | None, running: str | None = None,
+                      clients: Any = ()) -> Path:
     """MALIMITE_FRIDA_SERVER may be one binary (used as is) or a directory of release files named
-    frida-server-<version>-android-<arch>; then the one matching the frida module and the device ABI is used."""
+    frida-server-<version>-android-<arch>. From a directory, for the device ABI: the version the device already runs,
+    else the newest version with a Frida client in the pool (`clients`), else the newest (its client is installed)."""
     if path.is_file():
         return path
     if not path.is_dir():
         raise RuntimeError(f"MALIMITE_FRIDA_SERVER ({path}) is neither a frida-server binary nor a directory")
-    if not version:
-        raise RuntimeError("the runner's frida module is not installed, so no frida-server version can be chosen "
-                           f"from {path}")
     arch = FRIDA_ARCH.get(abi or "")
     if arch is None:
         raise RuntimeError(f"no frida-server can be chosen for device ABI {abi or UNKNOWN} from {path}")
-    want = path / f"frida-server-{version}-android-{arch}"
-    if want.is_file():
-        return want
-    have = sorted(p.name for p in path.glob("frida-server-*"))
-    raise RuntimeError(f"{want.name} is missing in {path} (MALIMITE_FRIDA_SERVER); it has: "
-                       + (", ".join(have) or "no frida-server-* files"))
+    files = {v: p for p in path.glob(f"frida-server-*-android-{arch}")
+             if p.is_file() and (v := binary_version(p)) and p.name == f"frida-server-{v}-android-{arch}"}
+    if not files:
+        have = sorted(p.name for p in path.glob("frida-server-*"))
+        raise RuntimeError(f"no frida-server-<version>-android-{arch} in {path} (MALIMITE_FRIDA_SERVER); it has: "
+                           + (", ".join(have) or "no frida-server-* files"))
+    newest = sorted(files, key=lambda v: tuple(map(int, v.split("."))))
+    pooled = [v for v in newest if v in clients]
+    return files[running if running in files else (pooled or newest)[-1]]
 
 
 def ca_der(ca_pem: Path) -> bytes:
@@ -649,108 +667,101 @@ def system_ca_teardown_script() -> str:
     )
 
 
-def bridge_source(frida_version: str, path: Path | None) -> str:
-    """The Java bridge bundle to prepend. Frida 16 provides `Java` itself, so none is needed there.
-    Frida 17 does not, so a bundle is required."""
-    if int(frida_version.split(".")[0]) < 17:
-        return ""
-    if path is None or not path.exists():
-        raise RuntimeError("Frida 17 has no built-in Java bridge: set MALIMITE_JAVA_BRIDGE to the bundle built by "
-                           "runner/tools/build-java-bridge.sh (see docs/dynamic-analysis/RUNNER.md)")
-    return path.read_text(encoding="utf-8")
+def probe_payload(spec: ProbeSpec) -> dict[str, Any]:
+    """A probe as the Frida worker's start message carries it."""
+    return {"id": spec.id, "version": spec.version, "sha256": spec.sha256, "lib": spec.lib, "body": spec.body,
+            "params": dict(spec.params)}
 
 
 def combined_script(probes: list[ProbeSpec], bridge: str = "") -> str:
-    libs = {p.lib for p in probes}
-    if len(libs) != 1:
-        raise RuntimeError("all probes in a session must share the same helper library")
-    parts = ([bridge] if bridge else []) + [libs.pop()]
-    for spec in probes:
-        opts = {"maxPerSec": int(spec.params.get("max_events_per_sec", 50))}
-        parts.append("(function () {\nvar Malimite = makeMalimite(" + json.dumps(spec.pinned_id) + ", "
-                     + json.dumps(opts) + ");\n" + spec.body + "\n})();")
-    return "\n".join(parts)
+    return frida_worker.combined_script([probe_payload(p) for p in probes], bridge)
+
+
+WORKER = Path(frida_worker.__file__).resolve()
+START_TIMEOUT = frida_worker.SPAWN_FALLBACK_WAIT + 90.0  # spawn, or the wait for the app to be opened by hand
+STOP_WAIT = 4.0   # the session manager gives a stop 8 s in all
 
 
 def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callable[[dict[str, Any]], None],
               on_end: Callable[[str | None], None], java_bridge: Path | None,
-              cleanup: Callable[[], None]) -> RunHandle:
-    """Spawn the app through the frida-server at `address`, load the probes, and resume it. Shared by the
-    adb backend and the Malimite Agent bridge backend. `cleanup` runs once when the run is stopped."""
-    import frida  # imported here so the rest of the runner (and its tests) do not need Frida
-    bridge = bridge_source(frida.__version__, java_bridge)
+              cleanup: Callable[[], None], python: str) -> RunHandle:
+    """Spawn the app through the frida-server at `address`, load the probes, and resume it, in a Frida worker
+    (frida_worker.py) run by `python`, the pool client that matches the frida-server. Shared by the adb backend and
+    the Malimite Agent bridge backend. `cleanup` runs once when the run is stopped."""
     for spec in probes:
         if not spec.verified():
             raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
-    device = frida.get_device_manager().add_remote_device(address)
-    try:
-        pid, spawned = device.spawn([package]), True
-    except frida.NotSupportedError as exc:
-        # frida-server 17.28.0 on an Android 13 x86_64 emulator cannot spawn ("unable to locate
-        # android.os.Process.setArgV0() slot") but attaches fine: wait for the app to be opened, then attach.
-        pid, spawned = _wait_for_app(device, package, emit, str(exc)), False
-    session = device.attach(pid)
-    # One script for the whole session. Loading several scripts into one Android process crashed the
-    # app in testing, while one script with several probe bodies (each wrapped) ran cleanly.
-    script = session.create_script(combined_script(probes, bridge))
-    script.on("message", _message_handler(emit))
-    script.load()
-    run = _AndroidRun(session, [script], on_end, cleanup)
-    session.on("detached", run._on_detached)
-    if spawned:
-        device.resume(pid)
+    proc = subprocess.Popen([python, "-I", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+    run = _WorkerRun(proc, emit, on_end, cleanup)
+    run.send({"op": "start", "address": address, "package": package, "java_bridge": str(java_bridge or "") or None,
+              "probes": [probe_payload(p) for p in probes]})
+    if not run.started.wait(START_TIMEOUT):
+        run.kill()
+        raise RuntimeError(f"Frida did not start {package} within {int(START_TIMEOUT)} s")
+    if run.start_error is not None:
+        run.kill()
+        raise RuntimeError(run.start_error)
     return run
 
 
-SPAWN_FALLBACK_WAIT = 90.0  # seconds to open the app by hand when frida-server cannot spawn it
+class _WorkerRun(RunHandle):
+    """The runner's side of one Frida worker process."""
 
-
-def _wait_for_app(device, package: str, emit: Callable[[dict[str, Any]], None], why: str,
-                  wait: float | None = None) -> int:
-    """The pid of `package` once it runs. Events before the attach (cold start) are missed: the event says so."""
-    wait = SPAWN_FALLBACK_WAIT if wait is None else wait
-    emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
-          "data": {"state": "waiting", "package": package, "timeout_s": int(wait), "reason": why[:200],
-                   "notes": [f"frida-server cannot start {package} on this device; open the app on the phone now. "
-                             "The probes attach once it runs, so its start-up is not observed."]}})
-    end = time.monotonic() + wait
-    while True:
-        pid = next((a.pid for a in device.enumerate_applications() if a.identifier == package and a.pid), 0)
-        if pid:
-            return pid
-        if time.monotonic() > end:
-            raise RuntimeError(f"frida-server cannot spawn apps on this device ({why}), and {package} was not "
-                               f"opened within {int(wait)} s to attach instead")
-        time.sleep(1.0)
-
-
-def _message_handler(emit: Callable[[dict[str, Any]], None]):
-    def handle(message: dict[str, Any], _data: Any) -> None:
-        if message.get("type") == "send":
-            payload = message.get("payload") or {}
-            if payload.get("type") == "event" and isinstance(payload.get("event"), dict):
-                ev = dict(payload["event"])  # probe_id was set by the helper inside the script
-                ev["source"] = "frida"
-                emit(ev)
-        elif message.get("type") == "error":
-            emit({"kind": "runtime.error", "source": "frida", "probe_id": None,
-                  "data": {"description": str(message.get("description", ""))[:300]},
-                  "stack": [], "thread": None})
-    return handle
-
-
-class _AndroidRun(RunHandle):
-    def __init__(self, session, scripts, on_end, cleanup: Callable[[], None]):
-        self._cleanup = cleanup
-        self._session = session
-        self._scripts = scripts
+    def __init__(self, proc: subprocess.Popen, emit, on_end, cleanup: Callable[[], None]):
+        self._proc = proc
+        self._emit = emit
         self._on_end = on_end
+        self._cleanup = cleanup
         self._lock = threading.Lock()
         self._stopped = False
         self._ended = False
+        self.started = threading.Event()
+        self.start_error: str | None = None
+        threading.Thread(target=self._read, daemon=True).start()
+        threading.Thread(target=self._log_stderr, daemon=True).start()
 
-    def _on_detached(self, reason: str, *_: Any) -> None:
-        self._finish(None if reason == "application-requested" else f"detached: {reason}")
+    def send(self, msg: dict[str, Any]) -> None:
+        try:
+            self._proc.stdin.write(json.dumps(msg) + "\n")
+            self._proc.stdin.flush()
+        except (OSError, ValueError):  # the worker is gone; its exit is reported by _read
+            pass
+
+    def _read(self) -> None:
+        for line in self._proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                log.warning("frida worker %d wrote a line that is not JSON: %.200s", self._proc.pid, line)
+                continue
+            kind = msg.get("type")
+            if kind == "event" and isinstance(msg.get("event"), dict):
+                self._emit(msg["event"])
+            elif kind == "ready":
+                self.started.set()
+            elif kind in ("error", "ended"):
+                reason = str(msg.get("message") or "the Frida worker failed") if kind == "error" else msg.get("reason")
+                if not self.started.is_set():
+                    self._start_failed(reason or "the app ended before the probes were loaded")
+                else:
+                    self._finish(reason)
+        code = self._proc.wait()
+        if not self.started.is_set():
+            self._start_failed(f"the Frida worker exited with code {code} before it started")
+        elif not self._stopped:
+            self._finish(f"the Frida worker exited unexpectedly (code {code})")
+
+    def _start_failed(self, error: str) -> None:
+        """frida_run raises it; the run never started, so on_end is never called."""
+        with self._lock:
+            self._ended = True
+        self.start_error = error
+        self.started.set()
+
+    def _log_stderr(self) -> None:
+        for line in self._proc.stderr:
+            log.info("frida worker %d: %s", self._proc.pid, line.rstrip())
 
     def _finish(self, reason: str | None) -> None:
         with self._lock:
@@ -758,6 +769,16 @@ class _AndroidRun(RunHandle):
                 return
             self._ended = True
         self._on_end(reason)
+
+    def kill(self) -> None:
+        """Terminate the worker by its own pid, then kill it if it does not exit."""
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(2.0)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
 
     def pause(self) -> None:
         return  # the manager drops events while paused; nothing to do on the device
@@ -770,14 +791,11 @@ class _AndroidRun(RunHandle):
             if self._stopped:
                 return
             self._stopped = True
-        for script in self._scripts:
-            try:
-                script.unload()
-            except Exception:  # the process may already be gone
-                pass
+        self.send({"op": "stop"})
         try:
-            self._session.detach()
-        except Exception:
-            pass
+            self._proc.wait(STOP_WAIT)
+        except subprocess.TimeoutExpired:
+            log.warning("frida worker %d did not stop in %.0f s; terminating it", self._proc.pid, STOP_WAIT)
+        self.kill()
         self._cleanup()
         self._finish(None)
