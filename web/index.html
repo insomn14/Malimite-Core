@@ -3845,6 +3845,10 @@ function uiDialog(o) {
           <button type="button" class="btn ${o.danger ? 'btn-danger-solid' : 'btn-primary'}" data-r="ok">${esc(o.confirmLabel || 'OK')}</button>
         </div>
       </div>`;
+    // The page behind the dialog is inert while it is open, so Tab, a screen reader and clicks cannot reach it.
+    // Whatever was already inert (another overlay's doing) is left alone and is not restored here.
+    const inerted = [...document.body.children].filter(e => e.tagName !== 'SCRIPT' && !e.hasAttribute('inert'));
+    inerted.forEach(e => e.setAttribute('inert', ''));
     document.body.appendChild(ov);
     const inp = ov.querySelector('#' + uid + '-i');
     const okBtn = ov.querySelector('[data-r=ok]'), boxes = [...ov.querySelectorAll('[data-check]')];
@@ -3853,6 +3857,7 @@ function uiDialog(o) {
     const done = v => {
       document.removeEventListener('keydown', onKey, true);
       ov.remove();
+      inerted.forEach(e => e.removeAttribute('inert'));   // before focusing the opener again: an inert element cannot take focus
       try { prev?.focus?.(); } catch (_) {}
       resolve(v);
     };
@@ -3873,10 +3878,14 @@ function uiDialog(o) {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
       else if (e.key === 'Enter' && !['BUTTON', 'TEXTAREA'].includes(e.target.tagName)) { e.preventDefault(); accept(); }
       else if (e.key === 'Tab') {   // keep focus inside the dialog
-        const f = [...ov.querySelectorAll('input,textarea,button')];
+        // Only what can take focus counts: a disabled button (Start session until every box is ticked) is not the
+        // last stop, or Tab from the button before it would leave the dialog. A focus that is not inside at all
+        // (clicked on the page behind) is pulled back to the first or last control.
+        const f = [...ov.querySelectorAll('input,textarea,button,select')].filter(x => !x.disabled && x.offsetParent !== null);
+        if (!f.length) { e.preventDefault(); return; }
         const i = f.indexOf(document.activeElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
-        else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+        else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }
       }
     }
     document.addEventListener('keydown', onKey, true);
@@ -4292,6 +4301,8 @@ async function renderTab(id, tab, detail, nav = {}) {
 const dynGlobal = { enabled: false };
 const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
                   session: null, verdicts: null, overrides: null, recTimer: null, focusOff: false,
+                  wasLive: false,          // the open session ran while this page was open: keep the focus view once it ends
+                  scrollToConsole: false,  // a session picked from the table: bring its console into view
                   error: null, filter: '', ctl: null, probes: null,
                   view: 'events', flows: [], flowSeq: -1, flowSel: null, flowHost: '', flowQ: '', flowTimer: null,
                   tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
@@ -4540,17 +4551,44 @@ function dynPresetProbes(key, probes) {
   return null;   // custom: keep what is ticked
 }
 
-function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null) {
-  dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
-  const firstReady = (devices.find(d => !d.busy_session_id && !dynFridaBlock(d)) || devices.find(d => !d.busy_session_id))?.device_id;
+// The launcher's device cards. `keep` is the device already chosen: a refresh keeps it while it is still free, so a
+// device that came back from "busy" does not steal the choice from the one the tester picked.
+function dynDeviceCardsHtml(id, devices, keep = null) {
   const fridaNote = d => ({available: ' · Frida client ready', installable: ' · Frida client installs on first session',
     missing: ' · no Frida client', no_server: ' · no frida-server'})[d.frida_client_status] || '';
-  const deviceCards = devices.map(d => `
+  const free = d => !d.busy_session_id;
+  const chosen = (keep && devices.find(d => d.device_id === keep && free(d)))?.device_id
+    || (devices.find(d => free(d) && !dynFridaBlock(d)) || devices.find(free))?.device_id;
+  return devices.map(d => `
     <label class="dynl-card${d.busy_session_id ? ' is-off' : ''}">
-      <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === firstReady ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
+      <input type="radio" name="dyn-dev" value="${escAttr(d.device_id)}" ${d.busy_session_id ? 'disabled' : ''} ${d.device_id === chosen ? 'checked' : ''} onchange="dynPlanUpdate('${id}')">
       <span><strong>${esc(d.label)}</strong> <span class="badge badge-queued">${esc(d.platform)}</span>
         <span class="dynl-sub">${esc(d.serial || d.device_id)} · runner ${esc(d.runner_label || '')}${d.agent_version ? ' · Malimite Agent ' + esc(d.agent_version) : ''}${esc(fridaNote(d))} · ${d.busy_session_id ? 'busy with session ' + esc(d.busy_session_id.slice(0, 8)) : 'ready'}</span></span>
     </label>`).join('');
+}
+
+// After a session ends the launcher is brought up to date: the device is no longer "busy with" it, and the Start
+// button and the plan follow. The server frees the device when the runner has detached, which can lag the end
+// event, so it asks again a few times while the device still names the session that just ended.
+async function dynRefreshDevices(id, endedSid, retries = 8) {
+  try {
+    const devices = await api('/dynamic/devices');
+    if (dynView.scanId !== id) return;   // the tab moved on to another scan
+    dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
+    const box = document.getElementById('dyn-dev-cards');
+    if (box && devices.length) {
+      box.innerHTML = dynDeviceCardsHtml(id, devices, document.querySelector('input[name="dyn-dev"]:checked')?.value);
+      dynPlanUpdate(id);
+    }
+    if (retries > 0 && devices.some(d => d.busy_session_id && d.busy_session_id === endedSid)) {
+      setTimeout(() => dynRefreshDevices(id, endedSid, retries - 1), 1500);
+    }
+  } catch (_) { /* the launcher keeps what it had: a reload refreshes it */ }
+}
+
+function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null) {
+  dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
+  const deviceCards = dynDeviceCardsHtml(id, devices);
   const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
   const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
   const presetCards = DYN_PRESETS.map(([k, label, desc]) => `
@@ -4575,7 +4613,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
         <td class="mono">${esc(s.session_id.slice(0, 8))}</td>
         <td>${esc(s.device_label || '')}</td>
         <td>${esc(String((s.probes || []).length))} probe(s)</td>
-        <td>${esc(String(s.event_count || 0))}</td>
+        <td class="dyn-row-ev">${esc(String(s.event_count || 0))}</td>
         <td class="muted">${esc(dynTime(s.created_at ? s.created_at * 1000 : 0))}</td>
       </tr>`).join('')
     : '<tr><td colspan="6" class="muted">No sessions yet.</td></tr>';
@@ -4603,7 +4641,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
         <p class="muted" style="margin:.25rem 0 .75rem">Run <span class="mono">${esc(detail.bundle_id || '')}</span> on a device, load probes, and verify static findings against real behavior. Probes observe; the app gets real answers.</p>
         ${pre ? `<div class="alert alert-info" style="margin:.25rem 0 .75rem">Verifying <span class="mono">${esc(pre.rule)}</span>: only the probes that cover it are selected. Exercise the feature in the app while the session runs, then stop it and press <strong>Finalize</strong> to update the finding.</div>` : ''}
         <fieldset class="dynl-step"><legend><span class="dynl-n">1</span> Device</legend>
-          ${devices.length ? `<div class="dynl-cards">${deviceCards}</div>` : noRunner}
+          ${devices.length ? `<div class="dynl-cards" id="dyn-dev-cards">${deviceCards}</div>` : noRunner}
         </fieldset>
         <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probes</legend>
           <div class="dynl-cards">${presetCards}</div>
@@ -4643,7 +4681,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
 // recording; the findings panel shows activity and gets the real verdicts at Finalize.
 function dynConsoleShell(id) {
   return `
-    <div class="dyn-focus-bar">Focus mode · session <span class="mono" id="dyn-focus-sid"></span> is live
+    <div class="dyn-focus-bar">Focus mode · session <span class="mono" id="dyn-focus-sid"></span> <span id="dyn-focus-state" aria-live="polite">is live</span>
       <button type="button" class="btn-link" onclick="dynFocusOff()">Show the launcher and sessions</button></div>
     <div class="card" id="dyn-console">
       <div class="dyn-strip">
@@ -4690,6 +4728,22 @@ function dynConsoleShell(id) {
 function dynFocusOff() {
   dynView.focusOff = true;
   document.getElementById('dyn-stack')?.classList.remove('is-focus');
+}
+
+// The focus bar says what the focus is on: a live session, or one that has just ended and waits for Finalize.
+function dynFocusText() {
+  const el = document.getElementById('dyn-focus-state');
+  if (!el) return;
+  el.textContent = DYN_ACTIVE.includes(dynView.state) ? 'is live'
+    : dynView.verdicts ? 'has ended. Its verdicts are on the right.' : 'has ended. Finalize to compute its verdicts.';
+}
+
+// The open session's row in the Sessions table follows the console. The table is rendered once, when the tab opens,
+// so a session that was just started would otherwise keep showing 0 events until the page is reloaded.
+function dynSyncRow() {
+  const row = dynView.sid ? [...document.querySelectorAll('.dyn-row')].find(r => r.dataset.sid === dynView.sid) : null;
+  const ev = row?.querySelector('.dyn-row-ev');
+  if (ev) ev.textContent = String(dynView.events.length);
 }
 
 // Device, package, mode and the consent record, from the session row.
@@ -4952,7 +5006,9 @@ async function dynStart(id, scopeNote = '') {
   try {
     const s = await api(`/scans/${id}/dynamic/sessions`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     abortDynamicStream();
-    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null});
+    // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
+    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null,
+      wasLive: false, focusOff: false});
     goTab(id, 'dynamic');
   } catch (e) {
     if (msg) msg.innerHTML = `<div class="alert alert-error" style="margin-top:.75rem">${esc(e.message)}</div>`;
@@ -4961,7 +5017,8 @@ async function dynStart(id, scopeNote = '') {
 
 function dynOpen(id, sid) {
   abortDynamicStream();
-  Object.assign(dynView, {sid, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null});
+  Object.assign(dynView, {sid, events: [], seen: new Set(), lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null,
+    wasLive: false, focusOff: false, scrollToConsole: true});
   goTab(id, 'dynamic');
 }
 
@@ -4985,6 +5042,7 @@ async function dynFinalize(id) {
     const r = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/finalize`, {method: 'POST'});
     dynView.verdicts = new Map((r.verdicts || []).map(v => [v.rule_id, v]));
     dynRenderSide();
+    dynFocusText();
     const c = r.verdict_counts || {}, n = r.network_findings || {};
     box.innerHTML = `<div class="alert alert-info">Finalized. ${esc(c.CONFIRMED || 0)} confirmed, ${esc(c.REFUTED || 0)} refuted, ${esc(c.INCONCLUSIVE || 0)} inconclusive, ${esc(c.NOT_REPRODUCED || 0)} not reproduced (not proof of safety). ${esc(r.findings_updated || 0)} finding(s) updated, ${esc(n.inserted || 0)} new network finding(s). ${r.report_regenerated ? 'The report was refreshed.' : 'The report could not be refreshed.'} Open the Vulnerabilities tab to see verdicts.</div>${r.report_warning ? `<div class="alert alert-warn" style="margin-top:.5rem">${esc(r.report_warning)}</div>` : ''}`;
     dynNetLoad(id);
@@ -5445,6 +5503,7 @@ function dynSetFilter(v) {
 }
 
 function dynSetState(state, error) {
+  const wasActive = DYN_ACTIVE.includes(dynView.state);
   dynView.state = state;
   dynView.error = error || null;
   const st = document.getElementById('dyn-state');
@@ -5457,10 +5516,20 @@ function dynSetState(state, error) {
   const err = document.getElementById('dyn-error');
   if (err) err.innerHTML = dynView.error ? `<div class="alert alert-warn">${esc(dynView.error)}</div>` : '';
   const active = DYN_ACTIVE.includes(state);
+  if (active) dynView.wasLive = true;
   if (dynView.session?.mode === 'guided') dynRenderSide();
   dynRec(state);
   dynIntercept(state);
-  document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
+  // Focus view while the session is live, and it stays once a session that ran in this view has ended: the console,
+  // its verdicts and Finalize (the next step) remain on screen instead of the launcher taking the page back and
+  // pushing them far below. "Show the launcher and sessions" leaves it. A past session opened from the table has
+  // not run here (wasLive is false), so it opens as before.
+  const focus = (active || (!!state && dynView.wasLive)) && !dynView.focusOff;
+  document.getElementById('dyn-stack')?.classList.toggle('is-focus', focus);
+  dynFocusText();
+  dynSyncRow();
+  // The launcher was drawn while this session held the device: bring it up to date now that the session is over.
+  if (wasActive && !active && state) dynRefreshDevices(dynView.scanId, dynView.sid);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
     const b = document.getElementById(sel);
@@ -5643,6 +5712,12 @@ async function dynOpenConsole(id, sid) {
   dynConsoleHeader();
   dynSetState(row.state, row.error);
   dynRenderEvents();
+  // A session picked from the table opens its console below the launcher: bring it into view (a live one is already
+  // in the focus view, at the top).
+  if (dynView.scrollToConsole) {
+    dynView.scrollToConsole = false;
+    if (!document.getElementById('dyn-stack')?.classList.contains('is-focus')) document.getElementById('dyn-console')?.scrollIntoView({block: 'start'});
+  }
   if (dynView.view === 'traffic') dynFlowsStart(id);
   if (DYN_ACTIVE.includes(row.state)) dynStream(id, sid);
 }
@@ -5665,6 +5740,7 @@ function dynFridaEventText(d) {
 
 function dynRenderEvents() {
   dynRenderSide();
+  dynSyncRow();
   const fe = dynView.events.findLast(e => e.kind === 'runner.frida_client');
   const fchip = document.getElementById('dyn-frida');
   if (fchip) {
