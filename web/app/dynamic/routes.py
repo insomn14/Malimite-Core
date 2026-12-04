@@ -495,10 +495,11 @@ async def agent_frida_link() -> dict[str, str]:
 
 @router.post("/agents/{agent_id}/frida-prompt")
 async def agent_frida_prompt(agent_id: str, body: FridaPromptIn | None = None) -> dict[str, bool]:
-    """Ask a bridge-connected agent to show its "Install a frida-server" notification. 409 when it is not connected."""
+    """Ask a bridge-connected agent to show its "Install a frida-server" notification. 409 when it is not connected.
+    {sent: false, throttled: true} when the agent showed one less than 60 s ago and so shows nothing now."""
     _gate()
-    await agent_hub.frida_prompt(agent_id, (body or FridaPromptIn()).reason)
-    return {"sent": True}
+    throttled = await agent_hub.frida_prompt(agent_id, (body or FridaPromptIn()).reason)
+    return {"sent": not throttled, "throttled": throttled}
 
 
 @router.delete("/agents/{agent_id}", status_code=204)

@@ -83,12 +83,18 @@ class FridaPromptTests(BridgeTestCase):
         agent = FakeAgent(self._connect(), _ok)
         r = self.client.post(f"/api/v1/dynamic/agents/{self.agent_id}/frida-prompt", headers=KEY,
                              json={"reason": "Session on Pixel 7 needs frida-server 17"})
-        self.assertEqual((r.status_code, r.json()), (200, {"sent": True}))
+        self.assertEqual((r.status_code, r.json()), (200, {"sent": True, "throttled": False}))
         self.assertEqual((agent.cmds[0]["op"], agent.cmds[0]["args"]),
                          ("frida_prompt", {"reason": "Session on Pixel 7 needs frida-server 17"}))
         r = self.client.post(f"/api/v1/dynamic/agents/{self.agent_id}/frida-prompt", headers=KEY)  # no body
         self.assertEqual(r.status_code, 200)
         self.assertEqual(agent.cmds[1]["args"]["reason"], FridaPromptIn().reason)
+
+    def test_route_reports_a_throttled_prompt(self):
+        # The agent shows at most one prompt per 60 s and answers a later one with {throttled: true}.
+        FakeAgent(self._connect(), lambda c: {"ok": True, "data": {"throttled": True}})
+        r = self.client.post(f"/api/v1/dynamic/agents/{self.agent_id}/frida-prompt", headers=KEY)
+        self.assertEqual((r.status_code, r.json()), (200, {"sent": False, "throttled": True}))
 
     def test_route_needs_the_api_key_a_connected_agent_and_a_short_reason(self):
         path = f"/api/v1/dynamic/agents/{self.agent_id}/frida-prompt"

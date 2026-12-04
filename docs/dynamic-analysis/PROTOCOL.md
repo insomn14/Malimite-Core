@@ -205,7 +205,7 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `GET /api/v1/dynamic/apk/{token}` | The runner's APK download. |
 | `WS /api/v1/dynamic/runners/connect` | Section 4. |
 | `GET /api/v1/dynamic/agents/frida-link` | `{link, qr_svg}`: `malimite://frida`, which opens Malimite Agent's Frida server screen, and a QR code of it. |
-| `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` | Body `{reason?}` (at most 200 characters). Sends `frida_prompt` (AGENT_BRIDGE.md section 1) to a bridge-connected agent: `{sent: true}`; 409 when the agent is not connected, 502 when it refuses, 504 on timeout. |
+| `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` | Body `{reason?}` (at most 200 characters). Sends `frida_prompt` (AGENT_BRIDGE.md section 1) to a bridge-connected agent: `{sent: true, throttled: false}`, or `{sent: false, throttled: true}` when the agent showed a prompt less than 60 s ago and shows nothing now; 409 when the agent is not connected, 502 when it refuses, 504 on timeout. |
 
 All routes except `status` return 404 while `DYNAMIC_ENABLED` is false. The REST routes need the
 API key when the server has one, like every other `/api/v1` route.

@@ -5134,8 +5134,9 @@ async function dynFridaPrompt(btn, agentId) {
   const out = btn.nextElementSibling;
   btn.disabled = true;
   try {
-    await api(`/dynamic/agents/${encodeURIComponent(agentId)}/frida-prompt`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
-    out.textContent = 'Sent. Check the phone\'s notifications.';
+    const r = await api(`/dynamic/agents/${encodeURIComponent(agentId)}/frida-prompt`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+    out.textContent = r?.throttled ? 'Not sent: the phone got a prompt less than a minute ago. Check its notifications.'
+      : 'Sent. Check the phone\'s notifications.';
   } catch (e) {
     out.textContent = e.message;
   } finally {
