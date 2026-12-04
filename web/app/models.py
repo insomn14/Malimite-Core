@@ -50,6 +50,9 @@ class ScanDetail(ScanMeta):
     vulnerability_counts: Optional[dict] = None
     has_sarif: bool = False
     has_html: bool = False
+    # Set when report.html comes from a malimite-cli.jar older than this server's report template (see
+    # scanner.report_warning): the report then silently lacks newer sections such as verdict overrides.
+    report_warning: Optional[str] = None
     has_log: bool = False
     has_package: bool = False
     scan_mode: Optional[str] = None

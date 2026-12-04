@@ -7,7 +7,7 @@ import sqlite3
 from unittest.mock import AsyncMock, patch
 
 from web.app.config import settings
-from web.app.dynamic import store
+from web.app.dynamic import routes, store
 from web.tests import test_dynamic_sessions as base
 from web.tests import test_dynamic_finalize as fin
 from web.tests.test_dynamic_finalize import EXE, _crypto_event, _vuln_db
@@ -65,12 +65,14 @@ class OverrideTests(base.DynamicSessionTestCase):
         self.assertEqual(body["effective"], "REFUTED")
         self.assertTrue(body["report_regenerated"])
         self.assertEqual({k: body["override"][k] for k in ("rule_id", "verdict", "reason", "actor")},
-                         {"rule_id": "MASTG-TEST-9999", "verdict": "REFUTED", "reason": REASON, "actor": "api-key"})
+                         {"rule_id": "MASTG-TEST-9999", "verdict": "REFUTED", "reason": REASON,
+                          "actor": "unauthenticated"})  # the test server runs without API_KEY
         self.regen.assert_awaited_with(base.SCAN)
         row = self._row("MASTG-TEST-9999")
         self.assertEqual((row["DynVerdict"], row["Status"]), ("REFUTED", "false_positive"))  # triage untouched
         ov = json.loads(row["DynEvidenceRef"])["override"]
-        self.assertEqual((ov["verdict"], ov["actor"], ov["session_verdict"]), ("REFUTED", "api-key", None))
+        self.assertEqual((ov["verdict"], ov["actor"], ov["session_verdict"], ov["session_id"]),
+                         ("REFUTED", "unauthenticated", None, None))
         entry = self._summary()["verdicts"][0]
         self.assertEqual((entry["rule_id"], entry["verdict"], entry["session_verdict"], entry["override"]["reason"]),
                          ("MASTG-TEST-9999", "REFUTED", None, REASON))
@@ -256,3 +258,64 @@ class OverrideFixTests(OverrideTests):
         self._seed("s-1", "MASTG-TEST-0232", "CONFIRMED", 1000)
         self.assertEqual(self._set("MASTG-TEST-0232", "REFUTED", "bad \x1b[31m reason here").status_code, 422)
         self.assertEqual(self._set("MASTG-TEST-0232", "REFUTED", "line one\nline two is fine").status_code, 201)
+
+    def test_the_actor_is_a_fingerprint_of_the_key_never_the_key(self):
+        import hashlib
+        key = "s3cret-api-key-value"
+        fp = "api-key:" + hashlib.sha256(key.encode()).hexdigest()[:8]
+        with patch.object(settings, "api_key", key):
+            self.assertEqual(routes.request_actor(), fp)
+            r = self.client.post(OVR, headers={"X-Api-Key": key},
+                                 json={"rule_id": "MASTG-TEST-9999", "verdict": "REFUTED", "reason": REASON})
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertEqual(r.json()["override"]["actor"], fp)
+            hist = self.client.get(HIST, headers={"X-Api-Key": key}, params={"rule_id": "MASTG-TEST-9999"}).json()
+        self.assertNotIn(key, json.dumps(hist))
+        self.assertEqual(hist["entries"][0]["actor"], fp)
+        # A session's consent records the same actor as an override.
+        cm, ws, sid = self._session(lambda s: [], final=None)
+        cm.__exit__(None, None, None)
+        self.assertEqual(self.client.get(f"{BUNDLE_SESSIONS}/{sid}").json()["consent"]["actor"], "unauthenticated")
+        # A row from before fingerprints still reads back as it was written.
+        with sqlite3.connect(store.dynamic_db_path(self.scans / base.SCAN)) as c:
+            c.execute("INSERT INTO dyn_verdict_overrides (rule_id, verdict, reason, actor, created_at) "
+                      "VALUES ('MASTG-TEST-0232', 'REFUTED', 'an older override row', 'api-key', 1)")
+        self.assertEqual(next(o for o in self.client.get(OVR).json() if o["rule_id"] == "MASTG-TEST-0232")["actor"],
+                         "api-key")
+
+    def test_a_dyn_row_keeps_its_own_session_while_the_summary_follows_the_latest(self):
+        """VERDICT_OVERRIDES.md, "session_verdict on DYN- rows": session A confirms a rule that has no static row (a
+        DYN- row), session B later leaves it INCONCLUSIVE. The row speaks for A, the summary and history for B."""
+        with sqlite3.connect(self.db_path) as c:
+            c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
+        cm, ws, a = self._session(lambda s: [_crypto_event(s, 1, "AES")])
+        try:
+            self.assertEqual(self.client.post(f"{BUNDLE_SESSIONS}/{a}/finalize").status_code, 200)
+        finally:
+            cm.__exit__(None, None, None)
+        cm, ws, b = self._session(lambda s: [])
+        try:
+            self.assertEqual(self.client.post(f"{BUNDLE_SESSIONS}/{b}/finalize").status_code, 200)
+        finally:
+            cm.__exit__(None, None, None)
+        row = self._row("DYN-MASTG-TEST-0232")
+        self.assertEqual((row["DynVerdict"], row["DynSessionId"]), ("CONFIRMED", a))  # B did not touch it
+
+        body = self._set("DYN-MASTG-TEST-0232", "REFUTED").json()
+        self.assertEqual(body["effective"], "REFUTED")
+        ov = json.loads(self._row("DYN-MASTG-TEST-0232")["DynEvidenceRef"])["override"]
+        self.assertEqual((ov["session_verdict"], ov["session_id"]), ("CONFIRMED", a))
+        entry = next(v for v in self._summary()["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")
+        self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"]), ("REFUTED", "INCONCLUSIVE", b))
+        rule = next(r for r in self.client.get(HIST).json()["rules"] if r["rule_id"] == "MASTG-TEST-0232")
+        self.assertEqual((rule["effective"], rule["last_session_verdict"]), ("REFUTED", "INCONCLUSIVE"))
+
+        # Clearing: the rule's effective verdict is B's, the DYN- row returns to its own CONFIRMED.
+        body = self._set("MASTG-TEST-0232", None, "Back to the sessions.").json()
+        self.assertEqual(body["effective"], "INCONCLUSIVE")
+        row = self._row("DYN-MASTG-TEST-0232")
+        self.assertEqual(row["DynVerdict"], "CONFIRMED")
+        self.assertNotIn("override", json.loads(row["DynEvidenceRef"]))
+        entry = next(v for v in self._summary()["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")
+        self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"], entry["override"]),
+                         ("INCONCLUSIVE", "INCONCLUSIVE", b, None))
