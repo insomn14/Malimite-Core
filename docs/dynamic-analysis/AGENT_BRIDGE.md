@@ -79,8 +79,8 @@ this purpose on each start (the previous bridge token is revoked), label `Malimi
 
 | web/.env | Passed as | Meaning |
 |---|---|---|
-| `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | A Python with the `frida` module whose version matches the agents' frida-server |
-| `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle |
+| `DYNAMIC_AGENT_BRIDGE_PYTHON` | the interpreter | A Python with `websockets`. It needs no `frida`: each session uses the Frida client pool (RUNNER.md), so phones may run different frida-server versions |
+| `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle (one serves every 17.x client) |
 | `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
 
 The web restarts the child if it exits (at most once a minute) and stops it on shutdown. Its log goes to
@@ -92,11 +92,15 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 
 - `list_devices` / `device_info`: one device per connected agent: serial `agent:<agent_id>`, label = model, platform
   android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
-  `frida_server` = running version or `none`, `frida_client`, `frida_match`, `agent_version`, `agent_modes`).
+  `frida_server` = running version or `none`, `frida_client`, `frida_match` and `frida_client_status` for the
+  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`).
 - `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
   `frida_start`.
-- `open_run`: `tunnels` to the agent's frida port → `frida.get_device_manager().add_remote_device("127.0.0.1:<local>")`
-  → spawn/attach/script exactly as `AndroidBackend.open_run` (shared code, not a copy).
+- `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
+  `runner.frida_client` event says which) → `tunnels` to the agent's frida port → the Frida worker connects to
+  `127.0.0.1:<local>` and does spawn/attach/script exactly as for `AndroidBackend.open_run` (shared code, not a copy).
+  No frida-server: the session fails with "This device has no frida-server. Install one in Malimite Agent › Frida
+  server." A `frida` module in the runner's own Python, if any, is not used.
 - `setup_traffic` / `teardown_traffic`: section 7.
 - `app_uid`: `app_uid` command. Teardown: close tunnels, `force_stop`.
 
