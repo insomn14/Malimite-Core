@@ -65,13 +65,35 @@ async def current(scan_dir: Path) -> dict[str, dict[str, Any]]:
     return {r["rule_id"]: _ov(r) for r in rows if r["verdict"] is not None}
 
 
-async def session_verdicts(scan_dir: Path) -> dict[str, dict[str, str]]:
-    """{rule_id: {verdict, session_id}}: the latest finalized verdict per rule and its session. Finalize rewrites a
-    session's rows, so the highest id is the session finalized last: the one whose verdict apply_verdicts left on the
-    rule's static rows."""
-    rows = await _query(scan_dir, "SELECT rule_id, verdict, session_id FROM dyn_verdicts v WHERE v.id = "
-                                  "(SELECT MAX(id) FROM dyn_verdicts WHERE rule_id = v.rule_id)")
-    return {r["rule_id"]: {"verdict": r["verdict"], "session_id": r["session_id"]} for r in rows}
+def decides(verdict: str | None, state: str | None) -> bool:
+    """Whether a session's verdict can stand for the rule (VERDICT_OVERRIDES.md, "Which session speaks for a rule").
+    CONFIRMED and REFUTED are observations, kept from any finished session. NOT_REPRODUCED counts only from a session
+    that ended normally (done): a session that ended in error stopped early, so its silence says nothing.
+    INCONCLUSIVE never decides: it is a session saying it could not tell."""
+    return verdict in ("CONFIRMED", "REFUTED") or (verdict == "NOT_REPRODUCED" and state == "done")
+
+
+def pick(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{rule_id: row} from dyn_verdicts rows (with the session's `state`) in id order: the last row that decides the
+    rule, else the last row. A later session that could not tell never hides what an earlier one decided."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        prev = out.get(r["rule_id"])
+        if prev is None or decides(r["verdict"], r.get("state")) or not decides(prev["verdict"], prev.get("state")):
+            out[r["rule_id"]] = r
+    return out
+
+
+async def session_verdicts(scan_dir: Path) -> dict[str, dict[str, Any]]:
+    """{rule_id: {verdict, session_id, confidence, reason, evidence_events, occurrences}}: the session verdict that
+    speaks for each rule (see pick). Finalize rewrites a session's rows, so ids order sessions by finalize time."""
+    rows = await _query(scan_dir, "SELECT v.rule_id, v.verdict, v.session_id, v.confidence, v.reason, "
+                                  "v.evidence_refs_json, v.occurrences_json, s.state FROM dyn_verdicts v "
+                                  "LEFT JOIN dyn_sessions s ON s.session_id = v.session_id ORDER BY v.id")
+    return {rule: {"verdict": r["verdict"], "session_id": r["session_id"], "confidence": r["confidence"],
+                   "reason": r["reason"], "evidence_events": json.loads(r["evidence_refs_json"] or "[]"),
+                   "occurrences": _occurrences(r["occurrences_json"])}
+            for rule, r in pick(rows).items()}
 
 
 async def stamp_rows(db_path: str, rule_id: str, override: dict[str, Any] | None) -> int:
@@ -127,6 +149,8 @@ def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_sessi
         latest = by_session.get(v["rule_id"])
         if latest:
             sv, sid = latest["verdict"], latest["session_id"]
+            if sid != v.get("session_id", own):  # an earlier session speaks for the rule: its record, not this one's
+                v = dict(v, **{k: latest[k] for k in ("confidence", "reason", "evidence_events", "occurrences")})
         else:  # not in dyn_verdicts: the entry's own record, or none for an override-only entry
             sv = v["session_verdict"] if "session_verdict" in v else v["verdict"]
             sid = v.get("session_id", own) if sv is not None else None
@@ -212,17 +236,18 @@ async def history(scan_id: str, rule_id: str | None = None) -> dict[str, Any]:
     ovs = await _query(scan_dir, "SELECT * FROM dyn_verdict_overrides" + where + " ORDER BY id", args)
     sess = await _query(
         scan_dir, "SELECT v.id, v.rule_id, v.session_id, v.verdict, v.confidence, v.reason, v.evidence_refs_json, "
-                  "v.occurrences_json, s.finished_at, s.created_at, s.device_label, s.mode FROM dyn_verdicts v "
+                  "v.occurrences_json, s.finished_at, s.created_at, s.device_label, s.mode, s.state FROM dyn_verdicts v "
                   "JOIN dyn_sessions s ON s.session_id = v.session_id" + where.replace("rule_id", "v.rule_id")
                   + " ORDER BY v.id", args)
     last_ov = {r["rule_id"]: r for r in ovs}  # ordered by id: the last row per rule wins
-    last_sess = {r["rule_id"]: r for r in sess}
+    last_sess = {r["rule_id"]: r for r in sess}  # what the last session said, shown next to the effective verdict
+    speaks = pick(sess)
 
     def effective(rule: str) -> str | None:
         o = last_ov.get(rule)
         if o and o["verdict"] is not None:
             return o["verdict"]
-        return last_sess[rule]["verdict"] if rule in last_sess else None
+        return speaks[rule]["verdict"] if rule in speaks else None
 
     def override(rule: str) -> dict[str, Any] | None:
         o = last_ov.get(rule)
@@ -232,7 +257,8 @@ async def history(scan_id: str, rule_id: str | None = None) -> dict[str, Any]:
         rules = sorted(set(last_ov) | set(last_sess))
         return {"rules": [{"rule_id": r, "effective": effective(r), "override": override(r),
                            "sessions": len({s["session_id"] for s in sess if s["rule_id"] == r}),
-                           "last_session_verdict": last_sess[r]["verdict"] if r in last_sess else None}
+                           "last_session_verdict": last_sess[r]["verdict"] if r in last_sess else None,
+                           "session_id": speaks[r]["session_id"] if r in speaks else None}
                           for r in rules]}
     evs = await _query(scan_dir, "SELECT * FROM dyn_flow_evidence WHERE rule_id = ? ORDER BY id", (rule_id,))
     entries = [(o["created_at"], 1, o["id"], dict(kind="override", **_ov(o))) for o in ovs]
@@ -241,7 +267,7 @@ async def history(scan_id: str, rule_id: str | None = None) -> dict[str, Any]:
                   "note": e["note"] or "", "actor": e["actor"]}) for e in evs]
     entries += [(s["finished_at"] or s["created_at"] or 0, 0, s["id"],
                  {"kind": "session", "at": s["finished_at"] or s["created_at"], "session_id": s["session_id"],
-                  "device_label": s["device_label"], "mode": s["mode"], "verdict": s["verdict"],
+                  "device_label": s["device_label"], "mode": s["mode"], "state": s["state"], "verdict": s["verdict"],
                   "confidence": s["confidence"], "reason": s["reason"],
                   "evidence_count": len(json.loads(s["evidence_refs_json"] or "[]")),
                   "occurrences": _occurrences(s["occurrences_json"])}) for s in sess]

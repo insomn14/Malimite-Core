@@ -111,7 +111,11 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
         await db.commit()
 
     try:
-        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
+        # The rows carry the verdict of the session that speaks for each rule (overrides.pick): a session that could
+        # not tell (INCONCLUSIVE, or NOT_REPRODUCED after an error) leaves an earlier session's decision on them.
+        speaks = await overrides.session_verdicts(scan_dir)
+        mine = [v for v in verdicts if (speaks.get(v["rule_id"]) or {}).get("session_id") == session_id]
+        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, mine, by_vuln)
         net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
                                                          candidates, all_flows)
         catalog = probes.load_catalog()

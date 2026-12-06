@@ -4594,7 +4594,7 @@ function dynVerdictsCard(id, hist) {
   return `
       <div class="card dyn-verdicts" id="dyn-verdicts">
         <h3>Verdicts</h3>
-        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">One verdict per rule: a reviewer's override if there is one, else the latest finalized session's. Open a rule to see its history.</p>
+        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">One verdict per rule: a reviewer's override if there is one, else the latest finalized session that decided the rule. A later session that could not tell (inconclusive, or one that ended in error) does not hide an earlier result. Open a rule to see its history.</p>
         <div class="dyn-table-wrap"><table class="dyn-table">
           <thead><tr><th>Rule</th><th>Effective verdict</th><th>Sessions</th><th>Last session said</th></tr></thead>
           <tbody>${rules.map((r, i) => `

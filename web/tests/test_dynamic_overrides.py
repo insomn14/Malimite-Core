@@ -176,9 +176,9 @@ class OverrideTests(base.DynamicSessionTestCase):
         rules = self.client.get(HIST).json()["rules"]
         self.assertEqual(rules, [
             {"rule_id": "MASTG-TEST-0221", "effective": "INCONCLUSIVE", "override": None, "sessions": 1,
-             "last_session_verdict": "INCONCLUSIVE"},
+             "last_session_verdict": "INCONCLUSIVE", "session_id": "s-new"},
             {"rule_id": "MASTG-TEST-0232", "effective": "REFUTED", "override": h["override"], "sessions": 2,
-             "last_session_verdict": "CONFIRMED"}])
+             "last_session_verdict": "CONFIRMED", "session_id": "s-new"}])
 
     def test_a_store_before_v8_reads_as_no_network_observations_and_is_not_migrated(self):
         self._seed("s1", "MASTG-TEST-0232", "CONFIRMED", 100)
@@ -297,7 +297,8 @@ class OverrideFixTests(OverrideTests):
 
     def test_a_dyn_row_keeps_its_own_session_while_the_summary_follows_the_latest(self):
         """VERDICT_OVERRIDES.md, "session_verdict on DYN- rows": session A confirms a rule that has no static row (a
-        DYN- row), session B later leaves it INCONCLUSIVE. The row speaks for A, the summary and history for B."""
+        DYN- row), session B later leaves it INCONCLUSIVE. B could not tell, so A still speaks for the rule everywhere;
+        the history says what B said as last_session_verdict."""
         with sqlite3.connect(self.db_path) as c:
             c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")
         cm, ws, a = self._session(lambda s: [_crypto_event(s, 1, "AES")])
@@ -318,16 +319,62 @@ class OverrideFixTests(OverrideTests):
         ov = json.loads(self._row("DYN-MASTG-TEST-0232")["DynEvidenceRef"])["override"]
         self.assertEqual((ov["session_verdict"], ov["session_id"]), ("CONFIRMED", a))
         entry = next(v for v in self._summary()["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")
-        self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"]), ("REFUTED", "INCONCLUSIVE", b))
+        self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"]), ("REFUTED", "CONFIRMED", a))
         rule = next(r for r in self.client.get(HIST).json()["rules"] if r["rule_id"] == "MASTG-TEST-0232")
         self.assertEqual((rule["effective"], rule["last_session_verdict"]), ("REFUTED", "INCONCLUSIVE"))
 
-        # Clearing: the rule's effective verdict is B's, the DYN- row returns to its own CONFIRMED.
+        # Clearing: the rule's effective verdict is A's again, the DYN- row returns to its own CONFIRMED.
         body = self._set("MASTG-TEST-0232", None, "Back to the sessions.").json()
-        self.assertEqual(body["effective"], "INCONCLUSIVE")
+        self.assertEqual(body["effective"], "CONFIRMED")
         row = self._row("DYN-MASTG-TEST-0232")
         self.assertEqual(row["DynVerdict"], "CONFIRMED")
         self.assertNotIn("override", json.loads(row["DynEvidenceRef"]))
         entry = next(v for v in self._summary()["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")
         self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"], entry["override"]),
-                         ("INCONCLUSIVE", "INCONCLUSIVE", b, None))
+                         ("CONFIRMED", "CONFIRMED", a, None))
+
+    def test_a_session_that_ended_in_error_does_not_hide_an_earlier_confirmation(self):
+        """Session A finishes and confirms MASTG-TEST-0232; session B fails while the app starts (state error, no
+        events) and is finalized after it. B's INCONCLUSIVE is in its own verdicts and in the history, but the rows,
+        the summary and the effective verdict keep A's CONFIRMED."""
+        cm, ws, a = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
+        try:
+            self.assertEqual(self.client.post(f"{BUNDLE_SESSIONS}/{a}/finalize").status_code, 200)
+        finally:
+            cm.__exit__(None, None, None)
+        cm, ws, b = self._session(lambda s: [], final="error")
+        try:
+            body = self.client.post(f"{BUNDLE_SESSIONS}/{b}/finalize").json()
+        finally:
+            cm.__exit__(None, None, None)
+        self.assertEqual(next(v for v in body["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")["verdict"], "INCONCLUSIVE")
+        row = self._row("MASTG-TEST-0232")
+        self.assertEqual((row["DynVerdict"], row["DynSessionId"]), ("CONFIRMED", a))
+        self.assertEqual(json.loads(row["DynEvidenceRef"])["events"], [1])
+        summary = self._summary()
+        entry = next(v for v in summary["verdicts"] if v["rule_id"] == "MASTG-TEST-0232")
+        self.assertEqual((entry["verdict"], entry["session_verdict"], entry["session_id"], entry["evidence_events"]),
+                         ("CONFIRMED", "CONFIRMED", a, [1]))
+        self.assertEqual(summary["verdict_counts"]["CONFIRMED"], 1)
+        rule = next(r for r in self.client.get(HIST).json()["rules"] if r["rule_id"] == "MASTG-TEST-0232")
+        self.assertEqual((rule["effective"], rule["last_session_verdict"], rule["session_id"], rule["sessions"]),
+                         ("CONFIRMED", "INCONCLUSIVE", a, 2))
+        hist = self.client.get(HIST, params={"rule_id": "MASTG-TEST-0232"}).json()
+        self.assertEqual([(e["session_id"], e["state"], e["verdict"]) for e in hist["entries"] if e["kind"] == "session"],
+                         [(b, "error", "INCONCLUSIVE"), (a, "done", "CONFIRMED")])
+
+    def test_which_session_speaks_for_a_rule(self):
+        from web.app.dynamic.overrides import pick
+
+        def r(i, v, state="done"):
+            return {"rule_id": "R", "verdict": v, "state": state, "i": i}
+        cases = [
+            ([r(1, "CONFIRMED"), r(2, "INCONCLUSIVE")], 1),               # could not tell: the decision stays
+            ([r(1, "CONFIRMED"), r(2, "NOT_REPRODUCED", "error")], 1),    # silence from a failed session says nothing
+            ([r(1, "CONFIRMED"), r(2, "NOT_REPRODUCED")], 2),             # a later decided verdict replaces it
+            ([r(1, "NOT_REPRODUCED"), r(2, "CONFIRMED", "error")], 2),    # an observation counts from any session
+            ([r(1, "INCONCLUSIVE"), r(2, "INCONCLUSIVE", "error")], 2),   # nothing decided: the latest
+            ([r(1, "NOT_REPRODUCED", "error"), r(2, "INCONCLUSIVE")], 2),
+        ]
+        for rows, want in cases:
+            self.assertEqual(pick(rows)["R"]["i"], want, rows)
