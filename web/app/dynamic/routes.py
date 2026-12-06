@@ -387,6 +387,16 @@ async def finalize_session(scan_id: str, session_id: str) -> dict[str, Any]:
         _raise(exc)
 
 
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/provisional")
+async def provisional_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
+    """Verdicts the events so far would give, for the live console. Not stored, not on any finding."""
+    _gate()
+    try:
+        return await finalize_mod.provisional(scan_id, session_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
 @scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/verdicts")
 async def list_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     scan_dir = await _session_dir(scan_id, session_id)

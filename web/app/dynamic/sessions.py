@@ -532,7 +532,11 @@ async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
                 "SELECT s.*, (SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id) AS event_count "
                 "FROM dyn_sessions s WHERE s.scan_id = ? ORDER BY s.created_at DESC", (scan_id,)) as cur:
             rows = [dict(r) for r in await cur.fetchall()]
-    return [_row_out(r, int(r["event_count"])) for r in rows]
+        counts: dict[str, dict[str, int]] = {}  # finalized sessions only: the results list shows them per session
+        async with db.execute("SELECT session_id, verdict, COUNT(*) FROM dyn_verdicts GROUP BY session_id, verdict") as cur:
+            for sid, verdict, n in await cur.fetchall():
+                counts.setdefault(sid, {"CONFIRMED": 0, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0})[verdict] = n
+    return [dict(_row_out(r, int(r["event_count"])), verdict_counts=counts.get(r["session_id"])) for r in rows]
 
 
 async def get_session(scan_id: str, session_id: str) -> dict[str, Any] | None:
