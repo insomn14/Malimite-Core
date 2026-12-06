@@ -26,12 +26,12 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..config import settings
-from . import agents, runners, sessions
+from . import agents, ratelimit, runners, sessions
 from .models import AgentStatusIn
 
 log = logging.getLogger("malimite")
@@ -453,10 +453,18 @@ async def agent_socket(ws: WebSocket) -> None:
     if not settings.dynamic_enabled:
         await ws.close(code=4404)
         return
+    ip = ratelimit.client_ip(ws)
+    if ratelimit.BAD_TOKEN_IP.retry_after(ip) or ratelimit.WS_IP.hit(ip):
+        await ws.close(code=4429)  # before accept: the client sees an HTTP 403 and keeps backing off
+        return
     auth = ws.headers.get("authorization", "")
     agent_id = agents.agent_for_token(auth[7:] if auth.lower().startswith("bearer ") else "")
     if agent_id is None:
+        ratelimit.BAD_TOKEN_IP.add(ip)
         await ws.close(code=4401)
+        return
+    if ratelimit.WS_AGENT.hit(agent_id):
+        await ws.close(code=4429)
         return
     await ws.accept()
     conn = AgentConn(agent_id, ws, _origin(ws))
@@ -501,11 +509,9 @@ def _issue_apk_code(agent_id: str, path: Path) -> str:
 
 
 @router.get("/agents/apk/{code}")
-async def agent_apk(code: str, authorization: str = Header("")) -> FileResponse:
+async def agent_apk(code: str, request: Request, authorization: str = Header("")) -> FileResponse:
     _gate()
-    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
-    if agent_id is None:
-        raise HTTPException(status_code=401, detail="unknown agent token")
+    agent_id = ratelimit.agent_from_header(ratelimit.client_ip(request), authorization)
     digest = runners._digest(code)
     entry = _apk_codes.get(digest)
     # Another agent's code stays valid for its owner: a wrong agent learns nothing and spends nothing.

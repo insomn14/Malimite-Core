@@ -16,8 +16,8 @@ Traffic capture through the bridge is section 7 (phase 2).
 ## 1. Agent ⇄ web WebSocket
 
 `wss://<server>/api/v1/dynamic/agents/ws` (or `ws://` for an http server), header `Authorization: Bearer <agent
-token>` (the token from pairing). Unknown token: close 4401. Dynamic disabled: close 4404. A second connection for
-the same agent replaces the first. The app connects only while **Sessions from this server** is on (a switch in the
+token>` (the token from pairing). Unknown token: close 4401. Dynamic disabled: close 4404. Over a rate limit
+(§ 6): close 4429. A second connection for the same agent replaces the first. The app connects only while **Sessions from this server** is on (a switch in the
 app, on by default after pairing) and keeps the connection in a foreground service with a visible notification.
 
 Text frames are JSON objects with a `type`. Binary frames carry relayed TCP bytes (section 3).
@@ -115,6 +115,21 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 - Tunnel listeners bind to 127.0.0.1 on the server; bridge calls need the bridge runner's token.
 - The APK URL is one-time, agent-bound and short-lived; the agent verifies size and SHA-256 before installing.
 - Root actions (install, frida, force-stop) use su and fail clearly without it.
+- Rate limits (`web/app/dynamic/ratelimit.py`, in memory, per process; HTTP 429 with `Retry-After`):
+
+  | Endpoint | Limit |
+  |---|---|
+  | `POST /agents/pair` | 10 attempts/min per IP; 20 wrong codes/10 min per IP; 60 wrong codes/min from all IPs |
+  | heartbeat, unpair, APK download | 120/min per IP, 30/min per agent (heartbeat is 2/min) |
+  | any agent token route or the WebSocket | 20 unknown tokens/10 min per IP locks the IP out |
+  | WebSocket connect | 60/min per IP, 20/min per agent (close 4429 before accept) |
+
+  A pairing code is `secrets.token_urlsafe(16)` (128 bits) and lives 10 minutes, so the global cap allows at most
+  600 guesses per code: a success chance of 600 / 2^128 (about 2e-36) per live code. The global cap lets anyone
+  delay pairing by up to a minute; the code's entropy alone would suffice, the cap only keeps the noise down.
+  Client IP is the socket peer as uvicorn reports it: uvicorn takes X-Forwarded-For only from `--forwarded-allow-ips`
+  (default 127.0.0.1). Behind a proxy on another host, set that to the proxy's address, or every client shares the
+  proxy's limits. Several web workers would each keep their own counts.
 
 ## 7. Traffic capture through the bridge (phase 2)
 

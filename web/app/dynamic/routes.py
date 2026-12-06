@@ -9,12 +9,12 @@ import hashlib
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Header, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Header, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agent_hub, agents, evidence, flows, overrides, probes, qr, runners, sessions
+from . import agent_hub, agents, evidence, flows, overrides, probes, qr, ratelimit, runners, sessions
 from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
                      FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
                      validate_rule_id)
@@ -511,30 +511,29 @@ async def delete_agent(agent_id: str) -> None:
 
 
 @agent_router.post("/pair")
-async def agent_pair(body: AgentPairIn) -> dict[str, str]:
+async def agent_pair(body: AgentPairIn, request: Request) -> dict[str, str]:
     _gate()
+    ip = ratelimit.client_ip(request)
+    ratelimit.check_pair(ip)
     got = agents.redeem(body.code, body.device.model_dump())
     if got is None:
+        ratelimit.pair_failed(ip)
         raise HTTPException(status_code=403, detail="This pairing code is unknown, used or expired. Show a new QR code.")
     return {"agent_id": got[0], "token": got[1]}
 
 
 @agent_router.post("/heartbeat")
-async def agent_heartbeat(body: AgentStatusIn, authorization: str = Header("")) -> dict[str, bool]:
+async def agent_heartbeat(body: AgentStatusIn, request: Request, authorization: str = Header("")) -> dict[str, bool]:
     _gate()
-    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
-    if agent_id is None:
-        raise HTTPException(status_code=401, detail="unknown agent token")
+    agent_id = ratelimit.agent_from_header(ratelimit.client_ip(request), authorization)
     agents.heartbeat(agent_id, body.model_dump())
     return {"ok": True}
 
 
 @agent_router.post("/unpair", status_code=204)
-async def agent_unpair(authorization: str = Header("")) -> None:
+async def agent_unpair(request: Request, authorization: str = Header("")) -> None:
     """The app forgets its pairing and tells the server, so the device leaves Paired agents too."""
     _gate()
-    agent_id = agents.agent_for_token(authorization.removeprefix("Bearer ").strip())
-    if agent_id is None:
-        raise HTTPException(status_code=401, detail="unknown agent token")
+    agent_id = ratelimit.agent_from_header(ratelimit.client_ip(request), authorization)
     agents.remove(agent_id)
     await agent_hub.disconnect(agent_id)
