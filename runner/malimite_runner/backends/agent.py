@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import frida_pool
-from .android import NO_FRIDA_SERVER, UNKNOWN, ca_der, frida_run, spawn_wanted
+from .android import NO_FRIDA_SERVER, UNKNOWN, Cancelled, ca_der, frida_run, spawn_wanted
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -121,8 +121,13 @@ class AgentBridgeBackend(Backend):
 
     # ── session ────────────────────────────────────────────────────────────────
 
-    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None,
+                cancel: threading.Event | None = None) -> None:
         start = start or {}
+
+        def check() -> None:  # a stop while the phone asked, or while it installed: go no further
+            if cancel is not None and cancel.is_set():
+                raise Cancelled(f"stopped while preparing {package}")
         session_id = str(start.get("session_id") or "")
         web_apk = str(start.get("apk_path") or "")
         if not session_id or not web_apk:
@@ -146,7 +151,9 @@ class AgentBridgeBackend(Backend):
                                       "bypass": bypass, "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
         with self._lock:
             self._sessions[serial] = (session_id, package)
+        check()
         self._cmd(serial, "force_stop", {"package": package, "session_id": session_id})
+        check()
         try:
             result = self._http("POST", self._agent_path(serial) + "/install",
                                 {"apk_path": web_apk, "package": package, "session_id": session_id},
@@ -154,13 +161,14 @@ class AgentBridgeBackend(Backend):
         except TimeoutError:
             raise RuntimeError(f"Malimite Agent did not finish installing {package} in time") from None
         self._result("install", result)
+        check()
         frida = self._cmd(serial, "frida_start", {"session_id": session_id}, timeout_s=120)
         with self._lock:
             self._frida[serial] = frida
 
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
-                 on_end: Callable[[str | None], None]) -> RunHandle:
+                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
         with self._lock:
             frida = self._frida.get(serial) or {}
             session_id = self._sessions.get(serial, ("", ""))[0]
@@ -187,7 +195,8 @@ class AgentBridgeBackend(Backend):
         try:
             return frida_run(f"127.0.0.1:{local}", package, probes, emit, ended, self._java_bridge,
                              cleanup=lambda: self._teardown(serial), python=python, token=token, spawn=spawn,
-                             guard=frida_guard(frida), find_pid=lambda: self._app_pid(serial, session_id, package))
+                             guard=frida_guard(frida), find_pid=lambda: self._app_pid(serial, session_id, package),
+                             cancel=cancel)
         except Exception:
             self._teardown(serial)
             raise

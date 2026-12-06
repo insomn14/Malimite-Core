@@ -6,7 +6,7 @@ JSON lines. stdin (runner -> worker):
   {"op": "start", "address": "127.0.0.1:<port>", "package": ..., "java_bridge": <path or null>,
    "token": <frida-server token or null>, "spawn": <false: wait for the app to be opened, then attach>,
    "probes": [{"id", "version", "sha256", "lib", "body", "params"}]}      first line, exactly once
-  {"op": "stop"}                                                           unload, detach, exit (EOF does the same)
+  {"op": "stop"}                                                           unload, detach (DETACH_WAIT at most), exit (EOF too)
 stdout (worker -> runner):
   {"type": "event", "event": {...}}   what the runner's emit() receives
   {"type": "ready"}                   the script is loaded and the app resumed
@@ -22,6 +22,9 @@ import threading
 import time
 
 SPAWN_FALLBACK_WAIT = 90.0  # seconds to open the app by hand when frida-server cannot spawn it
+# Seconds a stop gives unload + detach. Unloading reverts the Java hooks inside a live (attached) app and can block
+# there; past this the worker exits anyway, and frida-server drops the session when the connection closes.
+DETACH_WAIT = 2.0
 
 
 def probe_verified(p: dict) -> bool:
@@ -174,11 +177,15 @@ def main() -> int:
                     break
             except ValueError:
                 continue
-        for step in (script.unload, session.detach):
-            try:
-                step()
-            except Exception:  # the process may already be gone
-                pass
+        def detach() -> None:
+            for step in (script.unload, session.detach):
+                try:
+                    step()
+                except Exception:  # the process may already be gone
+                    pass
+        t = threading.Thread(target=detach, daemon=True)
+        t.start()
+        t.join(DETACH_WAIT)
         end({"type": "ended", "reason": None})
 
     threading.Thread(target=read_stdin, daemon=True).start()
