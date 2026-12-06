@@ -66,6 +66,21 @@ async def _attribute(db_path: str, verdicts: list[dict[str, Any]], usable: list[
     return out
 
 
+async def provisional(scan_id: str, session_id: str) -> list[dict[str, Any]]:
+    """What finalize would decide from the events recorded so far, with the same correlation, stored nowhere. The live
+    console shows it as PROVISIONAL; only finalize writes verdicts."""
+    row = await sessions.get_session(scan_id, session_id)
+    if row is None:
+        raise sessions.NotFound("session not found")
+    scan_dir = settings.scan_dir / scan_id
+    events = await _all_events(scan_dir, session_id)
+    end = row["finished_at"] or int(time.time())
+    duration = max(0, end - (row["started_at"] or row["created_at"] or end))
+    usable, _ = _probe_inputs(row["probes"])  # a probe whose source changed is left out: finalize says so
+    return [{k: v[k] for k in ("rule_id", "verdict", "confidence", "reason", "evidence")}
+            for v in correlate.evaluate(row, usable, events, float(duration))]
+
+
 async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
     async with overrides.scan_lock(scan_id):
         return await _finalize_locked(scan_id, session_id)
@@ -111,7 +126,11 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
         await db.commit()
 
     try:
-        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, verdicts, by_vuln)
+        # The rows carry the verdict of the session that speaks for each rule (overrides.pick): a session that could
+        # not tell (INCONCLUSIVE, or NOT_REPRODUCED after an error) leaves an earlier session's decision on them.
+        speaks = await overrides.session_verdicts(scan_dir)
+        mine = [v for v in verdicts if (speaks.get(v["rule_id"]) or {}).get("session_id") == session_id]
+        updated = await dyn_findings.apply_verdicts(detail.db_path, session_id, mine, by_vuln)
         net = await dyn_findings.upsert_network_findings(detail.db_path, detail.bundle_executable, session_id,
                                                          candidates, all_flows)
         catalog = probes.load_catalog()

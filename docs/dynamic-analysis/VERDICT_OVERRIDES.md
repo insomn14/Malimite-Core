@@ -28,7 +28,32 @@ verdict is not NULL. Migration from v5 creates the table; nothing else changes.
 
 ## Effective verdict
 
-`effective = current override verdict if any, else the latest finalized session verdict for the rule`.
+`effective = current override verdict if any, else the session verdict that speaks for the rule` (next section).
+
+## Which session speaks for a rule
+
+Every finalized session keeps its own verdicts in `dyn_verdicts`, and the history lists all of them. One of them
+speaks for the rule: it is the session verdict on the rule's rows, in `dynamic_summary.json`, in the report and in
+`effective`.
+
+- A verdict **decides** the rule when it is CONFIRMED or REFUTED (an observation, from any finished session), or
+  NOT_REPRODUCED from a session that ended normally (`done`). A session that ended in `error` stopped early, so its
+  silence is not evidence. INCONCLUSIVE never decides: it is the session saying it could not tell.
+- The speaking verdict is the one from the **last finalized session that decided the rule**; when no session decided
+  it, the last finalized session's (INCONCLUSIVE, or a NOT_REPRODUCED from a failed session).
+
+So a session that failed while the app was starting (no events, every rule INCONCLUSIVE) and was finalized after a
+session that confirmed rules does not hide those confirmations: finalize stores its INCONCLUSIVE rows, the history
+and `last_session_verdict` show them, but it does not rewrite the rows of a rule an earlier session decided, and the
+summary entry for that rule carries the deciding session's `session_id`, `confidence`, `reason`, `evidence_events`
+and `occurrences`. A later decided verdict still replaces an earlier one (a guided session's NOT_REPRODUCED after a
+CONFIRMED is the newer decision; an override is how a reviewer says the confirmation stands).
+
+`GET .../history` rule lines carry `session_id` (the speaking session, or null), and history `session` entries carry
+the session's `state`.
+
+Rows written before this rule existed keep what they had until the next finalize or override on the scan;
+finalizing the deciding session again puts its verdict back on them.
 
 - Setting or clearing an override updates the scan's Vulnerabilities rows for the rule (the static rows with that
   RuleId and the `DYN-<rule>` row, if any): `DynVerdict` = the effective verdict (NULL when cleared and no session
@@ -53,23 +78,25 @@ verdict is not NULL. Migration from v5 creates the table; nothing else changes.
 A rule's verdict has two readers that can name different sessions, and each says which one:
 
 - **The rule** (history, `effective` in API replies, `dynamic_summary.json` entries and so the report table): the
-  latest finalized session that decided the rule. Summary entries carry its `session_id`.
+  session that speaks for the rule (see above). Summary entries carry its `session_id`.
 - **A row** (`Vulnerabilities.DynVerdict`, `DynEvidenceRef.override.session_verdict` / `.session_id`): the session
   that last wrote that row, its `DynSessionId`.
 
-For static rows the two are always the same session: every finalize rewrites all rows of each rule it decided. A
-`DYN-<rule>` row is different. Only a session that CONFIRMED the rule (and found no static row) creates or refreshes
-it; a later session that decides the rule as NOT_REPRODUCED, INCONCLUSIVE or REFUTED does not touch it, because the
-row records a run that did observe the behavior, and a later miss is not proof that it cannot happen. So after
-session A confirmed and session B did not:
+For static rows the two are always the same session: finalize rewrites a rule's static rows only when the session
+being finalized is the one that speaks for the rule. A `DYN-<rule>` row is different. Only a session that CONFIRMED
+the rule (and found no static row) creates or refreshes it; a later session does not touch it, because the row
+records a run that did observe the behavior. While the later sessions are INCONCLUSIVE the confirmation still speaks
+for the rule, so the row and the summary agree. They differ only after a later session decides otherwise (a guided
+NOT_REPRODUCED, or a REFUTED). After session A confirmed and session B then decided NOT_REPRODUCED:
 
 | | session_verdict | session_id | effective without override |
 |---|---|---|---|
 | `DYN-<rule>` row (`override` object, `DynVerdict`) | CONFIRMED | A | CONFIRMED |
-| summary entry, history, API `effective` | B's verdict | B | B's verdict |
+| summary entry, history, API `effective` | NOT_REPRODUCED | B | NOT_REPRODUCED |
 
-Clearing the override puts the DYN- row back on its own CONFIRMED and the rule (summary, history) back on B's
-verdict. A reviewer who decides the observation does not stand sets an override; the row is never deleted.
+Clearing an override puts the DYN- row back on its own CONFIRMED and the rule (summary, history) back on its
+speaking session's verdict. A reviewer who decides the observation does not stand sets an override; the row is never
+deleted.
 
 ## Actor
 
