@@ -120,7 +120,14 @@ def start(frida, req: dict, emit):
             # frida-server 17.28.0 on an Android 13 x86_64 emulator cannot spawn ("unable to locate
             # android.os.Process.setArgV0() slot") but attaches fine: wait for the app to be opened, then attach.
             pid, spawned = wait_for_app(device, package, emit, str(exc)), False
-    session = device.attach(pid)
+    for attempt in range(3):
+        try:
+            session = device.attach(pid)
+            break
+        except frida.TimedOutError:  # the app was still starting: Frida could not sync with its agent yet
+            if spawned or attempt == 2:
+                raise
+            time.sleep(2.0)
     script = session.create_script(combined_script(probes, bridge))
     script.on("message", message_handler(emit))
     script.load()

@@ -21,6 +21,7 @@ import os, threading, time
 __version__ = "16.5.1"
 MODE = os.environ.get("STUB_FRIDA_MODE", "")
 class NotSupportedError(Exception): pass
+class TimedOutError(Exception): pass
 class _Script:
     def __init__(self, s): self.s, self.handlers = s, []
     def on(self, sig, fn): self.handlers.append(fn)
@@ -145,7 +146,7 @@ class WorkerProcessTests(_Base):
         attached = Path(self.tmp.name) / "attached"
         os.environ["STUB_FRIDA_ATTACHED"] = str(attached)
         self.addCleanup(os.environ.pop, "STUB_FRIDA_ATTACHED", None)
-        pids = iter([None, None, 4321])
+        pids = iter([None, None, 4321, 4321])
         with patch.object(android.time, "sleep"):
             run = android.frida_run("127.0.0.1:40001", "com.example", [_probe()], self.events.append, self._on_end,
                                     None, self.cleanup, python=self.python, spawn=False, find_pid=lambda: next(pids))

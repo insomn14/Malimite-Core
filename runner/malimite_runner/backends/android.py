@@ -961,10 +961,18 @@ def wait_for_pid(package: str, find_pid: Callable[[], int | None], emit: Callabl
     while True:
         pid = find_pid()
         if pid:
-            return pid
+            # pidof sees the process the moment zygote forks it; attaching before the app has initialised timed
+            # out ("timed out trying to sync up with agent") on an Android 16 phone. Let it settle, then re-check.
+            time.sleep(ATTACH_SETTLE)
+            if find_pid() == pid:
+                return pid
+            continue
         if time.monotonic() > end:
             raise RuntimeError(f"{package} was not opened within {int(wait)} s to attach to it")
         time.sleep(1.0)
+
+
+ATTACH_SETTLE = 2.0
 
 
 def parse_pidof(out: str) -> int | None:
