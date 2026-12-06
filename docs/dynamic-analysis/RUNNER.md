@@ -25,8 +25,16 @@ An entry counts only when `<entry>/bin/python -I -c "import frida"` reports the 
 runner process). For each session the runner reads the version of the frida-server it will use, picks the client of
 that version, and runs `runner/malimite_runner/frida_worker.py` with it (`python -I`, so only the venv's packages are
 seen). The worker does the spawn or attach, loads the probes (it checks their hashes again) and relays events as JSON
-lines; its stderr goes to the runner log. On stop the runner asks it to detach, waits 4 s, then terminates it by its
-own pid.
+lines; its stderr goes to the runner log. On stop the runner asks it to detach; the worker gives unload + detach 2 s
+(unloading the Java hooks from a live, attached app can block) and exits, and the runner terminates it by its own pid
+if it has not exited after 3 s. The run's cleanup (forward and port guard, or the bridge tunnel and `force_stop`) and
+the traffic teardown run at the same time, so a stop ends within the session manager's 8 s.
+
+A stop while the session is still `preparing` (the consent prompt, the install, or waiting for the app in attach mode)
+does not wait for that step: the wait for the app and for the worker are cancelled, a step that cannot be interrupted
+is left to finish on its own (a run it starts anyway is stopped), the capture is torn down, and the session ends
+`aborted` with `stopped before the probes were loaded`. Each command from the web runs as its own task, so the stop
+is read while a start is still waiting.
 
 - `MALIMITE_FRIDA_MATCH=exact` (default) needs the exact version. `major` uses the newest pool client with the same
   major version when there is no exact one (the `runner.frida_client` event then says `match: "major"`).
@@ -209,7 +217,9 @@ than `token+iptables` says so in its `runner.launch` event.
 **Attach on Android 15+.** Spawning makes frida-server inject into zygote and system_server; on a Xiaomi with Android
 16 (HyperOS, KernelSU, arm64) system_server crashed during a session. With `MALIMITE_FRIDA_SPAWN=auto` (default) the
 runner attaches on SDK 35 and later: the session shows a `runner.launch` event (`state: attaching`, then `waiting`)
-asking you to open the app on the phone, and the probes attach once it runs, so its start-up is not observed. A
+asking you to open the app on the phone, and the probes attach once it runs, so its start-up is not observed. When the
+probes are loaded the runner sends `runner.launch` with `state: attached` ("Probes are active: exercise the app now");
+the live console shows a banner until then, since anything done in the app before it is missed. A
 frida-server the runner starts for attach mode also gets `-C` (no crash reporter integration in system_server) and
 `-P` (no preload into zygote) when it offers them. `MALIMITE_FRIDA_SPAWN=always` restores spawning.
 

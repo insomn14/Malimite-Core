@@ -65,12 +65,17 @@ class RunnerClient:
             sender = asyncio.create_task(self._sender(ws, out))
             beat = asyncio.create_task(self._heartbeat(ws))
             poll = asyncio.create_task(self._poll_devices(manager, devices, enqueue))
+            commands: set[asyncio.Task] = set()
             try:
                 async for raw in ws:
                     msg = json.loads(raw)
                     kind = msg.get("type")
                     if kind == "command":
-                        await manager.handle_command(msg)
+                        # A start can wait minutes (consent, install, the app being opened): run each command as its
+                        # own task, so a stop (and acks) arriving meanwhile are read and acted on at once.
+                        task = asyncio.create_task(manager.handle_command(msg))
+                        commands.add(task)
+                        task.add_done_callback(commands.discard)
                     elif kind == "ack":
                         manager.ack(str(msg.get("session_id")), int(msg.get("seq")))
             finally:

@@ -1,4 +1,5 @@
 """The real frida_worker.py, run by frida_run() in a real venv (python -I) with a stub `frida`; and the client pool."""
+import asyncio
 import fcntl
 import hashlib
 import json
@@ -48,6 +49,7 @@ class _Device:
         if MODE == "fail": raise RuntimeError("unable to connect to remote frida-server")
         return 42
     def attach(self, pid):
+        if MODE == "attach-hang": time.sleep(60)
         if os.environ.get("STUB_FRIDA_ATTACHED"): open(os.environ["STUB_FRIDA_ATTACHED"], "w").write(str(pid))
         return _Session()
     def enumerate_applications(self): raise RuntimeError("enumerate_applications must not be used in attach mode")
@@ -152,9 +154,56 @@ class WorkerProcessTests(_Base):
                                     None, self.cleanup, python=self.python, spawn=False, find_pid=lambda: next(pids))
         self.assertEqual(attached.read_text(), "4321")
         self.assertFalse(self.resumed.exists())  # attached, not spawned: nothing to resume
-        waiting = [e for e in self.events if e["kind"] == "runner.launch" and e["data"]["state"] == "waiting"]
-        self.assertEqual(len(waiting), 1)
+        states = [e["data"]["state"] for e in self.events if e["kind"] == "runner.launch"]
+        self.assertEqual(states, ["attaching", "waiting", "attached"])  # attached: only once the probes are loaded
+        attached_ev = [e for e in self.events if e["kind"] == "runner.launch"][-1]
+        self.assertEqual(attached_ev["data"]["pid"], 4321)
+        self.assertEqual(attached_ev["data"]["notes"], ["Probes are active: exercise the app now."])
         run.stop()
+
+    def test_spawn_mode_sends_no_attached_event(self):
+        run = self._run()
+        self.assertEqual([e for e in self.events if e["kind"] == "runner.launch"], [])
+        run.stop()
+
+    def test_a_stop_while_waiting_for_the_app_cancels_the_wait(self):
+        cancel = threading.Event()
+        threading.Timer(0.3, cancel.set).start()
+        t = time.monotonic()
+        with self.assertRaises(android.Cancelled):
+            android.wait_for_pid("com.example", lambda: None, self.events.append, wait=60, cancel=cancel)
+        self.assertLess(time.monotonic() - t, 1.5)
+
+    def test_a_stop_while_the_attach_hangs_kills_the_worker(self):
+        os.environ["STUB_FRIDA_MODE"] = "attach-hang"
+        cancel = threading.Event()
+        threading.Timer(0.5, cancel.set).start()
+        procs = []
+        real = android.subprocess.Popen
+        def popen(*a, **kw):
+            procs.append(real(*a, **kw))
+            return procs[-1]
+        t = time.monotonic()
+        with patch.object(android.subprocess, "Popen", popen), patch.object(android, "ATTACH_SETTLE", 0), \
+                self.assertRaises(android.Cancelled):
+            android.frida_run("127.0.0.1:40001", "com.example", [_probe()], self.events.append, self._on_end,
+                              None, self.cleanup, python=self.python, spawn=False, find_pid=lambda: 4321,
+                              cancel=cancel)
+        self.assertLess(time.monotonic() - t, 2.5)
+        self.assertIsNotNone(procs[0].poll())  # the worker stuck in attach is gone
+        self.assertEqual(self.ended, [])  # a start that never finished is reported by the exception only
+
+    def test_a_hung_unload_ends_the_worker_by_itself_within_the_detach_wait(self):
+        # Unloading the probes from a live, attached app can block (reverting Java hooks). The worker gives
+        # unload + detach DETACH_WAIT, then exits on its own: the runner neither waits STOP_WAIT nor terminates it.
+        os.environ["STUB_FRIDA_MODE"] = "hang"
+        run = self._run()
+        t = time.monotonic()
+        run.stop()
+        took = time.monotonic() - t
+        self.assertLess(took, android.STOP_WAIT)
+        self.assertEqual(run._proc.poll(), 0)  # exited by itself, not by SIGTERM
+        self.assertEqual(self.ended, [None])
 
     def test_attach_mode_gives_up_when_the_app_is_never_opened(self):
         with self.assertRaisesRegex(RuntimeError, "was not opened within"):
@@ -188,6 +237,40 @@ class WorkerProcessTests(_Base):
             with self.assertRaisesRegex(RuntimeError, "does not match its pinned hash"):
                 android.frida_run("a", "b", [bad], print, print, None, print, python=self.python)
         popen.assert_not_called()
+
+
+class AttachStopTimingTests(_Base, unittest.IsolatedAsyncioTestCase):
+    """A whole stop through the session manager, with the real worker stuck in unload (attach mode) and the device
+    side as slow as over the agent bridge: the run's cleanup (tunnel close, force_stop) and the traffic teardown
+    (redirect, CA, SOCKS target) take seconds each. Before the fix this was STOP_WAIT 4 s + cleanup in the 8 s
+    join, then the teardown after it: about 10 s, with the 'took longer than 8.0s' warning."""
+    CLEANUP_S = 3.0
+    TEARDOWN_S = 3.0
+
+    async def test_attach_mode_stop_finishes_within_the_stop_timeout(self):
+        from malimite_runner.backends.fake import FakeBackend
+        from malimite_runner.config import Config
+        from malimite_runner.session_manager import STOP_TIMEOUT_S, SessionManager, _Session
+        os.environ["STUB_FRIDA_MODE"] = "hang"
+        self.addCleanup(os.environ.pop, "STUB_FRIDA_MODE", None)
+        backend = FakeBackend(Path(__file__).parent / "fixtures" / "sample-events.jsonl")
+        backend.teardown_traffic = lambda serial: time.sleep(self.TEARDOWN_S) or []
+        out = []
+        mgr = SessionManager(backend, Config(web_url="http://127.0.0.1:1", token="t", workdir=Path(self.tmp.name)),
+                             out.append, asyncio.get_running_loop())
+        with patch.object(android, "ATTACH_SETTLE", 0):
+            run = android.frida_run("127.0.0.1:40001", "com.example", [_probe()], lambda e: None, lambda r: None,
+                                    None, lambda: time.sleep(self.CLEANUP_S), python=self.python, spawn=False,
+                                    find_pid=lambda: 4321)
+        mgr._sessions["s1"] = _Session(session_id="s1", state="running", handle=run, traffic_serial="agent:a1")
+        t = time.monotonic()
+        with self.assertNoLogs("malimite_runner", "WARNING"):
+            await asyncio.to_thread(mgr.stop, "s1")
+        took = time.monotonic() - t
+        print(f"\nattach-mode stop took {took:.2f} s (STOP_TIMEOUT_S {STOP_TIMEOUT_S})", file=sys.stderr)
+        self.assertLess(took, STOP_TIMEOUT_S)
+        self.assertEqual([m["state"] for m in out if m.get("type") == "session_state"], ["stopping", "done"])
+        self.assertIsNotNone(run._proc.poll())
 
 
 class PoolTests(_Base):

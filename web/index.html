@@ -1459,6 +1459,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
 .dyn-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
 .dyn-icpt{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;letter-spacing:.02em;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff}
+.dyn-attach{display:flex;align-items:center;gap:.6rem;margin:0 0 .75rem;font-size:.9rem}
+.dyn-attach::before{content:"";flex:none;width:.6rem;height:.6rem;border-radius:50%;background:currentColor}
+.dyn-attach.is-active{background:#f0fdf4;color:#15803d;border:1px solid #86efac}
 .dyn-icpt::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
 .dyn-flow-detail-head{display:flex;gap:.75rem;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
 .dyn-flow-ev{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
@@ -4660,6 +4663,7 @@ function dynConsoleShell(id) {
         <span class="muted mono" id="dyn-sid"></span>
         <span id="dyn-chips" style="display:contents"></span>
       </div>
+      <div id="dyn-attach" class="alert dyn-attach" role="status" aria-live="polite" hidden></div>
       <div class="dyn-console-head">
         <h3 style="margin:0">Live console</h3>
         <span class="dyn-spacer"></span>
@@ -5482,6 +5486,7 @@ function dynSetState(state, error) {
   if (dynView.session?.mode === 'guided') dynRenderSide();
   dynRec(state);
   dynIntercept(state);
+  dynAttachBanner();
   document.getElementById('dyn-stack')?.classList.toggle('is-focus', active && !dynView.focusOff);
   for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active],
                            ['dyn-finalize', state === 'done' || state === 'error']]) {
@@ -5685,8 +5690,35 @@ function dynFridaEventText(d) {
   return `Frida client${v}: ${d?.state || 'unknown'}`;
 }
 
+// Attach mode (runner.launch): the user opens the app, and Frida attaches after it runs. Until the runner says the
+// probes are loaded (state "attached"), whatever is done in the app is not observed, so say so plainly.
+function dynLaunchText(d) {
+  const pkg = d?.package || dynView.session?.package || 'the app';
+  if (d?.state === 'waiting') return `Open ${pkg} now, then wait for 'Probes active' before using it`;
+  if (d?.state === 'attached') return 'Probes active: exercise the app now';
+  if (d?.state === 'attaching') return `Attach mode: ${pkg} is attached once you open it`;
+  return `Launch: ${d?.state || 'unknown'}`;
+}
+
+function dynAttachBanner() {
+  const box = document.getElementById('dyn-attach');
+  if (!box) return;
+  const le = dynView.events.findLast(e => e.kind === 'runner.launch' && ['waiting', 'attached'].includes(e.data?.state));
+  const live = ['preparing', 'running', 'paused'].includes(dynView.state);
+  box.hidden = !le || !live;
+  if (box.hidden) return;
+  const pkg = le.data.package || dynView.session?.package || 'the app';
+  const waiting = le.data.state === 'waiting';
+  box.classList.toggle('alert-warn', waiting);
+  box.classList.toggle('is-active', !waiting);
+  box.innerHTML = waiting
+    ? `<span><strong>Open <span class="mono">${esc(pkg)}</span> on the phone now</strong>, then wait for <strong>Probes active</strong> before using it. Anything you do in the app before that is not observed.</span>`
+    : `<span><strong>Probes active:</strong> exercise the app now.</span>`;
+}
+
 function dynRenderEvents() {
   dynRenderSide();
+  dynAttachBanner();
   const fe = dynView.events.findLast(e => e.kind === 'runner.frida_client');
   const fchip = document.getElementById('dyn-frida');
   if (fchip) {
@@ -5711,7 +5743,7 @@ function dynRenderEvents() {
         <span class="mono">${esc(e.kind)}</span>
         <span class="muted mono">${esc(e.probe_id || e.source)}</span>
         ${e.severity_hint ? sevBadge(e.severity_hint) : ''}
-        <span class="dyn-preview muted">${esc(e.kind === 'runner.frida_client' ? dynFridaEventText(e.data) : JSON.stringify(e.data).slice(0, 140))}</span>
+        <span class="dyn-preview muted">${esc(e.kind === 'runner.frida_client' ? dynFridaEventText(e.data) : e.kind === 'runner.launch' ? dynLaunchText(e.data) : JSON.stringify(e.data).slice(0, 140))}</span>
       </div>
       <div class="dyn-detail">
         <pre class="dyn-pre">${esc(JSON.stringify(e.data, null, 2))}</pre>

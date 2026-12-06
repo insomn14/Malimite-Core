@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from ..events import InvalidEvent, validate_event
+from .android import ATTACHED_NOTE, Cancelled
 from .base import Backend, ProbeSpec, RunHandle
 
 
@@ -38,6 +39,10 @@ class FakeBackend(Backend):
         self.fail_traffic_teardown: list[str] = []
         self.uid: int | None = None            # what app_uid() reports
         self.connections: dict[int, int] = {}  # what proxy_connections() reports
+        # Seconds open_run "waits for the app to be opened", as in attach mode (None: spawn, no wait). Set from
+        # MALIMITE_FAKE_ATTACH_S, so the web UI's attach-mode messages and a stop while preparing can be checked by hand.
+        attach = os.environ.get("MALIMITE_FAKE_ATTACH_S")
+        self.attach_s: float | None = float(attach) if attach else None
 
     def list_devices(self) -> list[dict[str, Any]]:
         # Same fields as AndroidBackend.device_info(), with the values of the emulator profile in RUNNER.md.
@@ -58,7 +63,8 @@ class FakeBackend(Backend):
                 dict(base, serial="fake-no-server", label="Fake device (no frida-server)", frida_server="none",
                      frida_client="none", frida_match=False, frida_client_status="no_server")]
 
-    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None,
+                cancel: threading.Event | None = None) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
 
     def setup_traffic(self, serial, port, ca_pem, system_ca, package=None, socks_port=None):
@@ -87,7 +93,17 @@ class FakeBackend(Backend):
 
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
-                 on_end: Callable[[str | None], None]) -> RunHandle:
+                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
+        if self.attach_s is not None:
+            def launch(state: str, **data: Any) -> None:
+                emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                      "data": {"state": state, "package": package, **data}})
+            launch("attaching", spawn=False, notes=[f"Open {package} on the phone when asked (fake attach mode)."])
+            launch("waiting", timeout_s=int(self.attach_s), reason="attach mode",
+                   notes=[f"Open {package} on the phone now, then wait for 'Probes active' before using it."])
+            if (cancel or threading.Event()).wait(self.attach_s):
+                raise Cancelled(f"stopped before the probes were loaded into {package}")
+            launch("attached", pid=4242, notes=[ATTACHED_NOTE])
         return _FakeRun(self, emit, on_end)
 
 

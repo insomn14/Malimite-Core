@@ -59,7 +59,7 @@ added without breaking v1.
 | `log` | `log.leak` |
 | `biometric` | `biometric.prompt` |
 | `runtime` | `runtime.error` |
-| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts), `runner.launch` (`data`: `state` = `attaching` or `spawning` (sent in attach mode: Android 15+ or `MALIMITE_FRIDA_SPAWN=never`, or when the port guard is weaker than `token+iptables`; with `spawn`, `frida_guard`, `frida_guard_reason`, `notes`) or `waiting` (open the app now; `timeout_s`, `reason`, `notes`)) |
+| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts), `runner.launch` (`data`: `state` = `attaching` or `spawning` (sent in attach mode: Android 15+ or `MALIMITE_FRIDA_SPAWN=never`, or when the port guard is weaker than `token+iptables`; with `spawn`, `frida_guard`, `frida_guard_reason`, `notes`) or `waiting` (open the app now; `timeout_s`, `reason`, `notes`) or `attached` (attach mode: the probes are loaded and the app is observed from now on; `package`, `pid`, `notes`)) |
 
 Any other first segment is rejected.
 
@@ -149,6 +149,9 @@ transition not in the table is rejected by the web service, and the rejection is
 - `aborted` is set when the runner disconnects, and for every session that was active when the web
   service restarted. Events already stored are kept.
 - `stop` is idempotent. Stopping a finished session returns it unchanged.
+- A stop while `preparing` ends the session `aborted` with the error `stopped before the probes were loaded` (the
+  runner cancels the wait for the app and tears the capture down). If the runner has not ended a stopped session
+  after 30 s, a second stop ends it `aborted` on the web side (`the runner did not confirm the stop`).
 - `resume` on a running session is a no-op that returns 200.
 
 ### The `start` command
