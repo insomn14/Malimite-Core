@@ -145,7 +145,27 @@ public class MainActivity extends Activity {
 
     /** WebView must be driven from the main thread; the worker waits for each step and spaces the loads out. */
     private String webview() throws Exception {
-        onMain(this::openReceipt);
+        // A lambda on purpose: JADX keeps lambda bodies in synthetic methods, and the static scan must still find
+        // the WebView settings below (MASTG-TEST-0252, MASTG-TEST-0334) and report them under webview().
+        onMain(() -> {
+            WebSettings settings = web.getSettings();
+            settings.setJavaScriptEnabled(true);
+            settings.setAllowFileAccess(true);
+            web.addJavascriptInterface(new WalletBridge(), "WalletBridge");
+            web.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    Log.i(TAG, "webview page finished " + url);
+                }
+            });
+            // Offline receipt page written to private storage, then loaded through file:// (MASTG-TEST-0252).
+            File receipt = new File(getFilesDir(), "receipt.html");
+            try (FileOutputStream out = new FileOutputStream(receipt)) {
+                out.write("<h3>Receipt</h3><script>document.write(WalletBridge.balance())</script>"
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            web.loadUrl("file://" + receipt.getAbsolutePath());
+        });
         Thread.sleep(1500);
         onMain(() -> web.loadData("<p>Promo: <b>0% fees</b> this week</p>", "text/html", "UTF-8"));
         Thread.sleep(1500);
@@ -156,30 +176,6 @@ public class MainActivity extends Activity {
         Thread.sleep(3000);
         return "js on, bridge WalletBridge, loaded file://.../receipt.html, loadData, https://example.org/, "
                 + "http://example.com/wallet/help";
-    }
-
-    /**
-     * A named method, not a lambda: the static scan reads decompiled methods, and JADX keeps lambda bodies in
-     * synthetic methods the scan does not slice out.
-     */
-    private void openReceipt() throws Exception {
-        WebSettings settings = web.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setAllowFileAccess(true);
-        web.addJavascriptInterface(new WalletBridge(), "WalletBridge");
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                Log.i(TAG, "webview page finished " + url);
-            }
-        });
-        // Offline receipt page written to private storage, then loaded through file:// (MASTG-TEST-0252).
-        File receipt = new File(getFilesDir(), "receipt.html");
-        try (FileOutputStream out = new FileOutputStream(receipt)) {
-            out.write("<h3>Receipt</h3><script>document.write(WalletBridge.balance())</script>"
-                    .getBytes(StandardCharsets.UTF_8));
-        }
-        web.loadUrl("file://" + receipt.getAbsolutePath());
     }
 
     interface UiStep {
