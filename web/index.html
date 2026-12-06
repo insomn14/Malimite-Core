@@ -1548,12 +1548,14 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynr-table td{vertical-align:middle}
 .dynr-table td.t{white-space:normal;min-width:14rem}
 .dynr-table .sub{display:block;font-size:.72rem;color:#4b5563;margin-top:.15rem;white-space:normal}
-@media(max-width:1200px){.dynlc{grid-template-columns:240px minmax(0,1fr)}.dynlc>.dynlc-rules{grid-column:1/-1}}
-@media(max-width:760px){.dynlc,.dynr{grid-template-columns:minmax(0,1fr)}.dynr-dh .btn{margin-left:0}.dynlc-body{max-height:none}}
+.dyn-stack{container-type:inline-size}
+@container (max-width:1150px){.dynlc{grid-template-columns:240px minmax(0,1fr)}.dynlc>.dynlc-rules{grid-column:1/-1}}
+@container (max-width:720px){.dynlc,.dynr{grid-template-columns:minmax(0,1fr)}.dynlc>.dynlc-main{order:-1}.dynr-dh .btn{margin-left:0}.dynlc-body{max-height:none}}
 .dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
 .dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
 .dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
 .dyn-rec.is-paused{border-color:#92400e;color:#92400e;background:#fffbeb}
+.dyn-rec.is-ended{border-color:#4b5563;color:#374151;background:#f3f4f6}
 .dyn-icpt{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;letter-spacing:.02em;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff}
 .dyn-attach{display:flex;align-items:center;gap:.6rem;margin:0 0 .75rem;font-size:.9rem}
 .dyn-attach::before{content:"";flex:none;width:.6rem;height:.6rem;border-radius:50%;background:currentColor}
@@ -4466,7 +4468,7 @@ const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq:
                   scrollToConsole: false,  // a session picked from the table: bring its console into view
                   error: null, filter: '', ctl: null, probes: null,
                   src: 'all', only: false, follow: true, sel: null, evr: null, cnt: null, progAt: 0,   // the event list
-                  view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', flowHost: '', flowQ: '', flowTimer: null,
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
                   tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
@@ -5232,14 +5234,18 @@ function dynRec(state) {
   if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
   if (!chip) return;
   const live = state === 'running' || state === 'paused';
-  chip.hidden = !live;
-  if (!live) return;
+  // Once it has ended: STOPPED and how long it recorded (mockup 3g), for a session that got as far as running.
+  const ended = ['done', 'error', 'aborted'].includes(state) && !!dynView.session?.started_at;
+  chip.hidden = !live && !ended;
+  if (chip.hidden) return;
   chip.classList.toggle('is-paused', state === 'paused');
+  chip.classList.toggle('is-ended', ended);
   const start = (dynView.session?.started_at || Math.floor(Date.now() / 1000)) * 1000;
+  const end = ended ? (dynView.session.finished_at || dynView.endedAt || (dynView.endedAt = Math.floor(Date.now() / 1000))) * 1000 : 0;
   const tick = () => {
-    const s = Math.max(0, Math.floor((Date.now() - start) / 1000));
+    const s = Math.max(0, Math.floor(((end || Date.now()) - start) / 1000));
     const hms = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, '0')).join(':');
-    chip.textContent = `${state === 'paused' ? 'PAUSED' : 'RECORDING'} ${hms}`;
+    chip.textContent = `${ended ? 'STOPPED' : state === 'paused' ? 'PAUSED' : 'RECORDING'} ${hms}`;
   };
   tick();
   if (state === 'running') dynView.recTimer = setInterval(tick, 1000);
@@ -5252,8 +5258,11 @@ function dynIntercept(state) {
   if (!chip) return;
   const live = state === 'running' || state === 'paused';
   const on = live && !!dynView.session?.capture_traffic;
-  chip.hidden = !on;
-  if (on) chip.innerHTML = `${ico('eye')} INTERCEPTING HTTPS${state === 'paused' ? ' · PAUSED' : ' · runner proxy'}`;
+  const reverted = ['done', 'error', 'aborted'].includes(state) && !!dynView.session?.capture_traffic;
+  chip.hidden = !on && !reverted;
+  chip.classList.toggle('is-solid', on);
+  if (!chip.hidden) chip.innerHTML = on ? `${ico('eye')} INTERCEPTING HTTPS${state === 'paused' ? ' · PAUSED' : ' · runner proxy'}`
+    : `${ico('eyeOff')} NOT INTERCEPTING · proxy reverted`;
 }
 
 // Provisional verdicts (GET .../provisional): what finalize would decide from the events so far, never stored.
@@ -5545,7 +5554,7 @@ async function dynStart(id, scopeNote = '') {
     // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
     // A session started from here counts as having run here even when it fails before the console is drawn (a missing
     // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
-    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all',
+    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
       wasLive: true, focusOff: false});
     goTab(id, 'dynamic');
   } catch (e) {
@@ -5555,7 +5564,7 @@ async function dynStart(id, scopeNote = '') {
 
 function dynOpen(id, sid) {
   abortDynamicStream();
-  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all',
+  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
     wasLive: false, focusOff: false, scrollToConsole: true});
   goTab(id, 'dynamic');
 }
@@ -6149,7 +6158,8 @@ function dynRenderFlows(id) {
   const q = dynView.flowQ.trim().toLowerCase();
   const rows = dynView.flows.filter(f => !q || `${f.method} ${f.host} ${f.path}`.toLowerCase().includes(q));
   if (!rows.length) {
-    box.innerHTML = `<div class="muted" style="padding:.75rem">${dynView.flows.length ? 'No requests match this filter.' : 'No traffic yet. Turn on "Capture HTTP(S) traffic" when starting a session, then use the app.'}</div>`;
+    box.innerHTML = `<div class="muted" style="padding:.75rem">${dynView.flows.length ? 'No requests match this filter.'
+      : dynView.session?.capture_traffic ? 'No traffic yet. Use the app on the device.' : 'This session does not capture traffic. Turn on "Capture HTTP(S) traffic" when starting a session.'}</div>`;
     return;
   }
   const kb = n => n == null ? '' : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
