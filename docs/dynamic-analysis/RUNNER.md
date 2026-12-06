@@ -213,6 +213,13 @@ asking you to open the app on the phone, and the probes attach once it runs, so 
 frida-server the runner starts for attach mode also gets `-C` (no crash reporter integration in system_server) and
 `-P` (no preload into zygote) when it offers them. `MALIMITE_FRIDA_SPAWN=always` restores spawning.
 
+In attach mode Frida touches the app alone: the runner finds its pid without Frida (`adb shell pidof`, or the agent's
+`app_pid` over the bridge) and the worker attaches to that pid. Frida's application list (`enumerate_applications`)
+injects an agent into system_server; on the same Xiaomi, after that frida-server was later stopped with `kill -9`,
+system_server crashed in a leftover Frida hook (SIGSEGV in `OomAdjuster.setAppAndChildProcessGroup`) when the next
+session reinstalled the app. Malimite Agent 0.3.0 also stops frida-server with SIGTERM first (it then unloads its
+agents) and keeps a server it started instead of restarting it for every session.
+
 ## Known limits (D1)
 
 - The device must be rooted, as above. Root detection inside the app is observed, not bypassed.

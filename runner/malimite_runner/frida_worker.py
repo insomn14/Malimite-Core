@@ -104,9 +104,13 @@ def start(frida, req: dict, emit):
     manager = frida.get_device_manager()
     device = manager.add_remote_device(str(req["address"]), token=str(token)) if token else \
         manager.add_remote_device(str(req["address"]))
-    if req.get("spawn") is False:
-        # Android 15+ (MALIMITE_FRIDA_SPAWN): spawning injects into zygote and system_server, which crashed
-        # system_server on an Android 16 phone. The user opens the app; Frida attaches to it alone.
+    if isinstance(req.get("pid"), int) and req["pid"] > 0:
+        # Attach mode: the runner found the pid without Frida (pidof). Frida's enumerate_applications injects an
+        # agent into system_server, and a frida-server stopped later left its hooks there: system_server crashed
+        # (SIGSEGV in OomAdjuster) on an Android 16 phone. So in attach mode Frida touches the app alone.
+        pid, spawned = req["pid"], False
+    elif req.get("spawn") is False:
+        # An older runner without a pid finder.
         pid, spawned = wait_for_app(device, package, emit, "attach mode", note=f"Open {package} on the phone now."), \
             False
     else:

@@ -41,6 +41,7 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 | `frida_stop` | none | `{}` | |
 | `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session, but like every command except `status` it is refused while sessions are switched off on the phone (the bridge is only connected while they are on). At most one prompt per 60 s is shown; a later one answers `{throttled: true}`. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
 | `app_uid` | `package` | `uid` | PackageManager, no root. |
+| `app_pid` | `session_id`, `package` | `pid` or null | `su -c pidof`. The runner waits for the app with it in attach mode, instead of Frida's application list, which injects into system_server. Agent 0.3.0 and later. |
 | `force_stop` | `package` | `{}` | `su -c am force-stop`. |
 | `tcp_open` | `stream` (uint32), `port` | `{}` | Connects to `127.0.0.1:port` on the phone. **Only the frida-server port the agent itself runs is allowed**; any other port: `ok: false`. |
 | `tcp_close` | `stream` | `{}` | Either side may send it (as a `cmd` from web, or as `{"type": "tcp_close", "stream": n}` from the agent when the phone side closes). |

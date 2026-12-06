@@ -35,6 +35,7 @@ _FAILED = {"consent": "The session was not allowed on the phone",
            "frida_start": "Malimite Agent could not start frida-server",
            "force_stop": "Malimite Agent could not stop the app",
            "app_uid": "Malimite Agent could not read the app's uid",
+           "app_pid": "Malimite Agent could not read the app's pid (update Malimite Agent to 0.3.0 or later)",
            "redirect_start": "Malimite Agent could not redirect the app's traffic",
            "system_ca_install": "Malimite Agent could not install the proxy CA as a system CA"}
 
@@ -180,10 +181,16 @@ class AgentBridgeBackend(Backend):
         try:
             return frida_run(f"127.0.0.1:{local}", package, probes, emit, ended, self._java_bridge,
                              cleanup=lambda: self._teardown(serial), python=python, token=token, spawn=spawn,
-                             guard=frida_guard(frida))
+                             guard=frida_guard(frida), find_pid=lambda: self._app_pid(serial, session_id, package))
         except Exception:
             self._teardown(serial)
             raise
+
+    def _app_pid(self, serial: str, session_id: str, package: str) -> int | None:
+        """The app's pid from the agent (su pidof), or None while it is not running. An agent without app_pid
+        (before 0.3.0) refuses it: the session then fails with that error rather than injecting into system_server."""
+        pid = self._cmd(serial, "app_pid", {"session_id": session_id, "package": package}).get("pid")
+        return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
 
     def _close_tunnel(self, serial: str) -> None:
         with self._lock:

@@ -560,7 +560,7 @@ class CmdIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # install and tcp_* are not here: the web builds the install URL itself and owns the stream ids.
-    op: Literal["status", "consent", "frida_start", "frida_stop", "frida_prompt", "app_uid", "force_stop",
+    op: Literal["status", "consent", "frida_start", "frida_stop", "frida_prompt", "app_uid", "app_pid", "force_stop",
                 "redirect_start", "redirect_stop", "system_ca_install", "system_ca_remove"]
     args: dict[str, Any] = Field(default_factory=dict)
     timeout_s: float = Field(default=30, gt=0, le=180)
