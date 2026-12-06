@@ -11,13 +11,13 @@ class _Recorder(AndroidBackend):
         super().__init__(**kw)
         self.calls: list[str] = []
 
-    def _run(self, *args, timeout=60.0):
+    def _run(self, *args, timeout=60.0, input=None):
         self.calls.append(" ".join(str(a) for a in args))
         if "pm" in args:
             return 0, "package:/data/app/x/base.apk"
         return 0, "Success"
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         self.calls.append(" ".join(str(a) for a in (serial,) + args))
         if "pm" in args:
             return 0, "package:/data/app/x/base.apk"

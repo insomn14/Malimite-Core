@@ -83,6 +83,7 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_FRIDA_MATCH` | no | `exact` (default) or `major`. |
 | `MALIMITE_FRIDA_AUTO_INSTALL` | no | `1` (default): install a missing client from PyPI. `0`: never. |
 | `MALIMITE_FRIDA_SERVER_PORT` | no | Managed mode: device port the managed frida-server listens on. Default 27042; set another port when a frida-server someone else runs already holds 27042. The binary is then pushed as `malimite-frida-server-<port>`, so a `malimite-frida-server` Malimite Agent started is neither replaced nor killed. |
+| `MALIMITE_FRIDA_SPAWN` | no | `auto` (default): attach on Android 15+ (SDK 35), spawn below. `never`: always attach. `always`: always spawn. See [frida-server port guard and attach mode](#frida-server-port-guard-and-attach-mode). |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
 ### Java bridge (Frida 17)
@@ -179,8 +180,38 @@ emulator profile above, so the page can be tried without a device.
    in the Frida worker, spawns the app, attaches, loads one combined script, and resumes the app.
 4. Streams numbered events to the web service and keeps each one until it is acked, so a dropped
    connection does not lose events.
-5. On stop, unloads the script, detaches, and removes the forward. The app keeps running. The
+5. On stop, unloads the script, detaches, and removes the forward and the port guard. The app keeps running. The
    APK file is deleted.
+
+## frida-server port guard and attach mode
+
+frida-server listens on `127.0.0.1:<port>` on the device and runs as root, so without protection any app on the
+device can connect to it and instrument any process. Two layers:
+
+- **Token.** A frida-server the runner starts (managed mode, or Malimite Agent's binary copied over adb) gets a new
+  random `--token` per start, when its `--help` offers that option (official 16.x and 17.x do; a fork that does not
+  starts without one). The token is fed to the device shell on stdin, so it is on no command line of the runner host
+  (`ps` on a shared machine), of adb or of su (Magisk logs su commands). frida-server's own argv holds it, but that
+  process is root's and `/proc` is mounted `hidepid=2` (Android 7+), so apps cannot read it; only root and the
+  `readproc` group (shell, i.e. adb) can. It stays in the runner's memory and the Frida worker's stdin. A running copy
+  this runner process did not start (its token is unknown) is replaced.
+- **iptables owner guard.** While a session runs, a filter `OUTPUT` chain `MALIMITE_FRIDA_ADB` resets TCP to the
+  frida-server port over `lo` (127.0.0.1, ::1 and the device's own addresses; IPv6 best effort) unless the socket's
+  owner is root (0), shell (2000: `adb forward` goes through adbd) or Malimite Agent's uid. This also protects a
+  frida-server the operator started (external mode, or one Malimite does not manage), which has no token. It needs
+  root; it is removed when the run ends, is stopped or fails to start, and on runner start (reconcile) for a chain an
+  earlier runner left behind. Malimite Agent's own chain is `MALIMITE_FRIDA`; neither removes the other.
+
+Preflight reports the result as `frida_guard` (`token+iptables`, `token`, `iptables`, `none`) and
+`frida_guard_reason`: before a session what one would get, afterwards what the last one got. A session with less
+than `token+iptables` says so in its `runner.launch` event.
+
+**Attach on Android 15+.** Spawning makes frida-server inject into zygote and system_server; on a Xiaomi with Android
+16 (HyperOS, KernelSU, arm64) system_server crashed during a session. With `MALIMITE_FRIDA_SPAWN=auto` (default) the
+runner attaches on SDK 35 and later: the session shows a `runner.launch` event (`state: attaching`, then `waiting`)
+asking you to open the app on the phone, and the probes attach once it runs, so its start-up is not observed. A
+frida-server the runner starts for attach mode also gets `-C` (no crash reporter integration in system_server) and
+`-P` (no preload into zygote) when it offers them. `MALIMITE_FRIDA_SPAWN=always` restores spawning.
 
 ## Known limits (D1)
 

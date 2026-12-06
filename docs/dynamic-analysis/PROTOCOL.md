@@ -59,7 +59,7 @@ added without breaking v1.
 | `log` | `log.leak` |
 | `biometric` | `biometric.prompt` |
 | `runtime` | `runtime.error` |
-| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts) |
+| `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts), `runner.launch` (`data`: `state` = `attaching` or `spawning` (sent in attach mode: Android 15+ or `MALIMITE_FRIDA_SPAWN=never`, or when the port guard is weaker than `token+iptables`; with `spawn`, `frida_guard`, `frida_guard_reason`, `notes`) or `waiting` (open the app now; `timeout_s`, `reason`, `notes`)) |
 
 Any other first segment is rejected.
 
@@ -119,6 +119,8 @@ of the wrong type.
 | `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |
 | `agent_modes` | string array or null | Capture modes the agent supports: `proxy`, `tunnel` (an agent before 0.2.0 reports only `proxy`) |
 | `agent_status_verified` | bool or null | `true` when the agent's status was read from its DUMP-protected status provider (or, for a bridge device, sent by the paired agent), `false` when it came from a logcat line (an agent without the provider; any app can write such a line), null without an agent |
+| `frida_guard` | string or null | What keeps other apps on the device off frida-server's port: `"token+iptables"`, `"token"`, `"iptables"` or `"none"` (RUNNER.md, frida-server port guard). adb: before a session what one would get, then the last session's; agent bridge: the last `frida_start` answer's, null before one |
+| `frida_guard_reason` | string or null | One line for the user explaining `frida_guard` (at most 300 characters kept) |
 
 #### Frida client pool
 

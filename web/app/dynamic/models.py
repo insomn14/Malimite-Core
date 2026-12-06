@@ -421,6 +421,9 @@ class DeviceOut(BaseModel):
     agent_version: str | None = None        # Malimite Agent installed on the device, or None
     agent_modes: list[str] | None = None    # capture modes it supports: proxy, tunnel
     agent_status_verified: bool | None = None  # False: read from logcat (an agent without the status provider)
+    # What keeps other apps on the device off frida-server's port (PROTOCOL.md section 4).
+    frida_guard: Literal["token+iptables", "token", "iptables", "none"] | None = None
+    frida_guard_reason: str | None = None
 
 
 class ProbeOut(BaseModel):

@@ -37,7 +37,7 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 | `status` | none | `status` | |
 | `consent` | `session_id`, `package`, `summary` (string, ≤ 500 chars), `timeout_s` (≤ 120) | `{}` | Shows a full-screen prompt on the phone: Allow / Deny. Deny or timeout: `ok: false`, `error` says which. Every session asks. |
 | `install` | `url` (absolute, same origin as the server), `sha256`, `package`, `size` | `version_name` | Downloads with the agent's Bearer token, checks size and SHA-256, installs with `su -c pm install -r -t`. No root: `ok: false`, "Root is not granted to Malimite Agent". |
-| `frida_start` | none | `port`, `version` | Starts the agent's own frida-server (downloaded or bundled) on its configured port. Already listening: ok. |
+| `frida_start` | none | `port`, `version`, `token`, `guard`, `guard_reason` | (Re)starts the agent's own frida-server (downloaded or bundled) on its configured port with a new random `--token` (null: a fork without the option, or a frida-server that is not the agent's holds the port and is kept), and adds the port guard: iptables chain `MALIMITE_FRIDA` lets only root, shell and the agent's uid (the relay) connect to the port. `guard`: `token+iptables` / `token` / `iptables` / `none`. The token travels only in this answer, over the authenticated WebSocket, to the runner; it is never logged or in the status. The guard is removed by `frida_stop`, `force_stop`, a bridge drop and the service's start. An agent that answers no `guard` is reported `none`. |
 | `frida_stop` | none | `{}` | |
 | `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session, but like every command except `status` it is refused while sessions are switched off on the phone (the bridge is only connected while they are on). At most one prompt per 60 s is shown; a later one answers `{throttled: true}`. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
 | `app_uid` | `package` | `uid` | PackageManager, no root. |
@@ -102,7 +102,8 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
   `frida_start`.
 - `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
   `runner.frida_client` event says which) → `tunnels` to the agent's frida port → the Frida worker connects to
-  `127.0.0.1:<local>` and does spawn/attach/script exactly as for `AndroidBackend.open_run` (shared code, not a copy).
+  `127.0.0.1:<local>` with `frida_start`'s token and does spawn/attach/script exactly as for `AndroidBackend.open_run`
+  (shared code, not a copy; attach on Android 15+ by `MALIMITE_FRIDA_SPAWN`, from the listing's `sdk`).
   No frida-server: the session fails with "This device has no frida-server. Install one in Malimite Agent › Frida
   server." A `frida` module in the runner's own Python, if any, is not used.
 - `setup_traffic` / `teardown_traffic`: section 7.
@@ -112,6 +113,8 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 
 - The phone owner decides: sessions are off with one switch, and each session needs a tap on the phone.
 - The relay reaches only the agent's frida-server port, never other localhost services on the phone.
+- frida-server runs as root on 127.0.0.1, which every app on the phone can reach: it runs with a per-start token, and
+  during a session an iptables owner guard lets only root, adb and the agent connect (section 1, `frida_start`).
 - Tunnel listeners bind to 127.0.0.1 on the server; bridge calls need the bridge runner's token.
 - The APK URL is one-time, agent-bound and short-lived; the agent verifies size and SHA-256 before installing.
 - Root actions (install, frida, force-stop) use su and fail clearly without it.

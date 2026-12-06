@@ -5144,6 +5144,14 @@ async function dynFridaPrompt(btn, agentId) {
   }
 }
 
+// What keeps other apps on the device off frida-server's port; '' when the runner does not say.
+function dyngFridaGuard(d) {
+  const label = {'token+iptables': 'Port guarded: token + iptables', token: 'Port guarded: token only',
+    iptables: 'Port guarded: iptables only', none: 'Port open to every app on the device'}[d.frida_guard];
+  if (!label) return '';
+  return `<div class="${d.frida_guard === 'none' ? 'dyng-warn' : 'muted'}" style="font-size:.76rem;margin-top:.2rem" title="${escAttr(d.frida_guard_reason || '')}">${esc(label)}</div>`;
+}
+
 function dyngFridaCell(d, runners = [], agents = []) {
   const chip = DYN_FRIDA_CHIP[d.frida_client_status];
   if (chip) {
@@ -5292,7 +5300,7 @@ function dyngDevices(view, status) {
       <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
       <td class="mono">${dyngVal(d.abi)}</td>
       <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
-      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}</td>
+      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}${dyngFridaGuard(d)}</td>
       <td>${esc(d.runner_label || '')}</td>
       <td>${d.busy_session_id
         ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
