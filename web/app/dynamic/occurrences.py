@@ -17,6 +17,9 @@ MAX_EVENTS = 5
 _CLASS_ALIAS = re.compile(r"^(?:Abstract|Interface|Enum|Annotation)?C\d+([A-Za-z_$].*)$")
 _PKG_ALIAS = re.compile(r"^p\d+([A-Za-z_$].*)$")
 _METHOD_ALIAS = re.compile(r"^mo?\d+([A-Za-z_$].*)$")
+# The static scan reports a lambda body under the method that declares it (JadxIngest.foldLambdas), so a
+# lambda frame maps to that method: javac/D8 "lambda$run$2[$suffix]", Kotlin "run$lambda$0" / "run$lambda-0".
+_LAMBDA = re.compile(r"^(?:lambda\$(\w+?)\$\d+(?:\$.*)?|(\w+?)\$lambda[$-]?\d+.*)$")
 
 
 def _norm_class(fqcn: str) -> str:
@@ -27,7 +30,9 @@ def _norm_class(fqcn: str) -> str:
 
 
 def _norm_method(name: str) -> str:
-    return _METHOD_ALIAS.sub(r"\1", name)
+    name = _METHOD_ALIAS.sub(r"\1", name)
+    m = _LAMBDA.match(name)
+    return (m.group(1) or m.group(2)) if m else name
 
 
 def parse_frame(frame: str) -> tuple[str, str] | None:

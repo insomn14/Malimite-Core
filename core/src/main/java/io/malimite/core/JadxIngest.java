@@ -33,10 +33,13 @@ public final class JadxIngest {
      * Heuristic method start for JADX Java output.
      * Possessive modifier group ({@code *+}) and bounded param/throws spans avoid
      * catastrophic backtracking (StackOverflowError) on truncated/synthetic sources.
+     * JADX writes compiler-generated methods with modifier comments ({@code /* synthetic *}{@code /},
+     * {@code /* bridge *}{@code /}); they count as modifiers so lambda bodies are sliced too.
      */
     private static final Pattern METHOD_START = Pattern.compile(
             "(?m)^[ \\t]*"
-                    + "(?:(?:public|protected|private|static|final|native|synchronized|abstract|default|strictfp)[ \\t]++)*+"
+                    + "(?:(?:public|protected|private|static|final|native|synchronized|abstract|default|strictfp"
+                    + "|/\\*[ \\t]?+\\w{1,20}+[ \\t]?+\\*/)[ \\t]++)*+"
                     + "(?:<[^>\\n]{1,200}>[ \\t]+)?"
                     + "[\\w.<>\\[\\]?]+[ \\t]+"
                     + "([\\w$]+)\\s*\\([^;\\n]{0,2000}\\)\\s*(?:throws[^{\\n]{0,500})?\\{");
@@ -238,6 +241,8 @@ public final class JadxIngest {
             if ("if".equals(name) || "for".equals(name) || "while".equals(name)
                     || "switch".equals(name) || "catch".equals(name) || "synchronized".equals(name))
                 continue;
+            // A bridge only casts and forwards to the real method, which gets its own slice.
+            if (m.group().contains("/* bridge */")) continue;
             starts.add(new int[]{m.start(), m.end() - 1}); // index of '{'
             names.add(name);
         }
@@ -249,6 +254,45 @@ public final class JadxIngest {
             if (body.length() > MAX_FILE_CHARS / 2)
                 body = body.substring(0, MAX_FILE_CHARS / 2) + "\n/* truncated */\n";
             out.add(new MethodSlice(names.get(i), body));
+        }
+        return foldLambdas(out);
+    }
+
+    /**
+     * Synthetic lambda body methods: javac/D8 {@code lambda$onCreate$0[$suffix]} (JADX may prefix an alias, as in
+     * {@code m2lambda$onCreate$0$...}) and Kotlin {@code onCreate$lambda$0} / {@code onCreate$lambda-0}
+     * (JADX: {@code onCreate$lambda0}). Group 1 or 2 is the enclosing method.
+     */
+    private static final Pattern LAMBDA_NAME = Pattern.compile(
+            "^(?:mo?\\d+(?=[a-z]))?(?:lambda\\$(\\w+?)\\$\\d+(?:\\$.*)?|(\\w+?)\\$lambda[$-]?\\d+.*)$");
+
+    /** Enclosing method of a synthetic lambda body method, or null when {@code name} is not one. */
+    static String lambdaEnclosing(String name) {
+        Matcher m = LAMBDA_NAME.matcher(name);
+        if (!m.matches()) return null;
+        return m.group(1) != null ? m.group(1) : m.group(2);
+    }
+
+    /**
+     * Appends each lambda body to the slice of the method that declares the lambda, so a finding inside a lambda
+     * is reported at that method (where a reader looks, and the method {@code occurrences.py} maps a
+     * {@code lambda$X$N} stack frame to). A lambda without such a slice (constructor, static initializer) keeps
+     * a slice of its own.
+     */
+    private static List<MethodSlice> foldLambdas(List<MethodSlice> slices) {
+        Map<String, Integer> host = new HashMap<>();
+        List<MethodSlice> out = new ArrayList<>(slices.size());
+        for (MethodSlice s : slices) {
+            if (lambdaEnclosing(s.name()) != null) continue;
+            host.put(s.name(), out.size()); // last overload: the row a same-name insert keeps
+            out.add(s);
+        }
+        for (MethodSlice s : slices) {
+            String enclosing = lambdaEnclosing(s.name());
+            if (enclosing == null) continue;
+            Integer i = host.get(enclosing);
+            if (i == null) out.add(s);
+            else out.set(i, new MethodSlice(enclosing, out.get(i).body() + "\n" + s.body()));
         }
         return out;
     }
@@ -344,7 +388,7 @@ public final class JadxIngest {
         }
     }
 
-    private static void ingestResources(SqliteStore store, ApkExtractor.ExtractionResult extraction)
+    static void ingestResources(SqliteStore store, ApkExtractor.ExtractionResult extraction)
             throws IOException {
         if (extraction == null) return;
         if (extraction.nativeLibs() != null) {
@@ -359,25 +403,54 @@ public final class JadxIngest {
             }
         }
         if (extraction.resDir() != null) {
+            List<Path> files;
             try (var walk = Files.walk(extraction.resDir())) {
-                walk.filter(p -> {
+                // res/xml first: the 300-row cap must not crowd out the network security config on big apps
+                files = walk.filter(p -> {
                     String n = p.getFileName().toString().toLowerCase();
                     return n.endsWith(".xml") || n.endsWith(".json");
-                }).limit(300).forEach(p -> {
-                    try {
-                        String body = Files.readString(p, StandardCharsets.UTF_8);
-                        if (body.length() > 8_000) body = body.substring(0, 8_000);
-                        String rel = extraction.rootDir().relativize(p).toString();
-                        store.insertResourceString(rel, body, "res-xml");
-                        // Network security config snippets for RESOURCES rules
-                        if (rel.contains("network_security") || body.contains("network-security-config")
-                                || body.contains("pin-set") || body.contains("cleartextTrafficPermitted")) {
-                            ingestNscSnippets(store, body);
-                        }
-                    } catch (Exception ignored) {}
-                });
+                }).sorted(java.util.Comparator.comparing((Path p) -> !p.getParent().endsWith("xml"))
+                        .thenComparing(Path::toString)).toList();
+            }
+            int stored = 0;
+            for (Path p : files) {
+                String rel = extraction.rootDir().relativize(p).toString();
+                String body;
+                try {
+                    body = readResourceText(p);
+                } catch (Exception e) {
+                    log.warn("Resource {} unreadable, skipped: {}", rel, e.toString());
+                    continue;
+                }
+                if (body.length() > 8_000) body = body.substring(0, 8_000);
+                if (stored++ < 300) store.insertResourceString(rel, body, "res-xml");
+                // Network security config snippets for RESOURCES rules. Checked on every file: obfuscated
+                // apps flatten res/ (res/-1.xml), so neither the path nor the cap finds the NSC.
+                if (rel.contains("network_security") || body.contains("network-security-config")
+                        || body.contains("pin-set") || body.contains("cleartextTrafficPermitted")) {
+                    ingestNscSnippets(store, body);
+                }
             }
         }
+    }
+
+    /**
+     * Text of a res/ file. aapt2 compiles res/xml (and layouts, drawables, ...) to binary AXML, which is decoded
+     * the same way {@link AndroidManifestParser#parseManifestWithoutResources} decodes the manifest: apk-parser
+     * with an empty resource table ({@code @xml/...} references stay numeric; NSC attributes are literals).
+     */
+    static String readResourceText(Path p) throws IOException {
+        byte[] data = Files.readAllBytes(p);
+        if (data.length >= 4 && data[0] == 0x03 && data[1] == 0x00 && data[2] == 0x08 && data[3] == 0x00) {
+            var xml = new net.dongliu.apk.parser.parser.XmlTranslator();
+            var parser = new net.dongliu.apk.parser.parser.BinaryXmlParser(
+                    java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN),
+                    new net.dongliu.apk.parser.struct.resource.ResourceTable());
+            parser.setXmlStreamer(xml);
+            parser.parse();
+            return xml.getXml();
+        }
+        return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(data)).toString();
     }
 
     /** Flatten NSC XML into searchable ResourceStrings. */
