@@ -159,7 +159,7 @@ transition not in the table is rejected by the web service, and the rejection is
 ```json
 {"type":"command","op":"start","session_id":"...","serial":"emulator-5554",
  "package":"com.example.app","apk_path":"/api/v1/dynamic/apk/<token>","apk_sha256":"...",
- "bypass_confirmed":false,
+ "bypass_confirmed":false,"reinstall":false,
  "probes":[{"id":"android.crypto.cipher-trace","version":"1.0.0","sha256":"...","intrusiveness":"passive",
             "lib":"<helper source>","body":"<probe source>","params":{"max_events_per_sec":50}}]}
 ```
@@ -172,6 +172,10 @@ transition not in the table is rejected by the web service, and the rejection is
 - `bypass_confirmed` is `true` only when the session includes a probe whose `intrusiveness` is
   `bypass` and the reviewer confirmed it at the launcher. The runner refuses to load a `bypass`
   probe unless this is set, so a bypass needs both the launcher confirmation and the consent gate.
+- `reinstall` is `true` only when the reviewer switched on "Replace an install signed with another key" and
+  confirmed in the consent dialog that the app's data on the device is deleted (`consent.reinstall_confirmed`). The
+  runner then uninstalls `package` (and nothing else) before installing the APK: `adb uninstall` on the adb backend,
+  the bridge install endpoint's `reinstall` on the agent backend.
 - All probes of a session go into one Frida script. The helper appears once, and each probe body is
   wrapped in its own function with its own `Malimite`. Two separate Frida scripts in one Android
   process terminated the app during testing, so this rule is required, not a preference.
@@ -226,7 +230,7 @@ API key when the server has one, like every other `/api/v1` route.
 
 ## 7. Traffic capture (D2)
 
-Opt-in per session: `options: {capture_traffic, system_ca, traffic_mode}` on `POST /scans/{id}/dynamic/sessions`.
+Opt-in per session: `options: {capture_traffic, system_ca, traffic_mode, reinstall}` (`reinstall`: strict bool, see the start command) on `POST /scans/{id}/dynamic/sessions`.
 The start command then carries `"traffic": {"enabled": true, "system_ca": false}`, plus `"mode": "proxy" | "tunnel"`
 when the session chose one (only with capture on). Without `mode` the runner uses `MALIMITE_TRAFFIC_MODE`. `system_ca` is only sent when capture
 is on.

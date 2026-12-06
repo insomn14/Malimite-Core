@@ -182,7 +182,9 @@ emulator profile above, so the page can be tried without a device.
 1. Downloads the scan's APK from the web service and checks its SHA-256.
 2. Runs `adb root`, picks the frida-server for the device (see above), makes sure it runs on the device (pushes it to
    `/data/local/tmp/malimite-frida-server` and starts it on port 27042, replacing an old copy when
-   the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t`.
+   the SHA-256 differs), forwards a local port, and installs the APK with `adb install -r -t` (after
+   `adb uninstall <package>` when the start command has `reinstall`). An install refused with
+   `INSTALL_FAILED_UPDATE_INCOMPATIBLE` fails with what happened and what to do.
 3. Verifies every probe's pinned hash (and refuses a `bypass`-intrusiveness probe unless the start
    command's `bypass_confirmed` is set), picks (or installs) the Frida client of the frida-server's version, then,
    in the Frida worker, spawns the app, attaches, loads one combined script, and resumes the app.

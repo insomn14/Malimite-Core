@@ -37,6 +37,7 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 | `status` | none | `status` | |
 | `consent` | `session_id`, `package`, `summary` (string, ≤ 500 chars), `bypass` (ids of the session's probes with intrusiveness `bypass`, may be empty), `timeout_s` (≤ 120) | `{}` | Shows a full-screen prompt on the phone: Allow / Deny. Deny or timeout: `ok: false`, `error` says which. Every session asks. With a bypass probe the summary starts with a warning that certificate pinning is switched off, and agent 0.3.0+ also shows it as a warning block and in the prompt's notification. |
 | `install` | `url` (absolute, same origin as the server), `sha256`, `package`, `size` | `version_name` | Downloads with the agent's Bearer token, checks size and SHA-256, installs with `su -c pm install -r -t`. No root: `ok: false`, "Root is not granted to Malimite Agent". |
+| `uninstall` (**not in Malimite Agent yet**, see below) | `session_id`, `package` | `{}` | `su -c pm uninstall <package>`. Only for the package of the session allowed on the phone (add it to `SESSION_OPS`, and refuse a `package` other than the consented session's). A package that is not installed is success. The web sends it only from the install endpoint below, for a session started with `options.reinstall`. |
 | `frida_start` | none | `port`, `version`, `token`, `guard`, `guard_reason` | (Re)starts the agent's own frida-server (downloaded or bundled) on its configured port with a new random `--token` (null: a fork without the option, or a frida-server that is not the agent's holds the port and is kept), and adds the port guard: iptables chain `MALIMITE_FRIDA` lets only root, shell and the agent's uid (the relay) connect to the port. `guard`: `token+iptables` / `token` / `iptables` / `none`. The token travels only in this answer, over the authenticated WebSocket, to the runner; it is never logged or in the status. The guard is removed by `frida_stop`, `force_stop`, a bridge drop and the service's start. An agent that answers no `guard` is reported `none`. |
 | `frida_stop` | none | `{}` | |
 | `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session, but like every command except `status` it is refused while sessions are switched off on the phone (the bridge is only connected while they are on). At most one prompt per 60 s is shown; a later one answers `{throttled: true}`. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
@@ -59,7 +60,7 @@ these calls from the runner whose id it started as the bridge runner.
 |---|---|---|
 | `GET /api/v1/dynamic/bridge/agents` | | `[{agent_id, device: {model, android, sdk, abi, agent_version}, status, connected_at}]`, connected agents only |
 | `POST /api/v1/dynamic/bridge/agents/{agent_id}/cmd` | `{op, args, timeout_s}` | the agent's `result` (`ok`, `data`/`error`); 504 on timeout; 404 when the agent is not connected |
-| `POST /api/v1/dynamic/bridge/agents/{agent_id}/install` | `{apk_path, package, session_id}` | resolves `apk_path` (the path from the start command) to the scan's file, creates a one-time download URL valid for 10 minutes, sends `install`, returns the result |
+| `POST /api/v1/dynamic/bridge/agents/{agent_id}/install` | `{apk_path, package, session_id, reinstall?}` | resolves `apk_path` (the path from the start command) to the scan's file, creates a one-time download URL valid for 10 minutes, sends `install`, returns the result. With `reinstall: true` (403 unless the session was started with `options.reinstall`) it first sends `uninstall` for the session's package; when that fails the answer is `{ok: false, error: "uninstall before install: <agent error>"}` and nothing is installed |
 | `POST /api/v1/dynamic/bridge/agents/{agent_id}/tunnels` | `{port, session_id}` | `{local_port}`: a listener on `127.0.0.1` only; each accepted connection becomes a stream (`tcp_open`) |
 | `DELETE /api/v1/dynamic/bridge/agents/{agent_id}/tunnels/{local_port}` | | closes the listener and its streams |
 
@@ -105,8 +106,20 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
   android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
   `frida_server` = running version or `none`, `frida_client`, `frida_match` and `frida_client_status` for the
   version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`, `agent_status_verified: true`, since the paired agent sends it itself).
-- `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
-  `frida_start`.
+- `prepare(serial, apk, package)`: `consent` (summary: package, probes, server; with `reinstall` it also says the
+  app is uninstalled first and its data deleted) → `force_stop` → `install` (with `reinstall: true` when the start
+  command has it) → `frida_start`. An install refused with `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (the phone has the
+  package signed with another key) fails with what happened and what to do; an agent without `uninstall` ("Unknown
+  op: uninstall") fails with "This Malimite Agent cannot uninstall apps yet…".
+
+### Needed in Malimite Agent: `uninstall`
+
+"Replace an install signed with another key" (`options.reinstall`) needs a session command the agent does not have
+yet (BridgeService.kt has no `uninstall` op; until it does, such a session fails before anything is installed and
+asks the tester to uninstall the app by hand). The op: `"uninstall" -> { val pkg = packageArg(args); su("pm
+uninstall $pkg", "pm uninstall"); JSONObject() }`, listed in `SESSION_OPS` so `session_id` must be the last allowed
+session, and refused when `package` is not that session's package. "Unknown package" / not installed is not an
+error. The consent prompt already carries the warning in its summary.
 - `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
   `runner.frida_client` event says which) → `tunnels` to the agent's frida port → the Frida worker connects to
   `127.0.0.1:<local>` with `frida_start`'s token and does spawn/attach/script exactly as for `AndroidBackend.open_run`
