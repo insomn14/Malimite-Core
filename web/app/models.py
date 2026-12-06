@@ -34,7 +34,8 @@ class ScanDetail(ScanMeta):
     platform: Optional[str] = None
     is_swift: Optional[bool] = None
     is_universal: Optional[bool] = None
-    architectures: Optional[list[str]] = None
+    architectures: Optional[list[str]] = None   # Android: the ABIs of the APK's lib/<abi>/ native libraries
+    version_name: Optional[str] = None
     db_path: Optional[str] = None
     ipa_path: Optional[str] = None
     team_id: Optional[str] = None

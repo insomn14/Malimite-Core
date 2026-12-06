@@ -335,6 +335,7 @@ def get_scan_detail(scan_id: str) -> Optional[ScanDetail]:
         detail.is_swift = scan_json.get("isSwift")
         detail.is_universal = scan_json.get("isUniversal")
         detail.architectures = scan_json.get("architectures", [])
+        detail.version_name = scan_json.get("versionName") or None
         detail.db_path = scan_json.get("dbPath")
         detail.ipa_path = scan_json.get("ipaPath") or scan_json.get("packagePath")
         detail.team_id = scan_json.get("bundleTeamId")

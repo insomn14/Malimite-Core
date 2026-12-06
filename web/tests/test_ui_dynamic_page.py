@@ -207,14 +207,15 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_launcher_offers_manual_and_guided_mode_with_manual_first(self):
         modes = re.findall(r'<input type="radio" name="dyn-mode" value="([a-z]+)"( checked)?', self.launcher)
-        self.assertEqual(modes, [("manual", " checked"), ("guided", "")])
+        self.assertEqual(modes, [("manual", " checked"), ("guided", ""), ("auto", "")])
+        self.assertRegex(self.launcher, r'value="auto" disabled(="")?><span>Automated <span class="chip">Planned</span>')  # no backend yet
         plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.launcher, re.S).group(0)
         self.assertIn("<dt>Mode</dt><dd>Manual</dd>", plan)
 
     def test_launcher_offers_tunnel_capture_only_through_the_agent(self):
         tunnel = re.search(r'<input type="checkbox" id="dyn-tunnel"[^>]*>', self.launcher).group(0)
         self.assertIn("disabled", tunnel)  # the launcher fixture's device has no agent, and capture is off
-        self.assertIn("needs Malimite Agent on this device", self.launcher)
+        self.assertIn("Needs Malimite Agent on this device", self.launcher)
         self.assertIn("Without Malimite Agent this routes all traffic from the device", self.launcher)
 
     def test_verdicts_card_lists_each_rule_with_its_effective_verdict(self):
