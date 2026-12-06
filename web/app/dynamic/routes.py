@@ -109,8 +109,8 @@ async def dynamic_status() -> DynamicStatus:
         return DynamicStatus(enabled=False)
     return DynamicStatus(
         enabled=True,
-        runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True,
-                  "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
+        runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True, "version": c.version,
+                  "last_seen": c.last_seen, "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
         devices=_device_list())
 
 
@@ -133,8 +133,12 @@ async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
 @router.get("/runners")
 async def list_runners() -> list[dict[str, Any]]:
     _gate()
-    return [dict(r, connected=runners.get(r["runner_id"]) is not None, **_runner_frida(runners.get(r["runner_id"])))
-            for r in runners.list_runner_records()]
+    out = []
+    for r in runners.list_runner_records():
+        conn = runners.get(r["runner_id"])
+        out.append(dict(r, connected=conn is not None, version=conn.version if conn else None,
+                        last_seen=runners.last_seen(r["runner_id"]), **_runner_frida(conn)))
+    return out
 
 
 @router.get("/devices")

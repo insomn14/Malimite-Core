@@ -401,6 +401,8 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
             conn.frida_clients = [str(v)[:32] for v in clients if isinstance(v, str)][:64]
         if isinstance(msg.get("frida_auto_install"), bool):
             conn.frida_auto_install = msg["frida_auto_install"]
+        if isinstance(msg.get("version"), str):
+            conn.version = msg["version"][:32]
         reported = [str(s) for s in msg.get("active_sessions") or []]
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]
