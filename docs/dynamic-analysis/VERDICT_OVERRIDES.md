@@ -5,7 +5,9 @@ library the app never uses, or an INCONCLUSIVE rule was checked by hand. An **ov
 verdict for one rule of one scan, with a reason. It never changes triage (Status, severity overrides, AI Fix), and
 the session's own verdict is kept: both are shown.
 
-The **history** of a rule lists every finalized session's verdict for it and every override, newest first.
+The **history** of a rule lists every finalized session's verdict for it and every override, newest first. A network
+rule (DYN-NET-CLEARTEXT / -CREDS / -URLSECRET) has no session verdict; its history lists the finalized sessions whose
+traffic showed it instead (see "Network observations" below).
 
 ## Storage (dynamic.sqlite, schema v6)
 
@@ -117,10 +119,36 @@ overrides only.
  ]}
 ```
 
-`at` of a session entry is the session's `finished_at` (else `created_at`). A clear is an `override` entry with
+A network rule's history (`rule_id=NET-CLEARTEXT`, or `DYN-NET-CLEARTEXT`) has `network` entries instead of
+`session` ones:
+
+```json
+{"kind": "network", "at": 1796250000, "session_id": "ccd35af6...", "device_label": "Xiaomi 2410FPCC5G",
+ "mode": "manual", "flow_count": 3, "hosts": ["api.example.com"]}
+```
+
+`at` of a session or network entry is the session's `finished_at` (else `created_at`). A clear is an `override` entry with
 `verdict: null`. A `rule_id` that nothing decided returns `effective: null` and no entries (not 404). Without `rule_id`: `{"rules": [{rule_id,
 effective, override, sessions: <count>, last_session_verdict}]}` for every rule that has a session verdict or an
 override, for the scan's Dynamic tab.
+
+## Network observations (dynamic.sqlite, schema v8)
+
+Network findings come from the session's flows (`flows.analyze`), not from probe verdicts, so `dyn_verdicts` has no
+row for them. Finalize records, per session and network rule, how many flows showed it and to which hosts:
+
+```sql
+CREATE TABLE IF NOT EXISTS dyn_network_observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,       -- the base rule (NET-CLEARTEXT), never the DYN- id, like overrides and evidence
+  flow_count INTEGER NOT NULL, -- every flow that showed it (the finding's evidence list is capped at 20)
+  hosts_json TEXT NOT NULL     -- sorted JSON array of hosts
+);
+```
+
+Add-only: a store migrates on its next write (finalize, an override, a mark), and reads of an older store see no
+observations. Re-finalizing a session replaces its rows. Sessions finalized before v8 are not back-filled.
 
 ## UI
 
@@ -131,7 +159,8 @@ override, for the scan's Dynamic tab.
   - when overridden: the chip shows the effective verdict with an "Overridden" marker, and a line "Session said
     <verdict> · overridden by <actor> on <date>: <reason>";
   - a **History** toggle listing the rule's entries (session rows link to Open session; override rows show reason and
-    actor), loaded from the history API.
+    actor; a network rule's "Observed in traffic" rows show session, device, mode, flow count and hosts), loaded from
+    the history API.
 - The "All dynamic verdicts" filter matches the effective verdict, plus an "Overridden" option.
 - Scan › Dynamic: a "Verdicts" card listing every rule from the history summary (effective verdict, sessions count,
   overridden marker), each expandable to its history.

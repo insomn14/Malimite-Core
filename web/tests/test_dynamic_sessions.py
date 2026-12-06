@@ -422,6 +422,42 @@ class SessionLifecycleTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_stop_while_preparing_is_sent_and_the_runner_ends_it_aborted(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, _ = self._start(ws, runner_id)  # still preparing: the app was never opened (attach mode)
+            stopped = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/stop").json()
+            self.assertEqual(stopped["state"], "stopping")
+            self.assertEqual(ws.receive_json()["op"], "stop")
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "aborted",
+                          "error": "stopped before the probes were loaded"})
+            row = self._wait_state(session_id, "aborted")
+            self.assertEqual(row["error"], "stopped before the probes were loaded")
+            # The device is free again: a new session on it is accepted.
+            again = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            self.assertEqual(again.status_code, 201, again.text)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_a_second_stop_ends_a_session_the_runner_never_confirmed(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, _ = self._start(ws, runner_id)
+            url = f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/stop"
+            self.assertEqual(self.client.post(url).json()["state"], "stopping")
+            self.assertEqual(ws.receive_json()["op"], "stop")
+            # Within the grace period a repeated Stop only asks the runner again.
+            self.assertEqual(self.client.post(url).json()["state"], "stopping")
+            self.assertEqual(ws.receive_json()["op"], "stop")
+            with patch.object(sessions, "STOP_CONFIRM_S", 0):
+                row = self.client.post(url).json()
+            self.assertEqual(row["state"], "aborted")
+            self.assertEqual(row["error"], "the runner did not confirm the stop")
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_one_active_session_per_device(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)

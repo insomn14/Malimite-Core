@@ -651,6 +651,62 @@ class HtmlReporterTest {
                 .getJSONObject("dynamic").getJSONObject("override").getString("reason"), "but it survives as data");
     }
 
+    private static void writeEvidenceSummary(Path dir, String note) throws Exception {
+        org.json.JSONObject flow = new org.json.JSONObject().put("method", "POST").put("scheme", "http")
+                .put("host", "api.example.com").put("path", "/login").put("status", 200).put("cleartext", true);
+        org.json.JSONObject mark = new org.json.JSONObject().put("rule_id", "NET-CLEARTEXT").put("flow_id", "f1")
+                .put("session_id", "s1").put("note", note).put("actor", "api-key").put("at", 1700000000).put("flow", flow);
+        org.json.JSONObject gone = new org.json.JSONObject().put("rule_id", "MASTG-TEST-0221").put("flow_id", "f9")
+                .put("session_id", "s1").put("note", "").put("actor", "alice").put("at", 5).put("flow", org.json.JSONObject.NULL);
+        Files.writeString(dir.resolve("dynamic_summary.json"), new org.json.JSONObject().put("schema_version", 1)
+                .put("verdicts", new JSONArray()).put("evidence", new org.json.JSONObject()
+                        .put("NET-CLEARTEXT", new JSONArray().put(mark)).put("MASTG-TEST-0221", new JSONArray().put(gone)))
+                .toString());
+    }
+
+    @Test void markedEvidenceIsListedOnItsFindingAndADynRuleReadsItsBaseRule(@TempDir Path tmp) throws Exception {
+        writeEvidenceSummary(tmp, "token in body");
+        var net = finding(3L, "DYN-NET-CLEARTEXT", "Cleartext", "NETWORK", "MEDIUM", 5.3, "host", "api.example.com", "s");
+        var stat = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        var other = finding(2L, "MASTG-TEST-0999", "Other", "CRYPTO", "LOW", 2.0, "CLASS", "a.C", "a.C");
+        JSONArray findings = renderedData(reportWithFindings(net, stat, other), tmp).getJSONArray("findings");
+        for (int i = 0; i < findings.length(); i++) {
+            JSONObject f = findings.getJSONObject(i);
+            switch (f.getString("rule")) {
+                case "DYN-NET-CLEARTEXT" -> {
+                    JSONObject e = f.getJSONArray("dynamic_evidence").getJSONObject(0);
+                    assertEquals("POST", e.getString("method"));
+                    assertEquals("http://api.example.com/login", e.getString("url"));
+                    assertEquals(200, e.getInt("status"));
+                    assertEquals("token in body", e.getString("note"));
+                    assertEquals("api-key", e.getString("actor"));
+                    assertEquals(1700000000, e.getLong("at"));
+                    assertEquals("CONFIRMED", f.getJSONObject("dynamic").getString("verdict"), "evidence leaves the verdict alone");
+                }
+                case "MASTG-TEST-0221" -> {
+                    JSONObject e = f.getJSONArray("dynamic_evidence").getJSONObject(0);
+                    assertEquals("f9", e.getString("flow_id"));
+                    assertFalse(e.has("url"), "a mark whose flow row is gone has no URL");
+                    assertFalse(f.has("dynamic"), "evidence alone is not a verdict");
+                }
+                default -> assertFalse(f.has("dynamic_evidence"));
+            }
+        }
+        String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(t.contains("${evl(f.dynamic_evidence)}"), "the template lists them per finding");
+    }
+
+    @Test void anEvidenceNoteCannotCloseTheDataScript(@TempDir Path tmp) throws Exception {
+        String evil = "</script><img src=x onerror=alert(1)>";
+        writeEvidenceSummary(tmp, evil);
+        var net = finding(3L, "DYN-NET-CLEARTEXT", "Cleartext", "NETWORK", "MEDIUM", 5.3, "host", "api.example.com", "s");
+        String html = Files.readString(HtmlReporter.generate(reportWithFindings(net), tmp));
+        assertFalse(html.contains(evil), "the raw note must not appear in the page");
+        assertEquals(evil, renderedData(reportWithFindings(net), tmp).getJSONArray("findings").getJSONObject(0)
+                .getJSONArray("dynamic_evidence").getJSONObject(0).getString("note"), "but it survives as data");
+    }
+
     @Test void androidTemplateRendersTheDynamicSectionOnlyFromData() throws Exception {
         String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
                 java.nio.charset.StandardCharsets.UTF_8);

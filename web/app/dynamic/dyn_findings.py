@@ -161,6 +161,19 @@ async def upsert_network_findings(db_path: str, executable: str, session_id: str
     return {"inserted": inserted, "refreshed": refreshed}
 
 
+def network_observations(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{base rule: {flow_count, hosts}} for the candidates that become DYN-NET findings (INFO is context only)."""
+    out: dict[str, dict[str, Any]] = {}
+    for c in candidates:
+        spec = NET_RULES.get(c["kind"])
+        if spec is None or c["severity"] == "INFO":
+            continue
+        o = out.setdefault(spec[0].removeprefix("DYN-"), {"flow_count": 0, "hosts": set()})
+        o["flow_count"] += c.get("flow_count", len(c["evidence_flow_ids"]))
+        o["hosts"].update(c["hosts"])
+    return {r: {"flow_count": o["flow_count"], "hosts": sorted(o["hosts"])} for r, o in out.items()}
+
+
 def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[str, Any]],
                   candidates: list[dict[str, Any]], counts: dict[str, int]) -> Path:
     """dynamic_summary.json is what ReportRenderer reads. Only counts and masked evidence go in; no flow bodies."""

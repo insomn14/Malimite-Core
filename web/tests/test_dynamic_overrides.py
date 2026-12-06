@@ -180,6 +180,18 @@ class OverrideTests(base.DynamicSessionTestCase):
             {"rule_id": "MASTG-TEST-0232", "effective": "REFUTED", "override": h["override"], "sessions": 2,
              "last_session_verdict": "CONFIRMED"}])
 
+    def test_a_store_before_v8_reads_as_no_network_observations_and_is_not_migrated(self):
+        self._seed("s1", "MASTG-TEST-0232", "CONFIRMED", 100)
+        path = store.dynamic_db_path(self.scans / base.SCAN)
+        with sqlite3.connect(path) as c:
+            c.execute("DROP TABLE dyn_network_observations")
+            c.execute("PRAGMA user_version=7")
+        r = self.client.get(HIST, params={"rule_id": "NET-CLEARTEXT"})
+        self.assertEqual((r.status_code, r.json()["entries"]), (200, []))
+        self.assertEqual(len(self.client.get(HIST, params={"rule_id": "MASTG-TEST-0232"}).json()["entries"]), 1)
+        with sqlite3.connect(path) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 7)
+
     def test_a_scan_without_dynamic_data_has_an_empty_history(self):
         self.assertEqual(self.client.get(HIST).json(), {"rules": []})
         self.assertEqual(self.client.get(OVR).json(), [])

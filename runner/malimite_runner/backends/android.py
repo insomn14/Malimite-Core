@@ -240,7 +240,8 @@ class AndroidBackend(Backend):
     def _allowed(self, serial: str) -> bool:
         return not self._serials or serial in self._serials
 
-    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None,
+                cancel: threading.Event | None = None) -> None:
         if not self._allowed(serial):
             raise RuntimeError(f"device {serial} is not in this runner's MALIMITE_SERIALS")
         self._root.pop(serial, None)  # the device may have rebooted since the last session; check root again
@@ -599,7 +600,7 @@ class AndroidBackend(Backend):
 
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
-                 on_end: Callable[[str | None], None]) -> RunHandle:
+                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
         port = self._external_port if self._external_port is not None else self._ports[serial]
         server = self._server_version.get(serial) or self._running_frida_version(
             lambda *a: self._dev(serial, *a, timeout=15), self._root_mode(serial) or "none")
@@ -622,7 +623,8 @@ class AndroidBackend(Backend):
             return frida_run(f"127.0.0.1:{port}", package, probes, emit, ended, self._java_bridge, cleanup=cleanup,
                              python=python, token=token, guard=guard,
                              spawn=spawn_wanted(self._props.get(serial, {}).get("ro.build.version.sdk")),
-                             find_pid=lambda: parse_pidof(self._dev(serial, "shell", "pidof", package, timeout=15)[1]))
+                             find_pid=lambda: parse_pidof(self._dev(serial, "shell", "pidof", package, timeout=15)[1]),
+                             cancel=cancel)
         except Exception:
             self._guard_off(serial)
             raise
@@ -907,18 +909,30 @@ def combined_script(probes: list[ProbeSpec], bridge: str = "") -> str:
 
 WORKER = Path(frida_worker.__file__).resolve()
 START_TIMEOUT = frida_worker.SPAWN_FALLBACK_WAIT + 90.0  # spawn, or the wait for the app to be opened by hand
-STOP_WAIT = 4.0   # the session manager gives a stop 8 s in all
+STOP_WAIT = 3.0   # the worker gives up on unload/detach after DETACH_WAIT; the session manager allows 8 s in all
+KILL_WAIT = 1.0   # after SIGTERM, before SIGKILL
+
+
+class Cancelled(RuntimeError):
+    """The session was stopped while it was still starting."""
+
+
+def _cancelled(cancel: threading.Event | None, package: str) -> None:
+    if cancel is not None and cancel.is_set():
+        raise Cancelled(f"stopped before the probes were loaded into {package}")
 
 
 def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callable[[dict[str, Any]], None],
               on_end: Callable[[str | None], None], java_bridge: Path | None,
               cleanup: Callable[[], None], python: str, token: str | None = None, spawn: bool = True,
-              guard: tuple[str, str] | None = None, find_pid: Callable[[], int | None] | None = None) -> RunHandle:
+              guard: tuple[str, str] | None = None, find_pid: Callable[[], int | None] | None = None,
+              cancel: threading.Event | None = None) -> RunHandle:
     """Spawn the app (or, with spawn=False, wait for it to be opened and attach) through the frida-server at
     `address`, load the probes, and resume it, in a Frida worker (frida_worker.py) run by `python`, the pool client
     that matches the frida-server. Shared by the adb backend and the Malimite Agent bridge backend. `token` is the
     frida-server's, `guard` its (frida_guard, frida_guard_reason) for the launch event. `cleanup` runs once when
-    the run is stopped."""
+    the run is stopped. Setting `cancel` (a stop while starting) ends the wait for the app or the worker: it raises
+    Cancelled, and the caller cleans up as for any failed start."""
     for spec in probes:
         if not spec.verified():
             raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
@@ -934,42 +948,58 @@ def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callabl
     if data["notes"]:  # attach mode, or a weaker guard: worth telling; otherwise the run just starts
         emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
               "data": data})
-    pid = None if spawn or find_pid is None else wait_for_pid(package, find_pid, emit)
+    pid = None if spawn or find_pid is None else wait_for_pid(package, find_pid, emit, cancel=cancel)
+    _cancelled(cancel, package)
     proc = subprocess.Popen([python, "-I", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
     run = _WorkerRun(proc, emit, on_end, cleanup)
     run.send({"op": "start", "address": address, "package": package, "java_bridge": str(java_bridge or "") or None,
               "token": token, "spawn": spawn, "pid": pid, "probes": [probe_payload(p) for p in probes]})
-    if not run.started.wait(START_TIMEOUT):
-        run.kill()
-        raise RuntimeError(f"Frida did not start {package} within {int(START_TIMEOUT)} s")
+    end = time.monotonic() + START_TIMEOUT
+    while not run.started.wait(0.2):
+        if cancel is not None and cancel.is_set():
+            run.kill()
+            _cancelled(cancel, package)
+        if time.monotonic() > end:
+            run.kill()
+            raise RuntimeError(f"Frida did not start {package} within {int(START_TIMEOUT)} s")
     if run.start_error is not None:
         run.kill()
         raise RuntimeError(run.start_error)
+    if not spawn:  # in attach mode the user already has the app open: say when using it is observed
+        emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+              "data": {"state": "attached", "package": package, "pid": pid,
+                       "notes": [ATTACHED_NOTE]}})
     return run
 
 
+ATTACHED_NOTE = "Probes are active: exercise the app now."
+
+
 def wait_for_pid(package: str, find_pid: Callable[[], int | None], emit: Callable[[dict[str, Any]], None],
-                 wait: float | None = None) -> int:
+                 wait: float | None = None, cancel: threading.Event | None = None) -> int:
     """Attach mode: the pid of `package` once the user opens it, found without Frida (see frida_worker.start)."""
+    pause = cancel.wait if cancel is not None else time.sleep
     wait = frida_worker.SPAWN_FALLBACK_WAIT if wait is None else wait
     emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
           "data": {"state": "waiting", "package": package, "timeout_s": int(wait), "reason": "attach mode",
-                   "notes": [f"Open {package} on the phone now. The probes attach once it runs, so its start-up "
-                             "is not observed."]}})
+                   "notes": [f"Open {package} on the phone now, then wait for 'Probes active' before using it. The "
+                             "probes attach once it runs, so its start-up is not observed."]}})
     end = time.monotonic() + wait
     while True:
+        _cancelled(cancel, package)
         pid = find_pid()
         if pid:
             # pidof sees the process the moment zygote forks it; attaching before the app has initialised timed
             # out ("timed out trying to sync up with agent") on an Android 16 phone. Let it settle, then re-check.
-            time.sleep(ATTACH_SETTLE)
+            pause(ATTACH_SETTLE)
+            _cancelled(cancel, package)
             if find_pid() == pid:
                 return pid
             continue
         if time.monotonic() > end:
             raise RuntimeError(f"{package} was not opened within {int(wait)} s to attach to it")
-        time.sleep(1.0)
+        pause(1.0)
 
 
 ATTACH_SETTLE = 2.0
@@ -1057,7 +1087,7 @@ class _WorkerRun(RunHandle):
         if self._proc.poll() is None:
             self._proc.terminate()
             try:
-                self._proc.wait(2.0)
+                self._proc.wait(KILL_WAIT)
             except subprocess.TimeoutExpired:
                 self._proc.kill()
                 self._proc.wait()

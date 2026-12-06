@@ -1,5 +1,6 @@
 """What a device backend must provide. The session manager talks only to this interface, so the
 WebSocket client, the session state machine and the tests do not depend on adb or Frida."""
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,17 +56,20 @@ class Backend(ABC):
         """Devices this backend can drive: {serial, label, platform}."""
 
     @abstractmethod
-    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None) -> None:
+    def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None,
+                cancel: threading.Event | None = None) -> None:
         """Install the APK and make the device ready for instrumentation. Raises RuntimeError.
         `start` is the web's start command (session_id, apk_path on the web, probes, traffic), for a backend
-        that installs through the web rather than from the downloaded file."""
+        that installs through the web rather than from the downloaded file. `cancel` is set when the session is
+        stopped meanwhile: a backend with several slow steps checks it between them."""
 
     @abstractmethod
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
-                 on_end: Callable[[str | None], None]) -> RunHandle:
+                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
         """Start the app under the probes. emit receives raw envelope dicts (no seq, no session_id).
-        on_end(None) means the run ended normally; on_end(reason) means it failed or was lost."""
+        on_end(None) means the run ended normally; on_end(reason) means it failed or was lost. When `cancel` is set
+        before the run started (a stop while waiting for the app), raise, after undoing what was set up."""
 
     # ── traffic capture (D2). Defaults do nothing, so a backend without a proxy path still works. ──
 

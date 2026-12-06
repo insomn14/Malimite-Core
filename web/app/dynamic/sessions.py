@@ -74,6 +74,10 @@ _scan_of: dict[str, Path] = {}          # session_id -> scan directory
 _active_device: dict[str, str] = {}      # session_id -> device_id, while the session is active
 _apk: dict[str, tuple[Path, float]] = {}  # one-shot-ish APK tokens: token -> (file, expiry)
 _subs: dict[str, set[asyncio.Event]] = {}
+_stop_sent: dict[str, float] = {}         # session_id -> monotonic time its first stop went to the runner
+# Seconds a runner has to end a stopped session before a second Stop ends it on the web side. A runner stop takes
+# under 8 s (STOP_TIMEOUT_S), plus the traffic teardown on the device.
+STOP_CONFIRM_S = 30.0
 
 
 def transition_allowed(current: str, new: str) -> bool:
@@ -163,6 +167,7 @@ async def _set_state(scan_dir: Path, session_id: str, new: str, error: str | Non
         if changed:
             if new in TERMINAL:
                 _active_device.pop(session_id, None)
+                _stop_sent.pop(session_id, None)
             _notify(session_id)
             return await _fetch_row(scan_dir, session_id) or row
     raise InvalidTransition(f"the session kept changing while it moved to {new}; try again")
@@ -315,6 +320,17 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
         raise NotFound("session not found")
     if op == "stop" and row["state"] in TERMINAL:
         return _row_out(row, 0)  # idempotent
+    if op == "stop" and row["state"] == "stopping" and \
+            time.monotonic() - _stop_sent.get(session_id, time.monotonic()) > STOP_CONFIRM_S:
+        # The runner took the stop but never ended the session (an older runner busy with a start that waits for
+        # the app, or a wedged one). A second Stop ends it here, and undoes a bridge capture on the phone.
+        device_id = _active_device.get(session_id)
+        row = await _set_state(scan_dir, session_id, "aborted", error="the runner did not confirm the stop")
+        _stop_sent.pop(session_id, None)
+        if device_id:
+            from . import agent_hub  # agent_hub imports this module
+            await agent_hub.release_session(device_id, session_id)
+        return _row_out(row, 0)
     target = {"stop": "stopping", "pause": "paused", "resume": "running"}[op]
     if not transition_allowed(row["state"], target):
         raise InvalidTransition(f"cannot {op} a {row['state']} session")
@@ -326,6 +342,8 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
         raise Conflict("The runner for this session is offline.")
     await conn.send({"type": "command", "op": op, "session_id": session_id})
     row = await _set_state(scan_dir, session_id, target)
+    if op == "stop":
+        _stop_sent.setdefault(session_id, time.monotonic())
     return _row_out(row, 0)
 
 
