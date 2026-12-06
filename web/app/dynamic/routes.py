@@ -114,6 +114,15 @@ async def dynamic_status() -> DynamicStatus:
         devices=_device_list())
 
 
+@router.get("/sessions/active")
+async def active_sessions() -> list[dict[str, Any]]:
+    """Sessions that are recording right now, across every scan (the navigation's REC chip). Like /status it answers
+    an empty list while the feature is off, so a client can poll it without checking the flag first."""
+    if not settings.dynamic_enabled:
+        return []
+    return await sessions.active_sessions()
+
+
 @router.post("/runners/token", response_model=RunnerTokenOut, status_code=201)
 async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
     _gate()
