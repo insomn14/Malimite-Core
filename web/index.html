@@ -4401,7 +4401,8 @@ async function dynRefreshRuleCards(id, cardRule) {
   } catch (e) { uiAlert('The override was saved, but the findings could not be reloaded: ' + e.message); return; }
   document.querySelector(`#vuln-list .vuln-card[data-rule-id="${CSS.escape(cardRule)}"] [data-dyn-ov]`)?.focus();
 }
-// A rule's history, newest first: every finalized session's verdict and every override (set or cleared).
+// A rule's history, newest first: every finalized session's verdict, every session whose traffic showed a network
+// rule, every override (set or cleared) and every evidence mark.
 function dynHistoryHtml(h, id) {
   if (!h?.entries?.length) return '<p class="muted" style="margin:0;font-size:.8rem">No session or reviewer has given this rule a verdict yet.</p>';
   return `<ol class="dynh-list">${h.entries.map(e => e.kind === 'override' ? `
@@ -4411,7 +4412,12 @@ function dynHistoryHtml(h, id) {
     <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
       ◎ <strong>Evidence</strong> flow <span class="mono">${esc(String(e.flow_id || '').slice(0, 12))}</span> marked by ${esc(e.actor || 'unknown')}
       ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
-      ${e.note ? `<div class="dynv-meta">${esc(e.note)}</div>` : ''}</div></li>` : `
+      ${e.note ? `<div class="dynv-meta">${esc(e.note)}</div>` : ''}</div></li>` : e.kind === 'network' ? `
+    <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
+      ◎ <strong>Observed in traffic</strong> · Session <span class="mono">${esc(String(e.session_id || '').slice(0, 8))}</span>
+      ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}
+      <div class="dynv-meta">${[e.device_label, e.mode, `${e.flow_count} flow${e.flow_count === 1 ? '' : 's'}`,
+          (e.hosts || []).join(', ')].filter(Boolean).map(esc).join(' · ')}</div></div></li>` : `
     <li><span class="dynh-when">${esc(dynWhen(e.at))}</span><div>
       ${dynVerdictChip(e.verdict)} Session <span class="mono">${esc(String(e.session_id || '').slice(0, 8))}</span>
       ${e.session_id ? `<button type="button" class="btn-link" onclick="dynOpen('${id}','${escAttr(e.session_id)}')">Open session</button>` : ''}

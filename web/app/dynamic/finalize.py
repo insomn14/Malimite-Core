@@ -103,6 +103,11 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
                 "occurrences_json) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)",
                 (session_id, v["rule_id"], v["verdict"], v["reason"], json.dumps(v["evidence"]), v["confidence"],
                  json.dumps(dict(v["occurrences"], by_vuln=by_vuln[v["rule_id"]])) if "occurrences" in v else None))
+        # Network findings are not verdicts; this record is what the DYN-NET rule history lists for the session.
+        await db.execute("DELETE FROM dyn_network_observations WHERE session_id = ?", (session_id,))
+        for rule_id, o in dyn_findings.network_observations(candidates).items():
+            await db.execute("INSERT INTO dyn_network_observations (session_id, rule_id, flow_count, hosts_json) "
+                             "VALUES (?, ?, ?, ?)", (session_id, rule_id, o["flow_count"], json.dumps(o["hosts"])))
         await db.commit()
 
     try:
