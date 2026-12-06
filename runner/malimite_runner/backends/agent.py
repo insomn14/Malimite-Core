@@ -134,10 +134,16 @@ class AgentBridgeBackend(Backend):
                 raise RuntimeError(NO_ROOT)
             capture = (" The app's network traffic will be captured"
                        + (" and the proxy CA installed as a system CA." if traffic.get("system_ca") else "."))
-        probes = ", ".join(str(p.get("id")) for p in start.get("probes") or [] if isinstance(p, dict))
-        summary = f"Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture}"[:500]
+        specs = [p for p in start.get("probes") or [] if isinstance(p, dict)]
+        probes = ", ".join(str(p.get("id")) for p in specs)
+        bypass = [str(p.get("id")) for p in specs if p.get("intrusiveness") == "bypass"]
+        # A bypass probe switches off a security control of the app: the phone owner must see that, not just its id.
+        # The text says it for agents that do not know `bypass`; agents that do also show a warning block.
+        warning = (f"WARNING: this session switches off certificate pinning in {package}, so its HTTPS traffic can "
+                   "be read. " if bypass else "")
+        summary = f"{warning}Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture}"[:500]
         self._cmd(serial, "consent", {"session_id": session_id, "package": package, "summary": summary,
-                                      "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
+                                      "bypass": bypass, "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
         with self._lock:
             self._sessions[serial] = (session_id, package)
         self._cmd(serial, "force_stop", {"package": package, "session_id": session_id})
