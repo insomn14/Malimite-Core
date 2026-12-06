@@ -292,6 +292,25 @@ class InstallTests(BridgeTestCase):
         self.assertEqual(self._install().status_code, 403)
         self.assertEqual(agent.cmds, [])
 
+    def test_reinstall_uninstalls_the_session_package_first_only_when_the_session_asked_for_it(self):
+        agent = FakeAgent(self._connect(), _ok)
+        self.assertEqual(self._install(reinstall=True).status_code, 403)   # the session's options do not say so
+        self.assertEqual(agent.cmds, [])
+        sessions._fetch_row.return_value = {"package": self.PKG, "options_json": '{"reinstall": true}'}
+        self.assertEqual(self._install(reinstall=True).status_code, 200)
+        self.assertEqual([c["op"] for c in agent.cmds], ["uninstall", "install"])
+        self.assertEqual(agent.cmds[0]["args"], {"package": self.PKG, "session_id": "s1"})
+        self.assertEqual(self._install(reinstall=True, package="com.other").status_code, 403)
+        self.assertEqual(len(agent.cmds), 2)
+
+    def test_an_agent_without_uninstall_fails_the_install_with_its_reason(self):
+        sessions._fetch_row.return_value = {"package": self.PKG, "options_json": '{"reinstall": true}'}
+        agent = FakeAgent(self._connect(), lambda c: {"ok": False, "error": "Unknown op: uninstall"}
+                          if c["op"] == "uninstall" else {"ok": True, "data": {}})
+        r = self._install(reinstall=True)
+        self.assertEqual(r.json(), {"ok": False, "error": "uninstall before install: Unknown op: uninstall"})
+        self.assertEqual([c["op"] for c in agent.cmds], ["uninstall"])   # nothing installed over the old app
+
     def test_apk_code_expires(self):
         code = agent_hub._issue_apk_code(self.agent_id, settings.scan_dir / "scan-1" / "upload.apk")
         with patch("web.app.dynamic.agent_hub.time.time", return_value=time.time() + agent_hub.APK_TTL_S + 1):

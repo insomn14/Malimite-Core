@@ -572,6 +572,9 @@ class InstallIn(BaseModel):
     apk_path: str = Field(max_length=300)
     package: str = Field(max_length=200)
     session_id: str = _SID
+    # Uninstall the package first (it is on the phone signed with another key). Only for a session whose options
+    # say so: the tester agreed to delete the app's data in the consent dialog.
+    reinstall: bool = False
 
 
 class TunnelIn(BaseModel):
@@ -648,6 +651,13 @@ async def bridge_install(agent_id: str, body: InstallIn, authorization: str = He
         raise HTTPException(status_code=403, detail="package is not the session's package")
     if not path.exists():
         raise HTTPException(status_code=404, detail="The scan's APK is no longer stored")
+    if body.reinstall:
+        if not json.loads(row.get("options_json") or "{}").get("reinstall"):
+            raise HTTPException(status_code=403, detail="this session was not started with reinstall")
+        # The session's package only, checked above; the agent checks it against the consented session again.
+        gone = await _call(conn, "uninstall", {"package": body.package, "session_id": body.session_id}, 60.0)
+        if not gone.get("ok"):
+            return {"ok": False, "error": f"uninstall before install: {gone.get('error') or 'no reason given'}"}
     sha256 = await asyncio.to_thread(sessions._sha256_file, path)
     url = f"{conn.origin}/api/v1/dynamic/agents/apk/{_issue_apk_code(agent_id, path)}"
     return await _call(conn, "install", {"url": url, "sha256": sha256, "package": body.package,

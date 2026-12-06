@@ -226,6 +226,9 @@ class SessionOptions(BaseModel):
     # Malimite Agent on the device: "proxy" routes the app through the system proxy setting, "tunnel" sends all of its
     # TCP through the agent's packet tunnel. None leaves it to the runner (MALIMITE_TRAFFIC_MODE).
     traffic_mode: Literal["proxy", "tunnel"] | None = None
+    # Uninstall the scan's package first when the phone has it signed with another key (INSTALL_FAILED_UPDATE_
+    # INCOMPATIBLE). Deletes that app's data on the device, so it is off unless asked for and kept in the consent.
+    reinstall: Annotated[bool, Strict()] = False
 
 
 class SessionCreate(BaseModel):

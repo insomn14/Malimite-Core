@@ -119,15 +119,18 @@ async def _locate(session_id: str) -> Path | None:
     return None
 
 
-def _row_out(row: dict[str, Any], event_count: int = 0) -> dict[str, Any]:
+def _row_out(row: dict[str, Any], event_count: int = 0, recorded_count: int = 0) -> dict[str, Any]:
     out = {k: row[k] for k in (
         "session_id", "scan_id", "runner_id", "device_id", "device_label", "platform", "state", "mode",
         "package", "static_engine", "created_at", "started_at", "finished_at", "error")}
     out["probes"] = json.loads(row["probes_json"] or "[]")
-    out["capture_traffic"] = bool(json.loads(row["options_json"] or "{}").get("capture_traffic"))
+    out["options"] = json.loads(row["options_json"] or "{}")   # "Start again with the same plan" reuses them
+    out["capture_traffic"] = bool(out["options"].get("capture_traffic"))
     out["consent"] = json.loads(row["consent_json"] or "null")
     out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
+    # Events from probes or traffic, not the runner's own progress notes: 0 means the session never observed the app.
+    out["recorded_count"] = recorded_count
     return out
 
 
@@ -269,7 +272,9 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
     created = int(time.time())
     consent = {"accepted": True, "statement_version": body.consent.statement_version,
                "scope_note": body.consent.scope_note, "actor": actor, "ts": created,
-               **({"bypass_confirmed": True, "bypass_probes": bypass_probes} if bypass_probes else {})}
+               **({"bypass_confirmed": True, "bypass_probes": bypass_probes} if bypass_probes else {}),
+               # The tester agreed to delete the app's data on the device (uninstall before install).
+               **({"reinstall_confirmed": True} if body.options.reinstall else {})}
     await ensure_dynamic_store(scan_dir)
     async with _connect(scan_dir) as db:
         await db.execute(
@@ -294,6 +299,7 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
                     **({"mode": body.options.traffic_mode}
                        if body.options.capture_traffic and body.options.traffic_mode else {})},
         "bypass_confirmed": bool(bypass_probes),
+        "reinstall": body.options.reinstall,
         "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
@@ -531,14 +537,16 @@ async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
     async with _connect(scan_dir) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute(
-                "SELECT s.*, (SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id) AS event_count "
-                "FROM dyn_sessions s WHERE s.scan_id = ? ORDER BY s.created_at DESC", (scan_id,)) as cur:
+                "SELECT s.*, (SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id) AS event_count, "
+                "(SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id AND e.source != 'runner') "
+                "AS recorded_count FROM dyn_sessions s WHERE s.scan_id = ? ORDER BY s.created_at DESC", (scan_id,)) as cur:
             rows = [dict(r) for r in await cur.fetchall()]
         counts: dict[str, dict[str, int]] = {}  # finalized sessions only: the results list shows them per session
         async with db.execute("SELECT session_id, verdict, COUNT(*) FROM dyn_verdicts GROUP BY session_id, verdict") as cur:
             for sid, verdict, n in await cur.fetchall():
                 counts.setdefault(sid, {"CONFIRMED": 0, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0})[verdict] = n
-    return [dict(_row_out(r, int(r["event_count"])), verdict_counts=counts.get(r["session_id"])) for r in rows]
+    return [dict(_row_out(r, int(r["event_count"]), int(r["recorded_count"])), verdict_counts=counts.get(r["session_id"]))
+            for r in rows]
 
 
 async def get_session(scan_id: str, session_id: str) -> dict[str, Any] | None:
@@ -548,12 +556,14 @@ async def get_session(scan_id: str, session_id: str) -> dict[str, Any] | None:
     row = await _fetch_row(scan_dir, session_id)
     if row is None or row["scan_id"] != scan_id:
         return None
-    return _row_out(row, await count_events(scan_dir, session_id))
+    return _row_out(row, await count_events(scan_dir, session_id), await count_events(scan_dir, session_id, True))
 
 
-async def count_events(scan_dir: Path, session_id: str) -> int:
+async def count_events(scan_dir: Path, session_id: str, recorded: bool = False) -> int:
+    """All events of the session, or with `recorded` only those from probes or traffic (not the runner's notes)."""
     async with _connect(scan_dir) as db:
-        async with db.execute("SELECT COUNT(*) FROM dyn_events WHERE session_id = ?", (session_id,)) as cur:
+        async with db.execute("SELECT COUNT(*) FROM dyn_events WHERE session_id = ?"
+                              + (" AND source != 'runner'" if recorded else ""), (session_id,)) as cur:
             return int((await cur.fetchone())[0])
 
 
