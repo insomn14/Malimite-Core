@@ -76,7 +76,10 @@ BAD_TOKEN_IP = Limiter("bad-token/ip", 20, 600)    # unknown agent tokens per IP
 WS_IP = Limiter("ws/ip", 60, 60)
 WS_AGENT = Limiter("ws/agent", 20, 60)
 
-ALL = (PAIR_IP, PAIR_FAIL_IP, PAIR_FAIL_ALL, AGENT_IP, AGENT_ID, BAD_TOKEN_IP, WS_IP, WS_AGENT)
+# The public agent APK download: a few downloads per phone, never a mirror.
+APK_IP = Limiter("apk/ip", 10, 600)
+
+ALL = (APK_IP, PAIR_IP, PAIR_FAIL_IP, PAIR_FAIL_ALL, AGENT_IP, AGENT_ID, BAD_TOKEN_IP, WS_IP, WS_AGENT)
 
 
 def client_ip(conn: HTTPConnection) -> str:

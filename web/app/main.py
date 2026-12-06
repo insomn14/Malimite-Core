@@ -1,5 +1,6 @@
 """Malimite Python web service — wraps all Malimite-Core functionality."""
 import asyncio
+import hashlib
 import hmac
 import io
 import json
@@ -128,6 +129,42 @@ async def index():
 async def agent_pair_page():
     dynamic_routes._gate()
     return HTMLResponse((_WEB / "agent-pair.html").read_text(), headers={"Referrer-Policy": "no-referrer"})
+
+
+_apk_sha: dict[tuple[str, float, int], str] = {}
+
+
+def _agent_apk() -> Path | None:
+    p = Path(settings.dynamic_agent_apk).expanduser() if settings.dynamic_agent_apk else None
+    return p if p and p.is_file() else None
+
+
+# No API key either: a phone without Malimite Agent gets it from here (the pairing page links to it). It is the
+# open-source agent app, nothing about this server; the per-IP limit keeps it from being used as a mirror.
+@app.get("/agent/download/info", include_in_schema=False)
+async def agent_apk_info():
+    dynamic_routes._gate()
+    apk = _agent_apk()
+    if apk is None:
+        return {"available": False}
+    st = apk.stat()
+    key = (str(apk), st.st_mtime, st.st_size)
+    if key not in _apk_sha:
+        _apk_sha.clear()
+        _apk_sha[key] = await asyncio.to_thread(lambda: hashlib.sha256(apk.read_bytes()).hexdigest())
+    return {"available": True, "name": apk.name, "size": st.st_size, "sha256": _apk_sha[key], "url": "/agent/download"}
+
+
+@app.get("/agent/download", include_in_schema=False)
+async def agent_apk_download(request: Request):
+    dynamic_routes._gate()
+    apk = _agent_apk()
+    if apk is None:
+        raise HTTPException(status_code=404, detail="No Malimite Agent APK is offered by this server.")
+    from .dynamic import ratelimit
+    if wait := ratelimit.APK_IP.hit(ratelimit.client_ip(request)):
+        raise ratelimit.too_many(wait)
+    return FileResponse(apk, media_type="application/vnd.android.package-archive", filename=apk.name)
 
 
 # ── scan CRUD ─────────────────────────────────────────────────────────────────

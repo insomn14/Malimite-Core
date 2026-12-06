@@ -87,6 +87,12 @@ this purpose on each start (the previous bridge token is revoked), label `Malimi
 | `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle (one serves every 17.x client) |
 | `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
 
+**Getting the app.** `DYNAMIC_AGENT_APK` (web/.env) names a Malimite Agent APK file. When set, `GET /agent/download`
+serves it and `GET /agent/download/info` returns `{available, name, size, sha256}`, both without the API key (a phone
+without the app has no key; the APK is the open-source agent and says nothing about this server), at most 10 downloads
+per IP in 10 minutes. **Pair a device** shows the link and SHA-256, and the phone's pairing page offers
+**Download Malimite Agent**. Name the file with its version (e.g. `malimite-agent-0.3.0.apk`): the name is shown as is.
+
 The web restarts the child if it exits (at most once a minute) and stops it on shutdown. Its log goes to
 `<scan_dir>/../agent-bridge.log`.
 

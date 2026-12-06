@@ -5262,11 +5262,17 @@ async function dynPairAgent() {
   } catch (e) { uiAlert(e.message, 'Pairing failed'); return; }
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
+  const apk = await fetch('/agent/download/info').then(r => r.ok ? r.json() : null).catch(() => null);
   await uiDialog({title: 'Pair a device', icon: 'plug', alert: true, confirmLabel: 'Done', wide: true, html: `
     <div class="dyn-pair">
       <div class="dyn-pair-qr">${p.qr_svg}</div>
       <ol class="dyn-pair-steps">
-        <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
+        <li>Install <strong>Malimite Agent</strong> on the device. ${apk?.available
+          ? `<a href="/agent/download" download>Download ${esc(apk.name)}</a> (${(apk.size / 1048576).toFixed(1)} MB,
+            SHA-256 <span class="mono" style="word-break:break-all">${esc(apk.sha256)}</span>). A phone without the app
+            gets the same download on the page the QR code opens.${local ? ` Over USB:
+            <pre class="dyn-pre">adb install -r ${esc(apk.name)}</pre>` : ''}`
+          : 'This server offers no APK (set <span class="mono">DYNAMIC_AGENT_APK</span>); build it from the malimite-android project.'}</li>
         ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
           <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
         <li>In Malimite Agent, tap <strong>Scan or paste QR code</strong> and point it at this code. The phone's own
