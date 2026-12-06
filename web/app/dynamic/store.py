@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 7
+DYNAMIC_SCHEMA_VERSION = 8
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -132,6 +132,19 @@ CREATE TABLE IF NOT EXISTS dyn_flow_evidence (
   UNIQUE (rule_id, flow_id)
 );
 CREATE INDEX IF NOT EXISTS dyn_flow_evidence_rule ON dyn_flow_evidence(rule_id);
+
+-- What a finalized session's traffic showed for each network rule (schema v8). Add-only. Network findings
+-- (DYN-NET-*) are not session verdicts, so this is how the rule history lists the sessions that observed them.
+-- rule_id is the base rule (NET-CLEARTEXT, without DYN-), like overrides and evidence. Finalize rewrites a
+-- session's rows.
+CREATE TABLE IF NOT EXISTS dyn_network_observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
+  flow_count INTEGER NOT NULL,
+  hosts_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dyn_network_observations_rule ON dyn_network_observations(rule_id);
 """
 
 

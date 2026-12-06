@@ -230,6 +230,19 @@ class FinalizeTests(base.DynamicSessionTestCase):
                              ("HIGH", "CWE-319", "CONFIRMED", "open"))
             self.assertIn("Observe GET http://api.example.com/login", row["PocSteps"])
             self.assertNotIn("Bearer", json.dumps(row))
+            # Not a verdict, so the rule's history lists the session from what finalize recorded (once, though it
+            # was finalized twice).
+            hist = f"/api/v1/scans/{base.SCAN}/dynamic/history"
+            h = self.client.get(hist, params={"rule_id": "DYN-NET-CLEARTEXT"}).json()
+            self.assertEqual(h["rule_id"], "NET-CLEARTEXT")
+            self.assertEqual([(e["kind"], e["session_id"], e["flow_count"], e["hosts"]) for e in h["entries"]],
+                             [("network", sid, 2, ["api.example.com"])])
+            self.assertIsNotNone(h["entries"][0]["at"])
+            self.assertIn("mode", h["entries"][0])
+            creds = self.client.get(hist, params={"rule_id": "NET-CREDS"}).json()["entries"]
+            self.assertEqual([(e["flow_count"], e["hosts"]) for e in creds], [(1, ["api.example.com"])])
+            secret = self.client.get(hist, params={"rule_id": "NET-URLSECRET"}).json()["entries"]
+            self.assertEqual([(e["flow_count"], e["hosts"]) for e in secret], [(1, ["cdn.example.com"])])
         finally:
             cm.__exit__(None, None, None)
 

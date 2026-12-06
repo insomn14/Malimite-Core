@@ -94,7 +94,7 @@ async def pin_events(scan_dir, session_id: str) -> list[dict[str, Any]]:
 
 def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Candidate findings from a session's flows. Pure: no I/O, same input gives the same output.
-    Each candidate: {key, kind, title, severity, cwe, hosts, params, evidence_flow_ids, summary}."""
+    Each candidate: {key, kind, title, severity, cwe, hosts, params, evidence_flow_ids, flow_count, summary}."""
     # Traffic the runner attributed to another uid (system services, the browser) is shown but never judged.
     flows = [f for f in flows if f.get("app_owned") is not False]
     pins = [p for p in pins or [] if p["data"].get("app_owned") is not False]
@@ -107,7 +107,7 @@ def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = Non
     for host, items in sorted(clear_by_host.items()):
         out.append({"key": f"cleartext:{host}", "kind": "cleartext_http", "severity": "MEDIUM", "cwe": "CWE-319",
                     "title": f"Cleartext HTTP traffic to {host}", "hosts": [host], "params": [],
-                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]],
+                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]], "flow_count": len(items),
                     "summary": f"{len(items)} request(s) to {host} used http:// instead of https://."})
         leaked = sorted({h for f in items for h in f.get("sensitive_req_headers", [])})
         if leaked:
@@ -115,6 +115,7 @@ def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = Non
                         "cwe": "CWE-319", "title": f"Credentials sent in cleartext to {host}", "hosts": [host],
                         "params": leaked,
                         "evidence_flow_ids": [f["flow_id"] for f in items if f.get("sensitive_req_headers")][:20],
+                        "flow_count": sum(1 for f in items if f.get("sensitive_req_headers")),
                         "summary": f"Requests to {host} over http:// carried: {', '.join(leaked)}."})
 
     token_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -125,14 +126,14 @@ def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = Non
         names = sorted({n for f in items for n in f["token_in_url"]})
         out.append({"key": f"token-url:{host}{path}", "kind": "secret_in_url", "severity": "MEDIUM", "cwe": "CWE-598",
                     "title": f"Secret passed in the URL query to {host}{path}", "hosts": [host], "params": names,
-                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]],
+                    "evidence_flow_ids": [f["flow_id"] for f in items[:20]], "flow_count": len(items),
                     "summary": f"Query parameter(s) {', '.join(names)} carry secrets. URLs end up in logs, "
                                "proxies and browser history."})
 
     pinned = sorted({p["data"].get("host", "") for p in pins if p["data"].get("likely_pinning")})
     if pinned:
         out.append({"key": "pinning-observed", "kind": "pinning_observed", "severity": "INFO", "cwe": None,
-                    "title": "TLS pinning observed", "hosts": pinned, "params": [], "evidence_flow_ids": [],
+                    "title": "TLS pinning observed", "hosts": pinned, "params": [], "evidence_flow_ids": [], "flow_count": 0,
                     "summary": "The app refused the proxy certificate for: " + ", ".join(pinned)
                                + ". Traffic to these hosts was not captured, so absence of findings there is "
                                "not evidence of safety."})

@@ -245,6 +245,14 @@ async def history(scan_id: str, rule_id: str | None = None) -> dict[str, Any]:
                   "confidence": s["confidence"], "reason": s["reason"],
                   "evidence_count": len(json.loads(s["evidence_refs_json"] or "[]")),
                   "occurrences": _occurrences(s["occurrences_json"])}) for s in sess]
+    # Sessions whose traffic showed a network rule (DYN-NET-*): not verdicts, so recorded apart at finalize.
+    net = await _query(scan_dir, "SELECT n.id, n.session_id, n.flow_count, n.hosts_json, s.finished_at, s.created_at, "
+                                 "s.device_label, s.mode FROM dyn_network_observations n JOIN dyn_sessions s "
+                                 "ON s.session_id = n.session_id WHERE n.rule_id = ? ORDER BY n.id", (rule_id,))
+    entries += [(n["finished_at"] or n["created_at"] or 0, 0, n["id"],
+                 {"kind": "network", "at": n["finished_at"] or n["created_at"], "session_id": n["session_id"],
+                  "device_label": n["device_label"], "mode": n["mode"], "flow_count": n["flow_count"],
+                  "hosts": json.loads(n["hosts_json"] or "[]")}) for n in net]
     entries.sort(key=lambda e: e[:3], reverse=True)
     return {"rule_id": rule_id, "effective": effective(rule_id), "override": override(rule_id),
             "entries": [e[3] for e in entries]}
