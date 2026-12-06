@@ -39,6 +39,21 @@ class PoolFieldsTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_frida_guard_is_passed_through_and_an_unknown_value_dropped(self):
+        runner_id, token = self._runner()
+        cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect", headers={"Authorization": f"Bearer {token}"})
+        ws = cm.__enter__()
+        try:
+            self._hello(ws, token, [dict(DEVICE, frida_guard="iptables", frida_guard_reason="r" * 999),
+                                    dict(DEVICE, serial="odd", frida_guard="<b>", frida_guard_reason="x")])
+            devices = {d["serial"]: d for d in self.client.get("/api/v1/dynamic/devices").json()}
+            self.assertEqual(devices["emu-5554"]["frida_guard"], "iptables")
+            self.assertEqual(devices["emu-5554"]["frida_guard_reason"], "r" * 300)
+            self.assertIsNone(devices["odd"]["frida_guard"])
+            self.assertIsNone(devices["odd"]["frida_guard_reason"])
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_an_older_runner_reports_no_pool(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)

@@ -16,15 +16,15 @@ Traffic capture through the bridge is section 7 (phase 2).
 ## 1. Agent ⇄ web WebSocket
 
 `wss://<server>/api/v1/dynamic/agents/ws` (or `ws://` for an http server), header `Authorization: Bearer <agent
-token>` (the token from pairing). Unknown token: close 4401. Dynamic disabled: close 4404. A second connection for
-the same agent replaces the first. The app connects only while **Sessions from this server** is on (a switch in the
+token>` (the token from pairing). Unknown token: close 4401. Dynamic disabled: close 4404. Over a rate limit
+(§ 6): close 4429. A second connection for the same agent replaces the first. The app connects only while **Sessions from this server** is on (a switch in the
 app, on by default after pairing) and keeps the connection in a foreground service with a visible notification.
 
 Text frames are JSON objects with a `type`. Binary frames carry relayed TCP bytes (section 3).
 
 | Direction | `type` | Fields |
 |---|---|---|
-| agent → web | `hello` | `status`: the same object as `MALIMITE_AGENT` / heartbeat, plus `root` (bool: su works for the app), `sessions_enabled` (bool) |
+| agent → web | `hello` | `status`: the same object as the status provider (RUNNER.md, Agent status) / heartbeat, plus `root` (bool: su works for the app), `sessions_enabled` (bool) |
 | agent → web | `status` | `status`: sent whenever it changes |
 | web → agent | `cmd` | `id` (string, unique per connection), `op`, `args` (object) |
 | agent → web | `result` | `id`, `ok` (bool), `data` (object, on success) or `error` (string, on failure) |
@@ -37,10 +37,11 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 | `status` | none | `status` | |
 | `consent` | `session_id`, `package`, `summary` (string, ≤ 500 chars), `timeout_s` (≤ 120) | `{}` | Shows a full-screen prompt on the phone: Allow / Deny. Deny or timeout: `ok: false`, `error` says which. Every session asks. |
 | `install` | `url` (absolute, same origin as the server), `sha256`, `package`, `size` | `version_name` | Downloads with the agent's Bearer token, checks size and SHA-256, installs with `su -c pm install -r -t`. No root: `ok: false`, "Root is not granted to Malimite Agent". |
-| `frida_start` | none | `port`, `version` | Starts the agent's own frida-server (downloaded or bundled) on its configured port. Already listening: ok. |
+| `frida_start` | none | `port`, `version`, `token`, `guard`, `guard_reason` | (Re)starts the agent's own frida-server (downloaded or bundled) on its configured port with a new random `--token` (null: a fork without the option, or a frida-server that is not the agent's holds the port and is kept), and adds the port guard: iptables chain `MALIMITE_FRIDA` lets only root, shell and the agent's uid (the relay) connect to the port. `guard`: `token+iptables` / `token` / `iptables` / `none`. The token travels only in this answer, over the authenticated WebSocket, to the runner; it is never logged or in the status. The guard is removed by `frida_stop`, `force_stop`, a bridge drop and the service's start. An agent that answers no `guard` is reported `none`. |
 | `frida_stop` | none | `{}` | |
 | `frida_prompt` | `reason` (string, ≤ 200 chars) | `{}` | Shows a notification "Install a frida-server" with the reason; tapping it opens the agent's Frida server screen (the same screen the deep link `malimite://frida` opens). Needs no session, but like every command except `status` it is refused while sessions are switched off on the phone (the bridge is only connected while they are on). At most one prompt per 60 s is shown; a later one answers `{throttled: true}`. The web sends it from `POST /api/v1/dynamic/agents/{agent_id}/frida-prompt` (API key) when a reviewer presses **Send prompt to phone** for a device without frida-server; the bridge runner may send it through `cmd` too. |
 | `app_uid` | `package` | `uid` | PackageManager, no root. |
+| `app_pid` | `session_id`, `package` | `pid` or null | `su -c pidof`. The runner waits for the app with it in attach mode, instead of Frida's application list, which injects into system_server. Agent 0.3.0 and later. |
 | `force_stop` | `package` | `{}` | `su -c am force-stop`. |
 | `tcp_open` | `stream` (uint32), `port` | `{}` | Connects to `127.0.0.1:port` on the phone. **Only the frida-server port the agent itself runs is allowed**; any other port: `ok: false`. |
 | `tcp_close` | `stream` | `{}` | Either side may send it (as a `cmd` from web, or as `{"type": "tcp_close", "stream": n}` from the agent when the phone side closes). |
@@ -87,6 +88,12 @@ this purpose on each start (the previous bridge token is revoked), label `Malimi
 | `DYNAMIC_AGENT_BRIDGE_JAVA_BRIDGE` | `MALIMITE_JAVA_BRIDGE` | Frida 17 Java bridge bundle (one serves every 17.x client) |
 | `DYNAMIC_AGENT_BRIDGE_WEB_URL` | `MALIMITE_WEB_URL` | Optional. Default `http://127.0.0.1:<PORT>`, with `PORT` the same setting `web/run.sh` and the Dockerfile pass to uvicorn; set it when the server does not listen on loopback |
 
+**Getting the app.** `DYNAMIC_AGENT_APK` (web/.env) names a Malimite Agent APK file. When set, `GET /agent/download`
+serves it and `GET /agent/download/info` returns `{available, name, size, sha256}`, both without the API key (a phone
+without the app has no key; the APK is the open-source agent and says nothing about this server), at most 10 downloads
+per IP in 10 minutes. **Pair a device** shows the link and SHA-256, and the phone's pairing page offers
+**Download Malimite Agent**. Name the file with its version (e.g. `malimite-agent-0.3.0.apk`): the name is shown as is.
+
 The web restarts the child if it exits (at most once a minute) and stops it on shutdown. Its log goes to
 `<scan_dir>/../agent-bridge.log`.
 
@@ -97,12 +104,13 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 - `list_devices` / `device_info`: one device per connected agent: serial `agent:<agent_id>`, label = model, platform
   android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
   `frida_server` = running version or `none`, `frida_client`, `frida_match` and `frida_client_status` for the
-  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`).
+  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`, `agent_status_verified: true`, since the paired agent sends it itself).
 - `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
   `frida_start`.
 - `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
   `runner.frida_client` event says which) → `tunnels` to the agent's frida port → the Frida worker connects to
-  `127.0.0.1:<local>` and does spawn/attach/script exactly as for `AndroidBackend.open_run` (shared code, not a copy).
+  `127.0.0.1:<local>` with `frida_start`'s token and does spawn/attach/script exactly as for `AndroidBackend.open_run`
+  (shared code, not a copy; attach on Android 15+ by `MALIMITE_FRIDA_SPAWN`, from the listing's `sdk`).
   No frida-server: the session fails with "This device has no frida-server. Install one in Malimite Agent › Frida
   server." A `frida` module in the runner's own Python, if any, is not used.
 - `setup_traffic` / `teardown_traffic`: section 7.
@@ -112,9 +120,26 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 
 - The phone owner decides: sessions are off with one switch, and each session needs a tap on the phone.
 - The relay reaches only the agent's frida-server port, never other localhost services on the phone.
+- frida-server runs as root on 127.0.0.1, which every app on the phone can reach: it runs with a per-start token, and
+  during a session an iptables owner guard lets only root, adb and the agent connect (section 1, `frida_start`).
 - Tunnel listeners bind to 127.0.0.1 on the server; bridge calls need the bridge runner's token.
 - The APK URL is one-time, agent-bound and short-lived; the agent verifies size and SHA-256 before installing.
 - Root actions (install, frida, force-stop) use su and fail clearly without it.
+- Rate limits (`web/app/dynamic/ratelimit.py`, in memory, per process; HTTP 429 with `Retry-After`):
+
+  | Endpoint | Limit |
+  |---|---|
+  | `POST /agents/pair` | 10 attempts/min per IP; 20 wrong codes/10 min per IP; 60 wrong codes/min from all IPs |
+  | heartbeat, unpair, APK download | 120/min per IP, 30/min per agent (heartbeat is 2/min) |
+  | any agent token route or the WebSocket | 20 unknown tokens/10 min per IP locks the IP out |
+  | WebSocket connect | 60/min per IP, 20/min per agent (close 4429 before accept) |
+
+  A pairing code is `secrets.token_urlsafe(16)` (128 bits) and lives 10 minutes, so the global cap allows at most
+  600 guesses per code: a success chance of 600 / 2^128 (about 2e-36) per live code. The global cap lets anyone
+  delay pairing by up to a minute; the code's entropy alone would suffice, the cap only keeps the noise down.
+  Client IP is the socket peer as uvicorn reports it: uvicorn takes X-Forwarded-For only from `--forwarded-allow-ips`
+  (default 127.0.0.1). Behind a proxy on another host, set that to the proxy's address, or every client shares the
+  proxy's limits. Several web workers would each keep their own counts.
 
 ## 7. Traffic capture through the bridge (phase 2)
 

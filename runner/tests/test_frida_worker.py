@@ -21,6 +21,7 @@ import os, threading, time
 __version__ = "16.5.1"
 MODE = os.environ.get("STUB_FRIDA_MODE", "")
 class NotSupportedError(Exception): pass
+class TimedOutError(Exception): pass
 class _Script:
     def __init__(self, s): self.s, self.handlers = s, []
     def on(self, sig, fn): self.handlers.append(fn)
@@ -46,7 +47,10 @@ class _Device:
     def spawn(self, argv):
         if MODE == "fail": raise RuntimeError("unable to connect to remote frida-server")
         return 42
-    def attach(self, pid): return _Session()
+    def attach(self, pid):
+        if os.environ.get("STUB_FRIDA_ATTACHED"): open(os.environ["STUB_FRIDA_ATTACHED"], "w").write(str(pid))
+        return _Session()
+    def enumerate_applications(self): raise RuntimeError("enumerate_applications must not be used in attach mode")
     def resume(self, pid): open(os.environ["STUB_FRIDA_RESUMED"], "w").write(str(pid))
 class _Manager:
     def add_remote_device(self, address): return _Device()
@@ -137,6 +141,30 @@ class WorkerProcessTests(_Base):
         self.assertEqual(len(calls), 1)
         run.stop()  # the reader still saw the worker's end: stop finishes and ends once
         self.assertEqual(self.ended, [None])
+
+    def test_attach_mode_finds_the_pid_without_frida_and_never_lists_apps(self):
+        attached = Path(self.tmp.name) / "attached"
+        os.environ["STUB_FRIDA_ATTACHED"] = str(attached)
+        self.addCleanup(os.environ.pop, "STUB_FRIDA_ATTACHED", None)
+        pids = iter([None, None, 4321, 4321])
+        with patch.object(android.time, "sleep"):
+            run = android.frida_run("127.0.0.1:40001", "com.example", [_probe()], self.events.append, self._on_end,
+                                    None, self.cleanup, python=self.python, spawn=False, find_pid=lambda: next(pids))
+        self.assertEqual(attached.read_text(), "4321")
+        self.assertFalse(self.resumed.exists())  # attached, not spawned: nothing to resume
+        waiting = [e for e in self.events if e["kind"] == "runner.launch" and e["data"]["state"] == "waiting"]
+        self.assertEqual(len(waiting), 1)
+        run.stop()
+
+    def test_attach_mode_gives_up_when_the_app_is_never_opened(self):
+        with self.assertRaisesRegex(RuntimeError, "was not opened within"):
+            android.wait_for_pid("com.example", lambda: None, self.events.append, wait=0)
+
+    def test_pidof_parsing(self):
+        self.assertEqual(android.parse_pidof("4321\n"), 4321)
+        self.assertEqual(android.parse_pidof("17 18"), 17)
+        self.assertIsNone(android.parse_pidof(""))
+        self.assertIsNone(android.parse_pidof("pidof: not found"))
 
     def test_a_killed_worker_ends_the_run(self):
         run = self._run()

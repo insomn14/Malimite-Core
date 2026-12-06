@@ -15,7 +15,7 @@ class _Device(AndroidBackend):
         self.calls: list[str] = []
         self.pids = "111 222"
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         cmd = " ".join(str(a) for a in args)
         self.calls.append(cmd)
         if cmd.startswith("shell kill"):

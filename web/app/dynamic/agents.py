@@ -90,5 +90,7 @@ def remove(agent_id: str) -> bool:
 
 def reset() -> None:
     """Tests only."""
+    from . import ratelimit
     _codes.clear()
     _beats.clear()
+    ratelimit.reset()

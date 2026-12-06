@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     # Where the bridge runner reaches this server. Empty: http://127.0.0.1:<PORT>, which assumes uvicorn listens on
     # loopback (HOST 127.0.0.1 or 0.0.0.0) at the same PORT this file sets (web/run.sh and the Dockerfile read it).
     dynamic_agent_bridge_web_url: str = ""
+    # The Malimite Agent APK offered for download at /agent/download (Pair a device and the phone's pairing page).
+    # Empty: no download is offered. The file name is shown as is, so name it with its version.
+    dynamic_agent_apk: str = ""
 
     # AI Assistant (chat agent)
     chat_max_turns: int = 20

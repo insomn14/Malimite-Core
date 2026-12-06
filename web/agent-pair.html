@@ -19,6 +19,7 @@ p{margin:0 0 1rem}
 .open{display:block;text-align:center;background:var(--ink);color:var(--on-ink);text-decoration:none;font-weight:600;
   border-radius:12px;padding:1rem;margin:1.5rem 0 .75rem}
 .open:focus-visible{outline:3px solid var(--muted);outline-offset:3px}
+.open.alt{background:var(--surface);color:var(--text);border:1px solid var(--border)}
 .note{background:var(--warn-bg);color:var(--warn-text);border-radius:10px;padding:.75rem 1rem}
 .link{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.75rem;
   font:.8rem/1.4 ui-monospace,monospace;word-break:break-all;user-select:all}
@@ -33,6 +34,8 @@ p{margin:0 0 1rem}
     <p class="note" id="noapp" hidden>Malimite Agent is not installed. Install the Malimite Agent APK first, then
       scan the QR code again.</p>
     <a class="open" id="open" href="#">Open in Malimite Agent</a>
+    <a class="open alt" id="get" href="/agent/download" hidden>Download Malimite Agent</a>
+    <p class="muted" id="getinfo" hidden></p>
     <p class="muted">Install the Malimite Agent APK first if the button does nothing. The code works once and expires
       10 minutes after the QR code was shown.</p>
     <p class="muted">Or copy this link and open it on the device:</p>
@@ -55,6 +58,14 @@ p{margin:0 0 1rem}
   document.getElementById('link').textContent = link;
   document.getElementById('noapp').hidden = !new URLSearchParams(location.search).has('noapp');
   document.getElementById('ok').hidden = false;
+  fetch('/agent/download/info').then(r => r.ok ? r.json() : null).then(a => {
+    if (!a || !a.available) return;
+    document.getElementById('get').hidden = false;
+    const info = document.getElementById('getinfo');
+    info.textContent = `${a.name}, ${(a.size / 1048576).toFixed(1)} MB. SHA-256 ${a.sha256}. Android asks you to allow ` +
+      'installing apps from your browser; after installing, come back and tap Open in Malimite Agent.';
+    info.hidden = false;
+  }).catch(() => {});
 })();
 </script>
 </body>

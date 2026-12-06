@@ -12,10 +12,10 @@ class RecordingBackend(AndroidBackend):
         self.calls, self.fail_on, self.proxy, self.leftover = [], fail_on or (), proxy, leftover
         self.adb_root, self.su = adb_root, su
 
-    def _run(self, *args, timeout=60.0):
+    def _run(self, *args, timeout=60.0, input=None):
         return 0, ""
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         self.calls.append(args)
         flat = " ".join(args)
         if any(f in flat for f in self.fail_on):
@@ -45,7 +45,7 @@ class AgentBackend(RecordingBackend):
         self.vpn_after_start = vpn_after_start
         self.modes = ["proxy"]  # what the agent build can do; 0.1.0 reports nothing
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         flat = " ".join(args)
         if flat == f"shell pm path {android.AGENT_PACKAGE}":
             self.calls.append(args)

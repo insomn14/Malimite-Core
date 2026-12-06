@@ -37,19 +37,18 @@ details. `MainActivity` is `singleTop`: a second `am start` while it is on top i
 | login | `POST http://httpbin.org/post` with username/password form body, `Authorization: Basic`, `Cookie`, `X-Api-Key`; then `GET https://jsonplaceholder.typicode.com/posts/1` | traffic / `net.http` | - | 0233, 0233b, 0235 | DYN-NET-CLEARTEXT httpbin.org, DYN-NET-CREDS httpbin.org (authorization, cookie, x-api-key) |
 | apikey | `GET https://httpbin.org/get?api_key=..&token=..` and the same over http | traffic / `net.http` | - | 0233, 0233b | DYN-NET-URLSECRET httpbin.org/get (api_key, token), DYN-NET-CLEARTEXT httpbin.org |
 | pinning | `HttpsURLConnection` to `https://httpbin.org/anything/pinned` with a custom `X509TrustManager`: platform validation (`X509TrustManagerExtensions`), then an SPKI pin on the validated chain | net-pinning-observe / `net.tls.pin` (proxy side) | - (assessment only) | ASSESS-SSL-PINNING present | none; `pinning_observed` INFO candidate under MITM |
-| webview | JavaScript on, `addJavascriptInterface(WalletBridge)`, file access on; loads `file://.../files/receipt.html`, `loadData`, `https://example.org/`, `http://example.com/wallet/help` | webview-load / `webview.load` | 0233 CONFIRMED, 0252 CONFIRMED | 0252, 0334, 0233 | DYN-NET-CLEARTEXT example.com |
+| webview | JavaScript on, `addJavascriptInterface(WalletBridge)`, file access on, all set inside a lambda (the scan reports it under `webview()`); loads `file://.../files/receipt.html`, `loadData`, `https://example.org/`, `http://example.com/wallet/help` | webview-load / `webview.load` | 0233 CONFIRMED, 0252 CONFIRMED | 0252, 0334, 0233 | DYN-NET-CLEARTEXT example.com |
 | ipc | explicit broadcast to the exported `PushReceiver`; deep link `malimitewallet://transfer?to=demo-merchant&amount=12.50` into the exported `TransferActivity` (closes itself after 1.5 s when opened by the app) | intent-recv / `ipc.intent.recv` | - (probe maps no rule) | 0364, 0366, 0393, 0394 | - |
 
-Also reported by the static scan from the manifest: 0216 and 0262 (`allowBackup=true`), 0242 (NSC without
-pin-set). `expected.json` holds the same mapping for the E2E harness.
+Also reported by the static scan from the manifest: 0216 and 0262 (`allowBackup=true`), 0242 (an NSC is
+declared). From `res/xml/network_security_config.xml`: 0235 (`cleartextTrafficPermitted="true"`), 0286 (trust
+anchors include `src="user"`) and 0243 (a pin-set for an unused domain that expired in 2020, so Android does not
+enforce it). `expected.json` holds the same mapping for the E2E harness.
 
 Static rules that this app does not produce:
 
 - **MASTG-TEST-0324b** (root detection absent) is an ABSENCE rule; the app has root detection, so 0324 fires
   instead. The probe still returns REFUTED for 0324b, which has no static row to land on.
-- **MASTG-TEST-0286** (NSC trusts user CAs): the NSC does trust user CAs, but the scanner reads `res/xml` from the
-  raw APK, which is binary XML; `Files.readString` fails and the error is ignored in
-  `JadxIngest.ingestResources`, so no NSC snippet is stored for any compiled APK. A scanner gap.
 
 The `detect.frida` event (a frida-server file on the device) makes correlate mark any otherwise undecided rule
 INCONCLUSIVE. Every rule the probes map is decided by an event here, so this changes nothing in a full run.

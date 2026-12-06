@@ -5144,6 +5144,14 @@ async function dynFridaPrompt(btn, agentId) {
   }
 }
 
+// What keeps other apps on the device off frida-server's port; '' when the runner does not say.
+function dyngFridaGuard(d) {
+  const label = {'token+iptables': 'Port guarded: token + iptables', token: 'Port guarded: token only',
+    iptables: 'Port guarded: iptables only', none: 'Port open to every app on the device'}[d.frida_guard];
+  if (!label) return '';
+  return `<div class="${d.frida_guard === 'none' ? 'dyng-warn' : 'muted'}" style="font-size:.76rem;margin-top:.2rem" title="${escAttr(d.frida_guard_reason || '')}">${esc(label)}</div>`;
+}
+
 function dyngFridaCell(d, runners = [], agents = []) {
   const chip = DYN_FRIDA_CHIP[d.frida_client_status];
   if (chip) {
@@ -5193,7 +5201,9 @@ function dyngPreflight(d, runners = []) {
   if (d.agent_version) out.push(['ok', `Malimite Agent ${d.agent_version}`, (d.agent_modes || []).includes('tunnel')
     ? 'Traffic capture routes only the app under test, and can tunnel apps that ignore the proxy setting.'
     : 'Traffic capture routes only the app under test. Update the agent to 0.2.0 or later for tunnel mode.']);
-  else out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
+  if (d.agent_version && d.agent_status_verified === false) out.push(['warn', 'Malimite Agent status unverified',
+    'This agent version reports its status through logcat, which any app on the device can write. Update Malimite Agent: newer versions answer over adb only.']);
+  if (!d.agent_version) out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
   if (dyngKnown(d.abi)) out.push(['ok', 'ABI ' + d.abi, 'frida-server and native code must be built for this ABI.']);
   else out.push(['unk', 'ABI: unknown', '']);
   return out;
@@ -5252,11 +5262,17 @@ async function dynPairAgent() {
   } catch (e) { uiAlert(e.message, 'Pairing failed'); return; }
   const local = /^(localhost|127\.|\[::1\])/.test(location.hostname);
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
+  const apk = await fetch('/agent/download/info').then(r => r.ok ? r.json() : null).catch(() => null);
   await uiDialog({title: 'Pair a device', icon: 'plug', alert: true, confirmLabel: 'Done', wide: true, html: `
     <div class="dyn-pair">
       <div class="dyn-pair-qr">${p.qr_svg}</div>
       <ol class="dyn-pair-steps">
-        <li>Install <strong>Malimite Agent</strong> on the device (the APK from the malimite-android project).</li>
+        <li>Install <strong>Malimite Agent</strong> on the device. ${apk?.available
+          ? `<a href="/agent/download" download>Download ${esc(apk.name)}</a> (${(apk.size / 1048576).toFixed(1)} MB,
+            SHA-256 <span class="mono" style="word-break:break-all">${esc(apk.sha256)}</span>). A phone without the app
+            gets the same download on the page the QR code opens.${local ? ` Over USB:
+            <pre class="dyn-pre">adb install -r ${esc(apk.name)}</pre>` : ''}`
+          : 'This server offers no APK (set <span class="mono">DYNAMIC_AGENT_APK</span>); build it from the malimite-android project.'}</li>
         ${local ? `<li>This server is only reachable on this computer. Connect the device with USB and run
           <pre class="dyn-pre">adb reverse tcp:${esc(port)} tcp:${esc(port)}</pre></li>` : ''}
         <li>In Malimite Agent, tap <strong>Scan or paste QR code</strong> and point it at this code. The phone's own
@@ -5290,7 +5306,7 @@ function dyngDevices(view, status) {
       <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
       <td class="mono">${dyngVal(d.abi)}</td>
       <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
-      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}</td>
+      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}${dyngFridaGuard(d)}</td>
       <td>${esc(d.runner_label || '')}</td>
       <td>${d.busy_session_id
         ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`

@@ -112,7 +112,7 @@ class VerdictRule(BaseModel):
     result: Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
     confidence: Literal["HIGH", "MEDIUM", "LOW"]
     # Severity of the DYN- finding a CONFIRMED verdict creates. Absent: the confidence decides.
-    severity: Literal["HIGH", "MEDIUM", "LOW", "INFO"] | None = None
+    severity: Severity | None = None  # the shared alias: two Literals with the same members share one cached type
 
 
 class ProbeManifest(BaseModel):
@@ -420,6 +420,10 @@ class DeviceOut(BaseModel):
     frida_server_binary_error: str | None = None
     agent_version: str | None = None        # Malimite Agent installed on the device, or None
     agent_modes: list[str] | None = None    # capture modes it supports: proxy, tunnel
+    agent_status_verified: bool | None = None  # False: read from logcat (an agent without the status provider)
+    # What keeps other apps on the device off frida-server's port (PROTOCOL.md section 4).
+    frida_guard: Literal["token+iptables", "token", "iptables", "none"] | None = None
+    frida_guard_reason: str | None = None
 
 
 class ProbeOut(BaseModel):

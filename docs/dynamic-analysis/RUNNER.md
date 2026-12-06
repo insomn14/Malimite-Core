@@ -83,6 +83,7 @@ In external mode, use one device per runner: the forward is for one port.
 | `MALIMITE_FRIDA_MATCH` | no | `exact` (default) or `major`. |
 | `MALIMITE_FRIDA_AUTO_INSTALL` | no | `1` (default): install a missing client from PyPI. `0`: never. |
 | `MALIMITE_FRIDA_SERVER_PORT` | no | Managed mode: device port the managed frida-server listens on. Default 27042; set another port when a frida-server someone else runs already holds 27042. The binary is then pushed as `malimite-frida-server-<port>`, so a `malimite-frida-server` Malimite Agent started is neither replaced nor killed. |
+| `MALIMITE_FRIDA_SPAWN` | no | `auto` (default): attach on Android 15+ (SDK 35), spawn below. `never`: always attach. `always`: always spawn. See [frida-server port guard and attach mode](#frida-server-port-guard-and-attach-mode). |
 | `MALIMITE_JAVA_BRIDGE` | yes, with Frida 17 | Path to the Java bridge bundle (see below). |
 
 ### Java bridge (Frida 17)
@@ -100,6 +101,7 @@ Frida 17 session without the bundle, and says so in the session error. One bundl
 (one built with 17.5.2 runs on 17.28.0); the worker prepends it only when its client is 17 or newer.
 | `MALIMITE_API_KEY` | if the server has `API_KEY` | Used to download the APK. |
 | `MALIMITE_ADB_CONNECT` | no | Comma-separated `host:port` targets to `adb connect` before listing devices, for example `192.168.0.111:5555`. |
+| `MALIMITE_SERIALS` | no | Comma-separated adb serials this runner may use, for example `emulator-5554,R58M123`. Other devices are never probed, listed (also in later `devices` updates), or prepared; a start for one fails. The runner logs each skipped serial once. Empty or unset: every device `adb devices` shows. Only the `android` backend. |
 | `MALIMITE_RUNNER_LABEL` | no | Shown in the UI. |
 | `MALIMITE_ADB` | no | adb binary, default `adb`. |
 | `MALIMITE_RUNNER_WORKDIR` | no | Where downloaded APKs go while a session runs. Each APK is deleted when its session ends. |
@@ -178,8 +180,45 @@ emulator profile above, so the page can be tried without a device.
    in the Frida worker, spawns the app, attaches, loads one combined script, and resumes the app.
 4. Streams numbered events to the web service and keeps each one until it is acked, so a dropped
    connection does not lose events.
-5. On stop, unloads the script, detaches, and removes the forward. The app keeps running. The
+5. On stop, unloads the script, detaches, and removes the forward and the port guard. The app keeps running. The
    APK file is deleted.
+
+## frida-server port guard and attach mode
+
+frida-server listens on `127.0.0.1:<port>` on the device and runs as root, so without protection any app on the
+device can connect to it and instrument any process. Two layers:
+
+- **Token.** A frida-server the runner starts (managed mode, or Malimite Agent's binary copied over adb) gets a new
+  random `--token` per start, when its `--help` offers that option (official 16.x and 17.x do; a fork that does not
+  starts without one). The token is fed to the device shell on stdin, so it is on no command line of the runner host
+  (`ps` on a shared machine), of adb or of su (Magisk logs su commands). frida-server's own argv holds it, but that
+  process is root's and `/proc` is mounted `hidepid=2` (Android 7+), so apps cannot read it; only root and the
+  `readproc` group (shell, i.e. adb) can. It stays in the runner's memory and the Frida worker's stdin. A running copy
+  this runner process did not start (its token is unknown) is replaced.
+- **iptables owner guard.** While a session runs, a filter `OUTPUT` chain `MALIMITE_FRIDA_ADB` resets TCP to the
+  frida-server port over `lo` (127.0.0.1, ::1 and the device's own addresses; IPv6 best effort) unless the socket's
+  owner is root (0), shell (2000: `adb forward` goes through adbd) or Malimite Agent's uid. This also protects a
+  frida-server the operator started (external mode, or one Malimite does not manage), which has no token. It needs
+  root; it is removed when the run ends, is stopped or fails to start, and on runner start (reconcile) for a chain an
+  earlier runner left behind. Malimite Agent's own chain is `MALIMITE_FRIDA`; neither removes the other.
+
+Preflight reports the result as `frida_guard` (`token+iptables`, `token`, `iptables`, `none`) and
+`frida_guard_reason`: before a session what one would get, afterwards what the last one got. A session with less
+than `token+iptables` says so in its `runner.launch` event.
+
+**Attach on Android 15+.** Spawning makes frida-server inject into zygote and system_server; on a Xiaomi with Android
+16 (HyperOS, KernelSU, arm64) system_server crashed during a session. With `MALIMITE_FRIDA_SPAWN=auto` (default) the
+runner attaches on SDK 35 and later: the session shows a `runner.launch` event (`state: attaching`, then `waiting`)
+asking you to open the app on the phone, and the probes attach once it runs, so its start-up is not observed. A
+frida-server the runner starts for attach mode also gets `-C` (no crash reporter integration in system_server) and
+`-P` (no preload into zygote) when it offers them. `MALIMITE_FRIDA_SPAWN=always` restores spawning.
+
+In attach mode Frida touches the app alone: the runner finds its pid without Frida (`adb shell pidof`, or the agent's
+`app_pid` over the bridge) and the worker attaches to that pid. Frida's application list (`enumerate_applications`)
+injects an agent into system_server; on the same Xiaomi, after that frida-server was later stopped with `kill -9`,
+system_server crashed in a leftover Frida hook (SIGSEGV in `OomAdjuster.setAppAndChildProcessGroup`) when the next
+session reinstalled the app. Malimite Agent 0.3.0 also stops frida-server with SIGTERM first (it then unloads its
+agents) and keeps a server it started instead of restarting it for every session.
 
 ## Known limits (D1)
 
@@ -234,6 +273,15 @@ consent dialog blocks the session, starts the VPN with `am start` (the agent's c
 `android.permission.DUMP`, which only the adb shell holds), hands it the session's proxy CA, and waits for the agent
 to confirm. Teardown stops the VPN. On reconnect, a VPN an earlier runner left pointing at `127.0.0.1` is stopped.
 The `runner.traffic` event says which path was used.
+
+**Agent status.** The runner reads the agent's state (VPN, CA, frida-server, capture modes) from its content
+provider: `adb shell content query --uri content://io.malimite.agent.status/status` returns one row,
+`Row: 0 json={...}`. The provider requires `android.permission.DUMP` (only the adb shell holds it) and only the app
+that owns the authority can answer; the runner checks in `dumpsys package io.malimite.agent` that the agent's
+`StatusProvider` owns `io.malimite.agent.status` before reading it. When it does, a failed read gives no status and
+logcat is never read. Only an agent without the provider falls back to the older `MALIMITE_AGENT {json}` logcat
+line (with a nonce); any app can write such a line, so that device reports `agent_status_verified: false` and the
+web preflight shows a warning. Either way the frida-server path is never taken from the status.
 
 Pairing (Dynamic › Devices › Pair a device) shows a one-time QR code. The phone's camera opens
 `<server>/agent/pair#<code>`, a page with an **Open in Malimite Agent** button that hands the `malimite://pair`

@@ -25,7 +25,7 @@ class _Device(AndroidBackend):
         self.listen = listen  # the port the running frida-server listens on
         self.calls: list[str] = []
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         cmd = " ".join(str(a) for a in args)
         self.calls.append(cmd)
         if cmd == "shell id":
@@ -70,10 +70,18 @@ class AgentFridaTests(unittest.TestCase):
         self.assertFalse(any(c.startswith("push") for c in dev.calls))
         self.assertEqual(dev.running, "333")
 
-    def test_same_binary_already_running_is_kept(self):
+    def test_same_binary_this_runner_started_is_kept(self):
         dev = _Device(BUNDLED, remote_sha=SHA, running="812")
+        dev._started["emu-1"] = ("812", "tok", False)
         dev._ensure_frida_server("emu-1")
         self.assertFalse(any(c.startswith(("shell cp", "shell kill")) or "-l 127.0.0.1" in c for c in dev.calls))
+        self.assertEqual(dev._started["emu-1"], ("812", "tok", False))
+
+    def test_same_binary_started_by_someone_else_is_restarted_since_its_token_is_unknown(self):
+        dev = _Device(BUNDLED, remote_sha=SHA, running="812")
+        dev._ensure_frida_server("emu-1")
+        self.assertIn("shell kill -9 812", dev.calls)
+        self.assertEqual(dev._started["emu-1"][0], "333")
 
     def test_any_agent_version_is_used_and_remembered_for_the_client_choice(self):
         dev = _Device(dict(BUNDLED, version="17.5.2"))

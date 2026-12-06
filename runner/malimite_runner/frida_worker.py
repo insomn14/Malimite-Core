@@ -4,6 +4,7 @@ whose version matches the device's frida-server (frida_pool.py). Standalone on p
 
 JSON lines. stdin (runner -> worker):
   {"op": "start", "address": "127.0.0.1:<port>", "package": ..., "java_bridge": <path or null>,
+   "token": <frida-server token or null>, "spawn": <false: wait for the app to be opened, then attach>,
    "probes": [{"id", "version", "sha256", "lib", "body", "params"}]}      first line, exactly once
   {"op": "stop"}                                                           unload, detach, exit (EOF does the same)
 stdout (worker -> runner):
@@ -55,19 +56,21 @@ def combined_script(probes: list, bridge: str = "") -> str:
     return "\n".join(parts)
 
 
-def wait_for_app(device, package: str, emit, why: str, wait=None) -> int:
+def wait_for_app(device, package: str, emit, why: str, wait=None, note: str | None = None) -> int:
     """The pid of `package` once it runs. Events before the attach (cold start) are missed: the event says so."""
     wait = SPAWN_FALLBACK_WAIT if wait is None else wait
+    text = note or f"frida-server cannot start {package} on this device; open the app on the phone now."
     emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
           "data": {"state": "waiting", "package": package, "timeout_s": int(wait), "reason": why[:200],
-                   "notes": [f"frida-server cannot start {package} on this device; open the app on the phone now. "
-                             "The probes attach once it runs, so its start-up is not observed."]}})
+                   "notes": [text + " The probes attach once it runs, so its start-up is not observed."]}})
     end = time.monotonic() + wait
     while True:
         pid = next((a.pid for a in device.enumerate_applications() if a.identifier == package and a.pid), 0)
         if pid:
             return pid
         if time.monotonic() > end:
+            if note:  # attach mode
+                raise RuntimeError(f"{package} was not opened within {int(wait)} s to attach to it")
             raise RuntimeError(f"frida-server cannot spawn apps on this device ({why}), and {package} was not "
                                f"opened within {int(wait)} s to attach instead")
         time.sleep(1.0)
@@ -97,14 +100,34 @@ def start(frida, req: dict, emit):
                                "refusing to load it")
     bridge = bridge_source(frida.__version__, req.get("java_bridge"))
     package = str(req["package"])
-    device = frida.get_device_manager().add_remote_device(str(req["address"]))
-    try:
-        pid, spawned = device.spawn([package]), True
-    except frida.NotSupportedError as exc:
-        # frida-server 17.28.0 on an Android 13 x86_64 emulator cannot spawn ("unable to locate
-        # android.os.Process.setArgV0() slot") but attaches fine: wait for the app to be opened, then attach.
-        pid, spawned = wait_for_app(device, package, emit, str(exc)), False
-    session = device.attach(pid)
+    token = req.get("token")
+    manager = frida.get_device_manager()
+    device = manager.add_remote_device(str(req["address"]), token=str(token)) if token else \
+        manager.add_remote_device(str(req["address"]))
+    if isinstance(req.get("pid"), int) and req["pid"] > 0:
+        # Attach mode: the runner found the pid without Frida (pidof). Frida's enumerate_applications injects an
+        # agent into system_server, and a frida-server stopped later left its hooks there: system_server crashed
+        # (SIGSEGV in OomAdjuster) on an Android 16 phone. So in attach mode Frida touches the app alone.
+        pid, spawned = req["pid"], False
+    elif req.get("spawn") is False:
+        # An older runner without a pid finder.
+        pid, spawned = wait_for_app(device, package, emit, "attach mode", note=f"Open {package} on the phone now."), \
+            False
+    else:
+        try:
+            pid, spawned = device.spawn([package]), True
+        except frida.NotSupportedError as exc:
+            # frida-server 17.28.0 on an Android 13 x86_64 emulator cannot spawn ("unable to locate
+            # android.os.Process.setArgV0() slot") but attaches fine: wait for the app to be opened, then attach.
+            pid, spawned = wait_for_app(device, package, emit, str(exc)), False
+    for attempt in range(3):
+        try:
+            session = device.attach(pid)
+            break
+        except frida.TimedOutError:  # the app was still starting: Frida could not sync with its agent yet
+            if spawned or attempt == 2:
+                raise
+            time.sleep(2.0)
     script = session.create_script(combined_script(probes, bridge))
     script.on("message", message_handler(emit))
     script.load()
