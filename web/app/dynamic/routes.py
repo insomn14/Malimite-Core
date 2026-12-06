@@ -109,9 +109,18 @@ async def dynamic_status() -> DynamicStatus:
         return DynamicStatus(enabled=False)
     return DynamicStatus(
         enabled=True,
-        runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True,
-                  "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
+        runners=[{"runner_id": c.runner_id, "label": c.label, "connected": True, "version": c.version,
+                  "last_seen": c.last_seen, "devices": len(c.devices), **_runner_frida(c)} for c in runners.all_live()],
         devices=_device_list())
+
+
+@router.get("/sessions/active")
+async def active_sessions() -> list[dict[str, Any]]:
+    """Sessions that are recording right now, across every scan (the navigation's REC chip). Like /status it answers
+    an empty list while the feature is off, so a client can poll it without checking the flag first."""
+    if not settings.dynamic_enabled:
+        return []
+    return await sessions.active_sessions()
 
 
 @router.post("/runners/token", response_model=RunnerTokenOut, status_code=201)
@@ -124,8 +133,12 @@ async def create_runner_token(body: RunnerTokenIn) -> RunnerTokenOut:
 @router.get("/runners")
 async def list_runners() -> list[dict[str, Any]]:
     _gate()
-    return [dict(r, connected=runners.get(r["runner_id"]) is not None, **_runner_frida(runners.get(r["runner_id"])))
-            for r in runners.list_runner_records()]
+    out = []
+    for r in runners.list_runner_records():
+        conn = runners.get(r["runner_id"])
+        out.append(dict(r, connected=conn is not None, version=conn.version if conn else None,
+                        last_seen=runners.last_seen(r["runner_id"]), **_runner_frida(conn)))
+    return out
 
 
 @router.get("/devices")
@@ -374,6 +387,16 @@ async def finalize_session(scan_id: str, session_id: str) -> dict[str, Any]:
     _gate()
     try:
         return await finalize_mod.finalize(scan_id, session_id)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/provisional")
+async def provisional_verdicts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
+    """Verdicts the events so far would give, for the live console. Not stored, not on any finding."""
+    _gate()
+    try:
+        return await finalize_mod.provisional(scan_id, session_id)
     except sessions.SessionError as exc:
         _raise(exc)
 

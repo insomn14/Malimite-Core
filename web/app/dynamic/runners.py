@@ -103,12 +103,14 @@ class RunnerConn:
     active_sessions: list[str] = field(default_factory=list)
     frida_clients: list[str] | None = None    # versions in the runner's Frida client pool; None: not reported
     frida_auto_install: bool | None = None
+    version: str | None = None                # the runner's own version from hello; None: not reported
 
     async def send(self, message: dict[str, Any]) -> None:
         await self.ws.send_json(message)
 
 
 _live: dict[str, RunnerConn] = {}
+_gone: dict[str, float] = {}   # runner_id -> last message time of its last socket (this process only)
 
 
 def attach(runner_id: str, ws: WebSocket) -> RunnerConn:
@@ -123,6 +125,14 @@ def attach(runner_id: str, ws: WebSocket) -> RunnerConn:
 def detach(conn: RunnerConn) -> None:
     if _live.get(conn.runner_id) is conn:
         del _live[conn.runner_id]
+        _gone[conn.runner_id] = conn.last_seen
+
+
+def last_seen(runner_id: str) -> float | None:
+    """When the runner last sent anything: now-ish while connected, else when its socket closed (None: not since
+    this server started)."""
+    conn = _live.get(runner_id)
+    return conn.last_seen if conn else _gone.get(runner_id)
 
 
 def get(runner_id: str) -> RunnerConn | None:
@@ -136,3 +146,4 @@ def all_live() -> list[RunnerConn]:
 def reset_live() -> None:
     """Test helper and startup: forget every connection."""
     _live.clear()
+    _gone.clear()

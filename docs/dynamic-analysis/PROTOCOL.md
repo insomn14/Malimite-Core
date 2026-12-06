@@ -203,7 +203,7 @@ duplicates. The stream reads from the database, so it also works for finished se
 | `GET /api/v1/dynamic/probes` | Catalog, filterable by `platform` and `intrusiveness`. |
 | `GET /api/v1/dynamic/probes/{id}` | One probe, including its pinned `sha256`. |
 | `POST /api/v1/scans/{id}/dynamic/sessions` | Create and start. Body: `{device_id, mode?, package?, probes[{id, params?}], consent{accepted, statement_version, scope_note?}}`. `mode` is `manual` (default) or `guided`; anything else is 422. 400 without consent, for a non-APK scan, for a package mismatch, or for an unknown probe or parameter. 409 when the runner is offline, the device is busy, or its `frida_client_status` is `missing` or `no_server`. 201 on success. |
-| `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count`. |
+| `GET /api/v1/scans/{id}/dynamic/sessions` | Sessions of the scan, newest first, with `event_count` and `verdict_counts` (`{CONFIRMED, REFUTED, NOT_REPRODUCED, INCONCLUSIVE}` of a finalized session, else null). |
 | `GET /api/v1/scans/{id}/dynamic/sessions/{sid}` | One session, with `mode` and `checklist` (`{rule_id: unix time of the tick}`). |
 | `PUT .../{sid}/checklist/{rule_id}` | Guided mode: tick (`{"done": true}`) or untick (`false`) the step for one rule. Returns the session. 404 for a rule the session's probes do not cover, 409 for a manual session, before the session is `running` (created, preparing), or once it has ended (the checklist is frozen then); ticks are accepted while `running`, `paused` or `stopping`. |
 | `POST .../{sid}/stop`, `.../pause`, `.../resume` | Control. |
@@ -268,7 +268,12 @@ Writes take the per-scan lock and refresh the summary.
 safe to repeat. It evaluates each selected probe's declarative `verdict` rules (`correlate.py`), stores
 `dyn_verdicts`, sets `DynVerdict`/`DynSessionId`/`DynEvidenceRef` on the rule's rows, inserts `DYN-NET-*`
 findings (deduped by RuleId and AffectedName), writes `dynamic_summary.json` into the scan directory and
-re-renders the report. `GET /verdicts` lists the stored verdicts.
+re-renders the report. `GET /verdicts` lists the stored verdicts. The rows of a rule carry the verdict of the
+session that speaks for it (VERDICT_OVERRIDES.md, "Which session speaks for a rule").
+
+`GET /dynamic/sessions/{sid}/provisional` runs the same evaluation on the events recorded so far, in any state, and
+returns `[{rule_id, verdict, confidence, reason, evidence}]` without storing anything. The live console shows these
+as PROVISIONAL; they never reach a finding, the summary or the report.
 
 | verdict | meaning |
 |---|---|

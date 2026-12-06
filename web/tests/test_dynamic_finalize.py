@@ -87,6 +87,47 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_provisional_verdicts_follow_the_live_events_and_store_nothing(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")], final=None)
+        try:
+            r = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional")
+            self.assertEqual(r.status_code, 200, r.text)
+            v = next(v for v in r.json() if v["rule_id"] == "MASTG-TEST-0232")
+            self.assertEqual((v["verdict"], v["evidence"]), ("CONFIRMED", [1]))
+            self.assertIsNone(self._row("MASTG-TEST-0232").get("DynVerdict"))  # nothing reaches the findings
+            self.assertEqual(self.client.get(f"{BUNDLE_SESSIONS}/{sid}/verdicts").json(), [])
+            listed = next(s for s in self.client.get(BUNDLE_SESSIONS).json() if s["session_id"] == sid)
+            self.assertIsNone(listed["verdict_counts"])  # not finalized
+            self.assertEqual(self.client.get(f"{BUNDLE_SESSIONS}/nope/provisional").status_code, 404)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_provisional_is_evaluated_once_until_a_new_event_arrives(self):
+        from web.app.dynamic import correlate, finalize as fin
+        fin._provisional_cache.clear()
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")], final=None)
+        try:
+            real = correlate.evaluate
+            with patch.object(correlate, "evaluate", side_effect=real) as ev:
+                first = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional").json()
+                again = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional").json()
+                self.assertEqual((first, ev.call_count), (again, 1))  # the console polls; nothing new, no new work
+                ws.send_json({"type": "event", "event": _crypto_event(sid, 2, "DES/CBC/PKCS5Padding")})
+                ws.receive_json()
+                self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional")
+                self.assertEqual(ev.call_count, 2)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_the_session_list_counts_each_finalized_session_verdicts(self):
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
+        try:
+            self.client.post(f"{BUNDLE_SESSIONS}/{sid}/finalize")
+            listed = next(s for s in self.client.get(BUNDLE_SESSIONS).json() if s["session_id"] == sid)
+            self.assertEqual(listed["verdict_counts"]["CONFIRMED"], 1)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_each_static_occurrence_says_whether_its_own_location_ran(self):
         with sqlite3.connect(self.db_path) as c:
             c.execute("DELETE FROM Vulnerabilities WHERE RuleId='MASTG-TEST-0232'")

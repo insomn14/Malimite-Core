@@ -401,6 +401,8 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
             conn.frida_clients = [str(v)[:32] for v in clients if isinstance(v, str)][:64]
         if isinstance(msg.get("frida_auto_install"), bool):
             conn.frida_auto_install = msg["frida_auto_install"]
+        if isinstance(msg.get("version"), str):
+            conn.version = msg["version"][:32]
         reported = [str(s) for s in msg.get("active_sessions") or []]
         known = {sid for sid, did in _active_device.items() if did.startswith(conn.runner_id + ":")}
         stop = [sid for sid in reported if sid not in known]
@@ -503,6 +505,25 @@ async def reconcile_on_startup() -> int:
 
 # ── queries ────────────────────────────────────────────────────────────────────
 
+async def active_sessions() -> list[dict[str, Any]]:
+    """The sessions that are active right now, across every scan. The global REC chip in the navigation shows
+    these: a session keeps recording (and may keep intercepting traffic) after the tester leaves its scan, so the
+    indicator cannot depend on the page that started it. Only what the chip needs: no events and no consent."""
+    out = []
+    for sid in list(_active_device):
+        scan_dir = _scan_of.get(sid)
+        if scan_dir is None:
+            continue
+        row = await _fetch_row(scan_dir, sid)
+        if row is None or row["state"] not in ACTIVE:
+            continue
+        out.append({"session_id": sid, "scan_id": row["scan_id"], "state": row["state"], "mode": row["mode"],
+                    "package": row["package"], "device_label": row["device_label"], "started_at": row["started_at"],
+                    "created_at": row["created_at"],
+                    "capture_traffic": bool(json.loads(row["options_json"] or "{}").get("capture_traffic"))})
+    return sorted(out, key=lambda s: s["created_at"] or 0)
+
+
 async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
     scan_dir = settings.scan_dir / scan_id
     if not dynamic_db_path(scan_dir).exists():
@@ -513,7 +534,11 @@ async def list_sessions(scan_id: str) -> list[dict[str, Any]]:
                 "SELECT s.*, (SELECT COUNT(*) FROM dyn_events e WHERE e.session_id = s.session_id) AS event_count "
                 "FROM dyn_sessions s WHERE s.scan_id = ? ORDER BY s.created_at DESC", (scan_id,)) as cur:
             rows = [dict(r) for r in await cur.fetchall()]
-    return [_row_out(r, int(r["event_count"])) for r in rows]
+        counts: dict[str, dict[str, int]] = {}  # finalized sessions only: the results list shows them per session
+        async with db.execute("SELECT session_id, verdict, COUNT(*) FROM dyn_verdicts GROUP BY session_id, verdict") as cur:
+            for sid, verdict, n in await cur.fetchall():
+                counts.setdefault(sid, {"CONFIRMED": 0, "REFUTED": 0, "NOT_REPRODUCED": 0, "INCONCLUSIVE": 0})[verdict] = n
+    return [dict(_row_out(r, int(r["event_count"])), verdict_counts=counts.get(r["session_id"])) for r in rows]
 
 
 async def get_session(scan_id: str, session_id: str) -> dict[str, Any] | None:
