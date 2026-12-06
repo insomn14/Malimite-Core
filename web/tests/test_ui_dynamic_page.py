@@ -136,10 +136,10 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_devices_table_shows_reported_preflight_columns(self):
         table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.live, re.S).group(0)
-        for header in ("Android", "ABI", "Root", "frida-server"):
+        for header in ("Device", "Type", "Root / JB", "frida-server", "State"):
             self.assertIn(f"<th>{header}</th>", table)
         healthy = re.search(r'<tr [^>]*data-device="r-ui:fake-0".*?</tr>', table, re.S).group(0)
-        for text in ("Android 13", "x86_64", "adbd as root", "16.5.1", "(matches)"):
+        for text in ("USB device", "Android 13 · SDK 33", "adbd as root", "16.5.1", "(matches)", "Ready"):
             self.assertIn(text, healthy)
         troubled = re.search(r'<tr [^>]*data-device="r-ui:R5CT".*?</tr>', table, re.S).group(0)
         self.assertIn("Not rooted", troubled)
@@ -149,6 +149,28 @@ class DynamicPageTests(unittest.TestCase):
         odd = re.search(r'<tr [^>]*data-device="r-ui:odd".*?</tr>', table, re.S).group(0)
         self.assertNotIn("function", odd)   # a root value like "constructor" is not looked up on the prototype
         self.assertIn("unknown", odd)
+
+    def test_devices_page_has_the_mockup_header_stats_and_planned_items(self):
+        tabs = re.search(r'<div class="seg" id="dyng-tabs".*?</div>', self.live, re.S).group(0)
+        agents = re.search(r'<button [^>]*aria-disabled="true"[^>]*>Agents <span class="chip">Planned</span>', tabs)
+        self.assertIsNotNone(agents)
+        self.assertIn('tabindex="-1"', agents.group(0))   # outside the roving order
+        self.assertIn("Devices &amp; Runner", self.live)
+        stats = re.search(r'<div class="dyng-stats">.*?<div class="dyng-split">', self.live, re.S).group(0)
+        self.assertIn("Connected", stats)
+        self.assertIn("bench", stats)
+        self.assertIn("Idle", stats)   # no session captures traffic
+        self.assertIn("Corellium", self.live)
+        self.assertIn('<span class="chip">Planned</span>', self.live)
+
+    def test_start_session_is_offered_only_on_a_device_that_can_run_one(self):
+        table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.pool_devices, re.S).group(0)
+        start = lambda s: re.search(rf'<tr [^>]*data-device="r-br:agent:{s}".*?<button [^>]*data-start[^>]*>',
+                                    table, re.S).group(0).rsplit("<button", 1)[1]
+        self.assertIn("disabled", start("a-1"))       # no frida-server
+        self.assertIn("disabled", start("a-2"))       # no Frida client, auto install off
+        self.assertNotIn("disabled", start("a-3"))    # the client installs on the first session
+        self.assertIn("Needs attention", table)
 
     def test_preflight_panel_marks_checks_for_the_selected_device(self):
         panel = re.search(r'<aside [^>]*id="dyng-preflight".*?</aside>', self.live, re.S).group(0)
