@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from ..events import InvalidEvent, validate_event
-from .android import ATTACHED_NOTE, Cancelled
+from .android import ATTACHED_NOTE, Cancelled, signature_mismatch_text
 from .base import Backend, ProbeSpec, RunHandle
 
 
@@ -43,6 +43,9 @@ class FakeBackend(Backend):
         # MALIMITE_FAKE_ATTACH_S, so the web UI's attach-mode messages and a stop while preparing can be checked by hand.
         attach = os.environ.get("MALIMITE_FAKE_ATTACH_S")
         self.attach_s: float | None = float(attach) if attach else None
+        # MALIMITE_FAKE_FAIL=install: the device has the app signed with another key (a session with reinstall gets
+        # past it); =attach: the app is never opened. Sessions that never run, for checking the web UI by hand.
+        self.fail = os.environ.get("MALIMITE_FAKE_FAIL", "")
 
     def list_devices(self) -> list[dict[str, Any]]:
         # Same fields as AndroidBackend.device_info(), with the values of the emulator profile in RUNNER.md.
@@ -66,6 +69,8 @@ class FakeBackend(Backend):
     def prepare(self, serial: str, apk_path: str, package: str, start: dict[str, Any] | None = None,
                 cancel: threading.Event | None = None) -> None:
         self.prepared.append((serial, apk_path, package, Path(apk_path).read_bytes()))
+        if self.fail == "install" and (start or {}).get("reinstall") is not True:
+            raise RuntimeError(signature_mismatch_text(package))
 
     def setup_traffic(self, serial, port, ca_pem, system_ca, package=None, socks_port=None):
         self.traffic_calls.append(("setup", serial, system_ca))
@@ -94,6 +99,10 @@ class FakeBackend(Backend):
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
                  on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
+        if self.fail == "attach":
+            emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                  "data": {"state": "waiting", "package": package, "timeout_s": 1, "reason": "attach mode"}})
+            raise RuntimeError(f"{package} was not opened within 90 s to attach to it")
         if self.attach_s is not None:
             def launch(state: str, **data: Any) -> None:
                 emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,

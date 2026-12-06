@@ -48,6 +48,16 @@ AGENT_FRIDA_DOWNLOADED = f"/data/data/{AGENT_PACKAGE}/files/frida/frida-server"
 CA_MOUNT_POINTS = ("/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts")
 UNKNOWN = "unknown"
 NO_FRIDA_SERVER = "This device has no frida-server. Install one in Malimite Agent › Frida server"
+# pm/adb install refusing an update signed with another key than the copy already on the device.
+SIGNATURE_MISMATCH = re.compile(r"INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match", re.I)
+
+
+def signature_mismatch_text(package: str) -> str:
+    """What happened and what to do, for an install refused with INSTALL_FAILED_UPDATE_INCOMPATIBLE."""
+    return (f"INSTALL_FAILED_UPDATE_INCOMPATIBLE: the device already has {package} signed with a different key, so "
+            "this build cannot be installed over it. Start the session again with \"Replace an install signed with "
+            f"another key\" (it uninstalls {package} first and deletes its data on the device), or uninstall "
+            f"{package} from the device yourself.")
 PROBE_TIMEOUT = 5.0     # per adb call while gathering device info; a device that does not answer is reported unknown
 PROBE_DEADLINE = 20.0   # for all the calls on one device together
 INFO_TTL = 30.0         # seconds a device's info is reused (hello and reconcile list devices back to back)
@@ -253,8 +263,14 @@ class AndroidBackend(Backend):
             self._root_mode(serial)
             self._ensure_frida_server(serial)
             self._forward(serial)
+        if (start or {}).get("reinstall") is True:
+            # The tester agreed to lose the app's data (consent). Only the package under test; when it is not
+            # installed adb answers a Failure line, which is fine: the install below says whether it worked.
+            self._dev(serial, "uninstall", package, timeout=120)
         _, out = self._dev(serial, "install", "-r", "-t", apk_path, timeout=300)
         if "Success" not in out:
+            if SIGNATURE_MISMATCH.search(out):
+                raise RuntimeError(signature_mismatch_text(package))
             raise RuntimeError(f"adb install failed: {out.strip()[-300:]}")
         _, out = self._dev(serial, "shell", "pm", "path", package)
         if "package:" not in out:

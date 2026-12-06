@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import frida_pool
-from .android import NO_FRIDA_SERVER, UNKNOWN, Cancelled, ca_der, frida_run, spawn_wanted
+from .android import (NO_FRIDA_SERVER, SIGNATURE_MISMATCH, UNKNOWN, Cancelled, ca_der, frida_run,
+                      signature_mismatch_text, spawn_wanted)
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -146,7 +147,9 @@ class AgentBridgeBackend(Backend):
         # The text says it for agents that do not know `bypass`; agents that do also show a warning block.
         warning = (f"WARNING: this session switches off certificate pinning in {package}, so its HTTPS traffic can "
                    "be read. " if bypass else "")
-        summary = f"{warning}Dynamic analysis of {package}. Probes: {probes or 'none'}.{capture}"[:500]
+        reinstall = start.get("reinstall") is True
+        wipe = f" {package} is uninstalled first, which deletes its data on this phone." if reinstall else ""
+        summary = f"{warning}Dynamic analysis of {package}.{wipe} Probes: {probes or 'none'}.{capture}"[:500]
         self._cmd(serial, "consent", {"session_id": session_id, "package": package, "summary": summary,
                                       "bypass": bypass, "timeout_s": CONSENT_TIMEOUT}, timeout_s=CONSENT_TIMEOUT)
         with self._lock:
@@ -156,10 +159,18 @@ class AgentBridgeBackend(Backend):
         check()
         try:
             result = self._http("POST", self._agent_path(serial) + "/install",
-                                {"apk_path": web_apk, "package": package, "session_id": session_id},
+                                {"apk_path": web_apk, "package": package, "session_id": session_id,
+                                 **({"reinstall": True} if reinstall else {})},
                                 timeout=INSTALL_TIMEOUT)
         except TimeoutError:
             raise RuntimeError(f"Malimite Agent did not finish installing {package} in time") from None
+        err = str(result.get("error") or "") if isinstance(result, dict) and not result.get("ok") else ""
+        if SIGNATURE_MISMATCH.search(err):
+            raise RuntimeError(signature_mismatch_text(package))
+        if "Unknown op: uninstall" in err:  # the web asked the agent to uninstall first; older agents cannot
+            raise RuntimeError(f"This Malimite Agent cannot uninstall apps yet, so the copy of {package} signed with "
+                               f"another key was not replaced. Uninstall {package} on the phone yourself, then start "
+                               "again (or update Malimite Agent).")
         self._result("install", result)
         check()
         frida = self._cmd(serial, "frida_start", {"session_id": session_id}, timeout_s=120)

@@ -49,6 +49,16 @@ class FakeBackendTests(unittest.TestCase):
             with self.assertRaises(InvalidEvent):
                 list(FakeBackend(path).events("s"))
 
+    def test_fail_install_until_reinstall(self):
+        from unittest.mock import patch
+        with patch.dict("os.environ", {"MALIMITE_FAKE_FAIL": "install"}), tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "a.apk"
+            apk.write_bytes(b"x")
+            b = FakeBackend(FIXTURE)
+            with self.assertRaisesRegex(RuntimeError, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"):
+                b.prepare("fake-0", str(apk), "com.example")
+            b.prepare("fake-0", str(apk), "com.example", start={"reinstall": True})
+
 
 if __name__ == "__main__":
     unittest.main()
