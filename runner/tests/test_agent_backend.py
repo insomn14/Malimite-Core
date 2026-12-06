@@ -113,8 +113,19 @@ class AgentBackendTests(unittest.TestCase):
         consent = self.bridge.calls[0][2]["args"]
         self.assertEqual((consent["session_id"], consent["package"], consent["timeout_s"]), ("s1", "com.example", 120))
         self.assertIn("crypto.cipher, net.okhttp", consent["summary"])
+        self.assertEqual(consent["bypass"], [])
+        self.assertNotIn("WARNING", consent["summary"])
         self.assertEqual(self.bridge.calls[2][2], {"apk_path": "/api/v1/dynamic/apk/tok", "package": "com.example",
                                                    "session_id": "s1"})
+
+    def test_a_bypass_probe_is_named_as_a_warning_on_the_phone(self):
+        probes = [{"id": "android.net.pinning-bypass", "intrusiveness": "bypass"},
+                  {"id": "android.crypto.cipher-trace", "intrusiveness": "passive"}]
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start={**START, "probes": probes})
+        consent = self.bridge.calls[0][2]["args"]
+        self.assertEqual(consent["bypass"], ["android.net.pinning-bypass"])
+        self.assertTrue(consent["summary"].startswith("WARNING: this session switches off certificate pinning in "
+                                                      "com.example"))
 
     def test_prepare_error_messages(self):
         cases = [("consent", (200, {"ok": False, "error": "denied"}), "not allowed on the phone: denied"),
