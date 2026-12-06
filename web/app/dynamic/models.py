@@ -112,7 +112,7 @@ class VerdictRule(BaseModel):
     result: Literal["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE"]
     confidence: Literal["HIGH", "MEDIUM", "LOW"]
     # Severity of the DYN- finding a CONFIRMED verdict creates. Absent: the confidence decides.
-    severity: Literal["HIGH", "MEDIUM", "LOW", "INFO"] | None = None
+    severity: Severity | None = None  # the shared alias: two Literals with the same members share one cached type
 
 
 class ProbeManifest(BaseModel):
