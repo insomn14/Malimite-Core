@@ -39,6 +39,24 @@ class PoolFieldsTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_runner_version_and_last_seen_are_reported_and_kept_after_it_disconnects(self):
+        runner_id, token = self._runner()
+        cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect", headers={"Authorization": f"Bearer {token}"})
+        ws = cm.__enter__()
+        try:
+            ws.send_json({"type": "hello", "runner_id": "x", "version": "0.3.1" + "x" * 99, "devices": [],
+                          "active_sessions": []})
+            self.assertEqual(ws.receive_json()["type"], "hello_ack")
+            [r] = self.client.get("/api/v1/dynamic/status").json()["runners"]
+            self.assertEqual(r["version"], "0.3.1" + "x" * 27)
+            self.assertIsInstance(r["last_seen"], float)
+        finally:
+            cm.__exit__(None, None, None)
+        [rec] = self.client.get("/api/v1/dynamic/runners").json()
+        self.assertIs(rec["connected"], False)
+        self.assertIsNone(rec["version"])
+        self.assertAlmostEqual(rec["last_seen"], r["last_seen"], delta=5)   # when its socket last spoke
+
     def test_frida_guard_is_passed_through_and_an_unknown_value_dropped(self):
         runner_id, token = self._runner()
         cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect", headers={"Authorization": f"Bearer {token}"})

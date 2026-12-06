@@ -1635,42 +1635,81 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
 .dynh-tog .ico{transition:transform .12s;color:var(--muted)}
 .dynh-tog[aria-expanded="true"] .ico{transform:rotate(90deg)}
 .dyn-table tr.dynh-row td{white-space:normal;background:var(--bg)}
-.dyn-table td.dyng-frida{white-space:normal;min-width:9rem;max-width:15rem}
-/* Global Dynamic page: Devices and Probes */
-#dyng-page{max-width:1400px}
-#dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
-#dyng-tabs{align-self:flex-start}
+/* Global Dynamic page (#/dynamic): Devices and Probes, laid out as mockup v2 (docs/dynamic-analysis/wireframes) */
+#dyng-page{max-width:1400px;gap:0}
+#dyng-page .dy-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem 1rem;margin-bottom:.9rem}
+#dyng-page .dy-head .sub{color:var(--muted);font-size:.85rem;flex-basis:100%;margin:-.2rem 0 0}
+#dyng-page .dy-head h2{font-size:1.35rem;font-weight:750;letter-spacing:-.01em;line-height:1.3;margin:0}
+#dyng-page .head-actions{margin-left:auto;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.dyng-sub{display:flex;margin:0 0 1rem}
+#dyng-tabs button[aria-disabled="true"]{cursor:default;color:var(--muted)}
+#dyng-tabs button[aria-disabled="true"]:hover{color:var(--muted)}
 #dyng-view{display:flex;flex-direction:column;gap:1rem;min-width:0}
-.dyng-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem}
-.dyng-tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.85rem 1rem}
-.dyng-tile .k{font-size:.78rem;color:var(--muted)}
-.dyng-tile .v{font-size:1.5rem;font-weight:750;margin-top:.2rem}
-.dyng-tile .v small{font-size:.85rem;font-weight:600;color:var(--muted)}
-.dyng-tile .s{font-size:.74rem;color:var(--muted);margin-top:.15rem}
-.dyng-split{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:1rem;align-items:start}
-@media(max-width:900px){.dyng-split{grid-template-columns:1fr}}
+#dyng-view>.dy-head,#dyng-view>.state-panel{margin-bottom:0}
+.dyng-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem}
+.dyng-stats .stat{min-width:0}
+.dyng-stats .stat-label{margin:0 0 .35rem}
+.dyng-stats .stat-val small{font-size:.9rem;font-weight:600;color:var(--muted)}
+.dyng-stats .stat-val .badge{font-size:.68rem}
+.dyng-stats .stat-sub{font-size:.7rem;opacity:1;margin-top:.45rem;overflow-wrap:anywhere}
+#dyng-page .badge:has(.ico){display:inline-flex;align-items:center;gap:.25rem;white-space:nowrap}
+#dyng-page .badge .ico{width:12px;height:12px}
+#dyng-page .badge-medium{color:#92400e}
+.dyng-split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:1rem;align-items:start}
+.dyng-col{display:flex;flex-direction:column;gap:1rem;min-width:0}
+@media(max-width:1180px){.dyng-split{grid-template-columns:1fr}.dyng-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#dyng-page .card-title .sp{margin-left:auto;font-weight:400;font-size:.78rem;color:var(--muted);display:inline-flex;align-items:center;gap:.25rem;flex-wrap:wrap}
+#dyng-page .btn-link{display:inline-flex;align-items:center;gap:.25rem}
+#dyng-page .btn-link .ico{width:13px;height:13px}
+#dyng-page .tbl-wrap td{vertical-align:middle;font-size:.84rem}
+#dyng-page .tbl-wrap td .muted{font-size:.72rem}
+#dyng-page .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+#dyng-page .tbl-wrap td .muted.mono{font-size:.7rem}
+#dyng-page td.dyng-frida{min-width:11rem;max-width:16rem}
+#dyng-page td.dyng-frida .badge{white-space:normal}
+#dyng-page td.dyng-nw{white-space:nowrap}
+#dyng-devices td:first-child{min-width:10rem}
+#dyng-page td.dyng-rules{font-size:.7rem;white-space:nowrap}
+#dyng-page td.dyng-act{text-align:right;white-space:nowrap}
+#dyng-page td.dim{color:var(--muted)}
+#dyng-page td.dim .ico{vertical-align:-2px}
+.dyng-foot{font-size:.74rem;color:var(--muted);margin:.6rem 0 0}
+.dyng-token:empty{display:none}
+.dyng-token{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:.25rem 1rem .8rem}
 .dyng-table tr.dyng-row{cursor:pointer}
-.dyng-table tr.dyng-row:hover,.dyng-table tr.dyng-row.sel{background:#f5f6ff}
-.dyng-rules{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.74rem;line-height:1.5}
-.dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.35rem .75rem;font-size:.84rem;margin:.6rem 0}
+.dyng-table tr.dyng-row:hover td,.dyng-table tr.dyng-row.sel td{background:#f3f5ff}
+.dyng-table tr.dyng-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dyng-rules{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;line-height:1.5}
+.dyng-detail .card-title{margin-bottom:.6rem}
+.dyng-detail dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.3rem .8rem;font-size:.8rem;margin:.7rem 0 0}
 .dyng-detail dt{color:var(--muted)}
-.dyng-detail dd{margin:0;overflow-wrap:anywhere}
-.dyng-detail-x{display:none;float:right;margin:-.3rem -.4rem 0 .5rem}
+.dyng-detail dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.dyng-detail dd.plain{font-weight:400}
+.dyng-detail .vuln-section-title{margin:.9rem 0 .35rem}
+.dyng-detail ul.dyng-list{margin:0 0 0 1rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;line-height:1.6}
+.dyng-code{background:#111;color:#e2e8f0;border-radius:6px;padding:.5rem .7rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.dyng-chips{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.dyng-detail-x{display:none;margin:-.3rem -.4rem 0 auto}
 @media(max-width:900px){
   /* Narrow screens: the detail floats over the table instead of stacking under it, and only after a row is picked. */
   .dyng-detail{display:none;position:fixed;right:16px;bottom:16px;z-index:90;width:min(380px,calc(100vw - 32px));max-height:min(70vh,calc(100vh - 84px));overflow:auto;margin:0;box-shadow:0 12px 32px rgba(0,0,0,.22)}
   .dyng-detail.open{display:block}
   .dyng-detail-x{display:inline-flex}
 }
-.dyng-pf{list-style:none;margin:.6rem 0 0;padding:0;display:flex;flex-direction:column;gap:.6rem;font-size:.86rem}
+@media(max-width:640px){#dyng-page .head-actions{margin-left:0;width:100%}.dyng-stats{grid-template-columns:1fr 1fr}}
+#dyng-page .search-ctl{flex:0 1 260px}
+#dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
+#dyng-page .head-actions .btn:disabled{opacity:.55;cursor:not-allowed}
+#dyng-count{margin-left:auto;font-size:.84rem}
+.dyng-pf{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:.55rem;font-size:.82rem}
 .dyng-pf li{display:grid;grid-template-columns:1.1rem minmax(0,1fr);gap:.4rem}
 .dyng-pf li .ico{margin-top:.15rem}
 .dyng-pf strong{display:block}
 .dyng-pf .d{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
-.dyng-pf .ok strong{color:#166534}.dyng-pf .ok .ico{color:var(--green)}
-.dyng-pf .warn strong,.dyng-pf .warn .ico{color:var(--medium)}
+.dyng-pf .ok strong{color:#166534}.dyng-pf .ok .ico{color:#166534}
+.dyng-pf .warn strong,.dyng-pf .warn .ico{color:#92400e}
 .dyng-pf .unk .ico{color:var(--muted)}
-.dyng-warn{color:var(--medium)}
+.dyng-warn{color:#92400e}
 .dyn-fin{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.5rem 0}
 .dyn-views{display:flex;gap:.4rem;margin:.25rem 0 .5rem}
 .dyn-views .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
@@ -5276,9 +5315,11 @@ const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
 const DYNG_SUB_LS = 'malimite.dynSub';
 const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
 const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
+const DYNG_PLANNED = '<span class="chip">Planned</span>';
 
 route('dynamic', async function(sub) {
-  render('<div class="page-wrap"><div class="loading"><div class="spinner"></div></div></div>');
+  render(`<div class="page-wrap" id="dyng-page"><div class="state-panel" role="status"><span class="big">${ico('loader', 'ico-spin')}</span>
+    <div><strong>Contacting the runner…</strong><span class="muted">Loading devices and the probe catalog.</span></div></div></div>`);
   if (!await loadDynamicStatus()) {
     render(`<div class="page-wrap"><section class="panel"><div class="empty-state"><strong>Dynamic analysis is off</strong>
       This server runs without DYNAMIC_ENABLED=true, so there are no devices or sessions.</div></section></div>`);
@@ -5290,22 +5331,20 @@ route('dynamic', async function(sub) {
   try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
   let status, probes;
   try {
-    [status, probes, status.agents] = await Promise.all([api('/dynamic/status'), api('/dynamic/probes'),
-      api('/dynamic/agents').catch(() => [])]);
+    [status, probes, status.agents, status.records, status.active] = await Promise.all([api('/dynamic/status'),
+      api('/dynamic/probes'), api('/dynamic/agents').catch(() => []), api('/dynamic/runners').catch(() => []),
+      api('/dynamic/sessions/active').catch(() => [])]);
   }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
   const counts = {devices: status.devices.length, probes: probes.length};
+  // Agents (AI agent definitions, D4) is not built yet: a disabled tab outside the roving order and the number keys.
   render(`<div class="page-wrap" id="dyng-page">
-    <div class="page-head">
-      <div class="page-head-main">
-        <div class="page-ico">${ico('crosshair')}</div>
-        <div><h1 class="page-title">Dynamic</h1>
-          <div class="page-sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; sessions run from a scan's Dynamic tab.</div></div>
-      </div>
-    </div>
-    <div class="seg" id="dyng-tabs" role="tablist" aria-label="Dynamic sections">${DYNG_SUBS.map(([k, label], i) =>
+    <div class="dy-head"><h1 class="page-title">Dynamic</h1>
+      <p class="sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; session results live in each scan's Dynamic tab.</p></div>
+    <div class="dyng-sub"><div class="seg" id="dyng-tabs" role="tablist" aria-label="Dynamic sections">${DYNG_SUBS.map(([k, label], i) =>
       `<button type="button" role="tab" id="dyng-tab-${k}" data-dyngsub="${k}" aria-controls="dyng-view" aria-selected="${k === want}"
-         tabindex="${k === want ? 0 : -1}" class="${k === want ? 'active' : ''}" aria-keyshortcuts="${i + 1}" title="${label} (${i + 1})">${label}<span class="n">${counts[k]}</span></button>`).join('')}</div>
+         tabindex="${k === want ? 0 : -1}" class="${k === want ? 'active' : ''}" aria-keyshortcuts="${i + 1}" title="${label} (${i + 1})">${label}<span class="n">${counts[k]}</span></button>`).join('')}
+      <button type="button" role="tab" aria-selected="false" aria-disabled="true" tabindex="-1" title="AI agent definitions are not built yet">Agents ${DYNG_PLANNED}</button></div></div>
     <div id="dyng-view" role="tabpanel" aria-labelledby="dyng-tab-${want}"></div>
   </div>`);
   document.getElementById('app').classList.add('main-wide');   // the device and probe tables need the width; render() resets it
@@ -5468,8 +5507,8 @@ function dyngPreflight(d, runners = []) {
 function dyngPreflightHtml(d, runners = []) {
   const icon = {ok: 'check', warn: 'alert', unk: 'info'};
   const label = {ok: 'OK', warn: 'Warning', unk: 'Unknown'};
-  return `<h3 style="margin:0">Preflight · ${esc(d.label)}</h3>
-    ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:.6rem 0 0;font-size:.84rem">
+  return `<h3 class="card-title">Preflight · ${esc(d.label)}<button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button></h3>
+    ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:0 0 .7rem;font-size:.84rem">
       <strong>Sessions cannot start on this device: it has no frida-server.</strong> Install one with Malimite Agent: its Frida
       server screen downloads the right build for this phone and starts it. Without the agent, start frida-server on the device yourself.
       ${dynFridaFixHtml(d)}</div>` : ''}
@@ -5487,10 +5526,13 @@ function dyngBridgeCell(b) {
 
 // Malimite Agent (the malimite-android app). Paired agents report their VPN and CA state; a runner uses the agent
 // on the same device to route only the app under test to its proxy.
+// "12 s ago" for a unix time in seconds; 'never' when there is none.
+const dyngAgo = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
+  return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
+
 function dyngAgentsHtml(agents) {
   if (!agents.length) return '';
-  const ago = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000) - t);
-    return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
+  const ago = dyngAgo;
   const rows = agents.map(a => {
     const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {}, fr = st.frida;
     return `<tr>
@@ -5504,10 +5546,10 @@ function dyngAgentsHtml(agents) {
       <td><button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(a.agent_id)}')">Unpair</button></td>
     </tr>`;
   }).join('');
-  return `<h3 style="margin:1.25rem 0 0">Paired agents</h3>
-    <div class="dyn-table-wrap" style="margin-top:.5rem"><table class="dyn-table" id="dyng-agents">
+  return `<div class="card"><h2 class="card-title">Paired agents <span class="sp">Malimite Agent on a phone: per-app capture and frida-server installs</span></h2>
+    <div class="tbl-wrap"><table id="dyng-agents"><caption class="sr-only">Phones paired with Malimite Agent</caption>
       <thead><tr><th>Device</th><th>Version</th><th>VPN</th><th>frida-server</th><th>Proxy CA</th><th>Sessions</th><th>Last seen</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>`;
+      <tbody>${rows}</tbody></table></div></div>`;
 }
 
 async function dynPairAgent() {
@@ -5550,59 +5592,132 @@ async function dynUnpairAgent(id) {
   catch (e) { uiAlert(e.message, 'Unpair failed'); }
 }
 
+// What kind of device an adb serial names. Only the serial is known, so anything not an emulator, a phone on the
+// agent bridge or adb over the network is a USB device.
+function dyngType(d) {
+  const s = String(d.serial || '');
+  return s.startsWith('emulator-') ? 'Emulator' : s.startsWith('agent:') ? 'Agent bridge'
+    : /:\d+$/.test(s) ? 'Network adb' : 'USB device';
+}
+// [badge class, icon, label, title] of a device's state. Only a busy device or a Frida block keeps Start off.
+function dyngState(d, runners) {
+  if (d.busy_session_id) return ['badge-confirm', 'clock', `Busy · ${d.busy_session_id.slice(0, 8)}`, `Session ${d.busy_session_id}`];
+  const block = dynFridaBlock(d, runners);
+  if (block) return ['badge-medium', 'alert', 'Needs attention', block];
+  if (d.adb_ok === false) return ['badge-medium', 'alert', 'Needs attention', 'adb did not answer when the runner connected.'];
+  return ['badge-done', 'check', 'Ready', ''];
+}
+const dyngBadge = ([cls, icon, label, title]) =>
+  `<span class="badge ${cls}"${title ? ` title="${escAttr(title)}"` : ''}>${ico(icon)}${esc(label)}</span>`;
+const dyngClock = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+
+// Start session from a device row: sessions belong to a scan, so pick a finished .apk scan and open its launcher.
+async function dyngStartSession(label) {
+  let scans;
+  try { scans = (await api('/scans')).filter(s => s.state === 'done' && /\.apk$/i.test(s.filename || '')); }
+  catch (e) { uiAlert(e.message, 'Could not list scans'); return; }
+  if (!scans.length) {
+    await uiDialog({alert: true, icon: 'play', title: 'No app to test yet', confirmLabel: 'OK',
+      message: 'A session runs an app from a finished .apk scan. Scan an APK first, then start the session here or from its Dynamic tab.'});
+    return;
+  }
+  const id = await uiDialog({title: `Start a session on ${label}`, icon: 'play', confirmLabel: 'Open launcher', html: `
+    <label class="ui-dlg-lbl" for="dyng-scan">App (finished .apk scan)</label>
+    <select class="ctl" id="dyng-scan">${scans.map(s => `<option value="${escAttr(s.scan_id)}">${esc(s.filename)} · ${esc(String(s.created_at || '').slice(0, 16).replace('T', ' '))}</option>`).join('')}</select>
+    <p class="muted" style="font-size:.8rem;margin-top:.5rem">The launcher opens in that scan's Dynamic tab. Choose ${esc(label)} there, then the probes.</p>`,
+    accept: ov => ({id: ov.querySelector('#dyng-scan').value})});   // a string return would be shown as an error
+  if (id?.id) location.hash = '#/scan/' + encodeURIComponent(id.id) + '/dynamic';
+}
+
 function dyngDevices(view, status) {
-  const ready = status.devices.filter(d => !d.busy_session_id).length;
-  const busy = status.devices.length - ready;
-  const connected = status.runners.filter(r => r.connected);
+  const live = status.runners, recs = status.records || [], active = status.active || [];
+  const head = `<div class="dy-head"><h2>Devices &amp; Runner</h2>
+      <div class="head-actions">
+        <button type="button" class="btn btn-outline" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
+        <button type="button" class="btn btn-outline" onclick="dynNewToken()">Create runner token</button>
+      </div>
+      <p class="sub">Where dynamic sessions run. A runner on a machine with adb lists its devices here; sessions start from a scan.</p></div>
+    <div class="dyng-token" id="dyn-token"></div>`;
+  if (!live.length && !recs.length) {
+    view.innerHTML = `${head}
+      <div class="state-panel"><span class="big">${ico('plug')}</span><div><strong>No dynamic runner connected</strong>
+        <span class="muted">No device is connected. Dynamic analysis needs a runner on a host that has adb, USB access and frida. It is separate from the Malimite web server and connects out to it.</span></div>
+        <div class="acts"><button type="button" class="btn btn-primary" onclick="dynNewToken()">Create runner token</button></div></div>
+      <div class="card"><h3 class="card-title">What you need</h3>
+        <ol style="margin-left:1.2rem;font-size:.85rem;display:flex;flex-direction:column;gap:.3rem">
+          <li>Install the runner on a host with adb and a device or emulator. <span class="chip mono">pip install './runner[android]'</span></li>
+          <li>Create a runner token here and run the command it shows on that host.</li>
+          <li>The runner connects to this server; its devices appear here with their preflight checks. See <span class="mono">docs/dynamic-analysis/RUNNER.md</span>.</li></ol></div>
+      ${dyngAgentsHtml(status.agents || [])}`;
+    return;
+  }
   const st = dyngDevView;
   if (!status.devices.some(d => d.device_id === st.sel)) st.sel = status.devices[0]?.device_id || null;
-  const rows = status.devices.map(d => `
-    <tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
-      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}</div></td>
-      <td>${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)}<div class="muted">SDK ${dyngVal(d.sdk)}</div>` : dyngVal(null)}</td>
-      <td class="mono">${dyngVal(d.abi)}</td>
-      <td>${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
-      <td class="dyng-frida">${dyngFridaCell(d, status.runners, status.agents)}${dyngFridaGuard(d)}</td>
-      <td>${esc(d.runner_label || '')}</td>
-      <td>${d.busy_session_id
-        ? `<span class="badge badge-running" title="Session ${escAttr(d.busy_session_id)}">Busy · ${esc(d.busy_session_id.slice(0, 8))}</span>`
-        : '<span class="badge badge-done">Ready</span>'}</td>
-    </tr>`).join('');
+  const states = new Map(status.devices.map(d => [d.device_id, dyngState(d, live)]));
+  const ready = status.devices.filter(d => states.get(d.device_id)[2] === 'Ready').length;
+  const busy = status.devices.filter(d => d.busy_session_id).length;
+  const attention = status.devices.length - ready - busy;
+  const manyRunners = new Set(status.devices.map(d => d.runner_id)).size > 1;
+  // The newest last_seen among runners that are not connected: when the server last heard from one.
+  const lastHeard = Math.max(0, ...recs.filter(r => !r.connected && r.last_seen).map(r => r.last_seen));
+  const offline = !live.length;
+  const capturing = active.filter(s => s.capture_traffic);
+  const s0 = active[0];
+  const rows = status.devices.map(d => {
+    const state = states.get(d.device_id), canStart = !d.busy_session_id && !dynFridaBlock(d, live);
+    return `<tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
+      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}${manyRunners ? ' · ' + esc(d.runner_label || '') : ''}</div></td>
+      <td class="dyng-nw">${esc(dyngType(d))}<div class="muted">${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)} · SDK ${dyngVal(d.sdk)}` : 'Android ' + dyngVal(null)}</div></td>
+      <td class="dyng-nw">${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
+      <td class="dyng-frida">${dyngFridaCell(d, live, status.agents)}${dyngFridaGuard(d)}</td>
+      <td class="dyng-nw">${dyngBadge(state)}</td>
+      <td class="dyng-act"><button type="button" class="btn btn-outline btn-sm" data-start="${escAttr(d.label)}"${canStart ? '' : ' disabled'}>${ico('play')} Start session</button></td>
+    </tr>`;
+  }).join('');
   const sel = status.devices.find(d => d.device_id === st.sel);
-  view.innerHTML = `
-    <div class="dyng-tiles">
-      <div class="dyng-tile"><div class="k">Runner</div>
-        <div class="v">${connected.length}<small> connected</small></div>
-        <div class="s">${connected.length ? esc(connected.map(r => r.label).join(', ')) : 'none: start one on the machine that has the device'}</div></div>
-      <div class="dyng-tile"><div class="k">Devices ready</div>
-        <div class="v">${ready}<small> of ${status.devices.length}</small></div>
-        <div class="s">${busy} busy</div></div>
-      <div class="dyng-tile"><div class="k">Active sessions</div>
-        <div class="v">${busy}</div>
-        <div class="s">one per device</div></div>
+  view.innerHTML = `${head}
+    ${offline ? `<div class="alert alert-error" role="alert" style="margin:0;display:flex;gap:.6rem;align-items:flex-start">${ico('x')}<div style="flex:1">
+      <strong>Runner offline.</strong> ${lastHeard ? `A runner was last heard at ${esc(dyngClock(lastHeard))} (${esc(dyngAgo(lastHeard))}). Any session running on it lost its device.` : `None of the ${recs.length} runner token${recs.length === 1 ? '' : 's'} has connected since this server started.`}
+      Devices are listed only while a runner is connected.
+      <div style="margin-top:.2rem">Check that the runner process is up and can reach ${esc(location.origin)}.</div></div>
+      <button type="button" class="btn btn-outline btn-sm" onclick="router()">Retry now</button></div>` : ''}
+    <div class="dyng-stats">
+      <div class="stat"><div class="stat-label">Runner</div>
+        <div class="stat-val">${offline ? dyngBadge(['badge-muted', 'x', 'Offline', '']) : dyngBadge(['badge-done', 'check', live.length > 1 ? `${live.length} connected` : 'Connected', ''])}</div>
+        <div class="stat-sub">${offline ? (lastHeard ? `last seen ${esc(dyngClock(lastHeard))}` : 'not connected since this server started')
+          : live.map(r => `${esc(r.label)}${r.version ? ' · v' + esc(r.version) : ''}${r.last_seen ? ' · heard ' + esc(dyngAgo(r.last_seen)) : ''}`).join('<br>')}</div></div>
+      <div class="stat"><div class="stat-label">Devices ready</div>
+        <div class="stat-val">${ready} <small>of ${status.devices.length}</small></div>
+        <div class="stat-sub">${busy} busy · ${attention} need${attention === 1 ? 's' : ''} attention</div></div>
+      <div class="stat"><div class="stat-label">Active sessions</div>
+        <div class="stat-val">${active.length} <small>/ ${status.devices.length} device${status.devices.length === 1 ? '' : 's'}</small></div>
+        <div class="stat-sub">${s0 ? `<a href="#/scan/${encodeURIComponent(s0.scan_id)}/dynamic">${esc(s0.session_id.slice(0, 8))}</a> on ${esc(s0.device_label || 'a device')}${active.length > 1 ? ` · +${active.length - 1} more` : ''}` : 'one session per device'}</div></div>
+      <div class="stat"><div class="stat-label">Intercept proxy</div>
+        <div class="stat-val">${capturing.length ? dyngBadge(['badge-done', 'check', 'Capturing', '']) : dyngBadge(['badge-muted', 'clock', 'Idle', ''])}</div>
+        <div class="stat-sub">${capturing.length ? `mitmproxy on the runner · ${capturing.length} session${capturing.length === 1 ? '' : 's'}` : 'mitmproxy starts with a session that captures traffic'}</div></div>
     </div>
-    <div class="${sel ? 'dyng-split' : ''}">
-    <div class="card" style="min-width:0">
-      <div style="display:flex;align-items:center;gap:.75rem;flex-wrap:wrap">
-        <h3 style="margin:0">Devices</h3><span class="dyn-spacer" style="flex:1"></span>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="router()">${ico('refresh')} Refresh</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="dynNewToken()">Create runner token</button>
+    <div class="${sel ? 'dyng-split' : 'dyng-col'}">
+      <div class="dyng-col">
+        <div class="card">
+          <h3 class="card-title">Devices <span class="sp">${offline ? 'no runner connected' : `updated ${esc(new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}`} ·
+            <button type="button" class="btn-link" onclick="router()">${ico('refresh')} Refresh</button></span></h3>
+          <div class="tbl-wrap"><table class="dyng-table" id="dyng-devices"><caption class="sr-only">Devices known to the connected runners</caption>
+            <thead><tr><th>Device</th><th>Type</th><th>Root / JB</th><th>frida-server</th><th>State</th><th><span class="sr-only">Action</span></th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="6" class="muted">No device is connected.${offline ? '' : ' The runner sees no adb device: check adb devices on its machine.'}</td></tr>`}
+              <tr><td colspan="6" class="dim">${ico('cpu')} <b>Corellium</b> — cloud devices. Not supported yet. ${DYNG_PLANNED}</td></tr></tbody></table></div>
+          <p class="dyng-foot">A runner lists every adb device it sees, or only those named in its MALIMITE_SERIALS. Sessions start from a finished .apk scan's Dynamic tab, or with Start session here.</p>
+        </div>
+        ${dyngAgentsHtml(status.agents || [])}
       </div>
-      <div id="dyn-token"></div>
-      ${status.devices.length ? `<div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table" id="dyng-devices">
-        <thead><tr><th>Device</th><th>Android</th><th>ABI</th><th>Root</th><th>frida-server</th><th>Runner</th><th>State</th></tr></thead>
-        <tbody>${rows}</tbody></table></div>`
-        : `<p class="muted" style="margin:.75rem 0 0">No device is connected. Create a runner token, then start the runner on the machine that has the device (see docs/dynamic-analysis/RUNNER.md). The runner connects out to this server.</p>`}
-      <p class="muted" style="margin:.75rem 0 0;font-size:.8rem">To run a session, open a finished .apk scan and use its Dynamic tab, or Verify dynamically on a finding.</p>
-      ${dyngAgentsHtml(status.agents || [])}
-    </div>
-    ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite" style="margin:0">
-      <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button>${dyngPreflightHtml(sel, status.runners)}</aside>` : ''}
+      ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite">${dyngPreflightHtml(sel, live)}</aside>` : ''}
     </div>`;
   dynFridaQrFill(view);
   const table = view.querySelector('#dyng-devices');
-  if (!table) return;
+  table.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-start]');
+    if (b) dyngStartSession(b.dataset.start);
+  });
+  if (!sel) return;
   const pick = tr => {
     if (!tr) return;
     st.sel = tr.dataset.device;
@@ -5617,16 +5732,24 @@ function dyngDevices(view, status) {
     panel.classList.remove('open');
     view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
   };
-  panel?.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
-  panel?.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
-  table.addEventListener('click', ev => pick(ev.target.closest('tr[data-device]')));
-  table.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(ev.target.closest('tr[data-device]')); } });
+  panel.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
+  panel.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  table.addEventListener('click', ev => { if (!ev.target.closest('button')) pick(ev.target.closest('tr[data-device]')); });
+  table.addEventListener('keydown', ev => {
+    if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('tr[data-device]')) { ev.preventDefault(); pick(ev.target); }
+  });
 }
 
 function dyngProbes(view, probes) {
-  const opts = (key, all) => [...new Set(probes.map(p => p[key]))].sort()
+  const opts = key => [...new Set(probes.map(p => p[key]))].sort()
     .map(v => `<option value="${escAttr(v)}">${esc(v)}</option>`).join('');
   view.innerHTML = `
+    <div class="dy-head"><h2>Probe library</h2>
+      <div class="head-actions">
+        <button type="button" class="btn btn-outline" disabled title="Not built yet">${ico('sparkles')} Propose probe with AI</button>
+        <button type="button" class="btn btn-ghost" disabled title="Not built yet">New custom probe</button>${DYNG_PLANNED}
+      </div>
+      <p class="sub">Catalog of Frida probes. A probe is reviewed once, then reusable by every session. Script bodies are never shown here.</p></div>
     <div class="dyng-split">
       <div class="card">
         <div class="toolbar">
@@ -5636,11 +5759,11 @@ function dyngProbes(view, probes) {
           <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${[...new Set(probes.map(p => p.intrusiveness))].sort().map(v => `<option value="${escAttr(v)}">${esc(DYNG_INTR[v] || v)}</option>`).join('')}</select>
           <span class="muted" id="dyng-count" role="status" aria-live="polite"></span>
         </div>
-        <div class="dyn-table-wrap" style="margin-top:.75rem"><table class="dyn-table dyng-table">
-          <thead><tr><th>Probe</th><th>Phase</th><th>Platform</th><th>Intrusiveness</th><th>Rules</th></tr></thead>
+        <div class="tbl-wrap" style="margin-top:.75rem"><table class="dyng-table"><caption class="sr-only">Probe catalog</caption>
+          <thead><tr><th>Probe</th><th>Phase</th><th>Platform</th><th>Intrusiveness</th><th>Rules</th><th>Source</th></tr></thead>
           <tbody id="dyng-rows"></tbody></table></div>
       </div>
-      <aside class="card dyng-detail" id="dyng-detail" aria-live="polite"></aside>
+      <aside class="card dyng-detail" id="dyng-detail" aria-live="polite" aria-label="Probe details"></aside>
     </div>`;
   const st = dyngProbeView;
   for (const [id, key] of [['dyng-q', 'q'], ['dyng-platform', 'platform'], ['dyng-phase', 'phase'], ['dyng-intr', 'intr']]) {
@@ -5656,6 +5779,7 @@ function dyngProbes(view, probes) {
     st.open = true;
     dyngProbeRows(probes);
     if (overlay()) document.querySelector('#dyng-detail .dyng-detail-x')?.focus();
+    else document.querySelector(`#dyng-rows tr[data-probe="${CSS.escape(st.sel)}"]`)?.focus();
   };
   const detail = document.getElementById('dyng-detail');
   const close = () => {
@@ -5672,44 +5796,52 @@ function dyngProbes(view, probes) {
   dyngProbeRows(probes);
 }
 
+const dyngPlatform = p => `<span class="badge badge-${p === 'ios' ? 'ios' : 'android'}">${esc(p)}</span>`;
+// What a probe does to the app, from its intrusiveness (the manifest has no free-text side effects).
+const DYNG_EFFECT = {
+  passive: 'Observe only. It records the calls it hooks and changes nothing.',
+  active: 'Alters the calls it hooks. The app may behave differently while it runs.',
+  bypass: 'Changes the app\'s behavior: it disables a protection so traffic can be inspected. It is never picked by a preset and needs its own confirmation when you start a session. It can trigger backend alerts.',
+};
+
 function dyngProbeRows(probes) {
   const st = dyngProbeView, q = st.q.trim().toLowerCase();
+  const verifies = p => [...p.rules, ...p.assessment_controls];
   const shown = probes.filter(p => (!st.platform || p.platform === st.platform) && (!st.phase || p.phase === st.phase)
     && (!st.intr || p.intrusiveness === st.intr)
-    && (!q || [p.title, p.id, ...p.rules].some(s => String(s).toLowerCase().includes(q))));
+    && (!q || [p.title, p.id, ...verifies(p)].some(s => String(s).toLowerCase().includes(q))));
   if (!shown.some(p => p.id === st.sel)) st.sel = shown[0]?.id || null;
   document.getElementById('dyng-count').textContent = `${shown.length} of ${probes.length} probes`;
   document.getElementById('dyng-rows').innerHTML = shown.length ? shown.map(p => `
     <tr class="dyng-row${p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${p.id === st.sel}">
       <td><strong>${esc(p.title)}</strong><div class="muted mono">${esc(p.id)} · v${esc(p.version)}</div></td>
-      <td><span class="dyn-phase">${esc(p.phase)}</span></td>
-      <td>${esc(p.platform)}</td>
+      <td>${esc(p.phase)}</td>
+      <td>${dyngPlatform(p.platform)}</td>
       <td>${dynIntrBadge(p.intrusiveness)}</td>
-      <td class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
-    </tr>`).join('') : '<tr><td colspan="5" class="muted">No probe matches.</td></tr>';
+      <td class="dyng-rules">${verifies(p).length ? verifies(p).map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
+      <td>Built-in</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="muted">No probe matches these filters.</td></tr>';
   const p = probes.find(x => x.id === st.sel);
   const detail = document.getElementById('dyng-detail');
   detail.classList.toggle('open', !!(p && st.open));
+  const params = Object.entries(p?.params || {});
   detail.innerHTML = p ? `
-    <button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button>
-    <h3 style="margin:0">${esc(p.title)}</h3>
-    <div style="margin-top:.4rem;display:flex;gap:.35rem;flex-wrap:wrap">
-      ${dynIntrBadge(p.intrusiveness)}
-      <span class="dyn-phase">${esc(p.phase)}</span><span class="dyn-phase">${esc(p.platform)}</span>
-    </div>
+    <h3 class="card-title">${esc(p.title)}<button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button></h3>
+    <div class="dyng-chips">${dynIntrBadge(p.intrusiveness)}<span class="chip">${esc(p.phase)}</span>${dyngPlatform(p.platform)}</div>
     <dl>
       <dt>ID</dt><dd class="mono">${esc(p.id)}</dd>
       <dt>Version</dt><dd>${esc(p.version)}</dd>
-      <dt>Verifies</dt><dd class="dyng-rules">${p.rules.length ? p.rules.map(esc).join('<br>') : '<span class="muted">No rule: its events are observations only</span>'}</dd>
-      ${p.assessment_controls.length ? `<dt>Controls</dt><dd class="dyng-rules">${p.assessment_controls.map(esc).join('<br>')}</dd>` : ''}
-      <dt>Emits</dt><dd class="dyng-rules">${p.emits.map(esc).join('<br>')}</dd>
-      ${Object.keys(p.params || {}).length ? `<dt>Parameters</dt><dd>${Object.entries(p.params).map(([k, v]) =>
-        `<span class="mono">${esc(k)}</span> <span class="muted">(${esc(v.type)}, default ${esc(String(v.default))})</span>`).join('<br>')}</dd>` : ''}
-      <dt>SHA-256</dt><dd class="mono" title="${escAttr(p.sha256)}">${esc(p.sha256.slice(0, 16))}…</dd>
+      <dt>Verifies</dt><dd class="dyng-rules">${verifies(p).length ? verifies(p).map(esc).join(', ') : '<span class="muted">No rule: its events are observations only</span>'}</dd>
+      <dt>Side effects</dt><dd class="plain">${esc(DYNG_EFFECT[p.intrusiveness] || '')}</dd>
     </dl>
-    <p class="muted" style="font-size:.78rem;margin:0">${p.intrusiveness === 'bypass'
-      ? '<strong>Changes the app\'s behavior</strong> (it disables a protection so traffic can be inspected). It is never picked by a preset and needs its own confirmation when you start a session. '
-      : p.intrusiveness === 'active' ? 'Alters calls it hooks. ' : 'Observe only. '}The script is pinned by this hash; the runner refuses a script that does not match it.</p>`
+    <h4 class="vuln-section-title">Events</h4>
+    <ul class="dyng-list">${p.emits.map(e => `<li>${esc(e)}</li>`).join('')}</ul>
+    ${params.length ? `<h4 class="vuln-section-title">Parameters</h4><dl style="margin:0">${params.map(([k, v]) =>
+      `<dt class="mono">${esc(k)}</dt><dd class="plain">${esc(String(v.default))} <span class="muted">(${esc(v.type)}, default)</span></dd>`).join('')}</dl>` : ''}
+    <h4 class="vuln-section-title">Script</h4>
+    <div class="dyng-code" title="${escAttr(p.sha256)}">/* script body not shown here.
+   pinned by SHA-256 ${esc(p.sha256.slice(0, 16))}…
+   the runner refuses a script that does not match. */</div>`
     : '<p class="muted">No probe selected.</p>';
 }
 
