@@ -4116,12 +4116,13 @@ function uiDialog(o) {
         if (r instanceof Promise) {
           busy = true;
           ov.querySelectorAll('.cm-foot button').forEach(b => { b.disabled = true; });
-          r.then(v => {
-            if (typeof v !== 'string') return done(v);
+          const retry = msg => {
             busy = false;
-            document.getElementById(uid + '-e').textContent = v;
+            document.getElementById(uid + '-e').textContent = msg;
             ov.querySelectorAll('.cm-foot button').forEach(b => { b.disabled = b === okBtn && !allTicked(); });
-          });
+          };
+          r.then(v => (typeof v !== 'string' ? done(v) : retry(v)),
+                 e => retry(e?.message || 'Something went wrong. Try again.'));
           return;
         }
         if (typeof r === 'string') { document.getElementById(uid + '-e').textContent = r; return; }
@@ -4674,7 +4675,7 @@ async function dynOverride(id, cardRule, clear = false) {
       title: clear ? 'Clear the override?' : cur ? 'Change the override' : 'Override the dynamic verdict',
       icon: clear ? 'x' : 'shield', wide: !clear, confirmLabel: clear ? 'Clear override' : 'Save override',
       html: `<p>${clear
-          ? `The effective verdict of <span class="mono">${esc(rule)}</span> goes back to ${cur?.session_verdict ? `the latest session's (${esc(dynVerdictName(cur.session_verdict))})` : 'none: no session decided this rule'}. The override stays in the history.`
+          ? `The effective verdict of <span class="mono">${esc(rule)}</span> goes back to ${cur?.session_verdict ? `the verdict of the session that decides this rule (${esc(dynVerdictName(cur.session_verdict))})` : 'none: no session decided this rule'}. The override stays in the history.`
           : `Your verdict for <span class="mono">${esc(rule)}</span> becomes the effective verdict of every finding of this rule. The session's own verdict is kept and shown next to it.`}</p>
         ${clear ? '' : `<fieldset class="dyn-ov-pick"><legend>Verdict</legend>${Object.entries(DYN_OVERRIDE_LINES).map(([k, line]) => `
           <label class="dyn-ov-opt"><input type="radio" name="${name}" value="${k}" ${k === pick ? 'checked' : ''}>
@@ -4812,6 +4813,7 @@ function abortDynamicStream() {
   if (dynView.ctl) { dynView.ctl.abort(); dynView.ctl = null; }
   if (dynView.recTimer) { clearInterval(dynView.recTimer); dynView.recTimer = null; }
   if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
+  if (dynView.provT) { clearTimeout(dynView.provT); dynView.provT = null; }
 }
 
 async function tabDynamic(el, id, detail) {
@@ -5696,15 +5698,15 @@ async function dynReview(id) {
       const info = ov.querySelector('[data-info]');
       if (info) info.textContent = 'Starting…';
       ov.querySelector('[data-r=cancel]')?.setAttribute('hidden', '');
-      return dynStart(id, note);
+      return dynStart(id, note, c);   // the plan shown in this dialog, not whatever the page shows by now
     },
   });
   if (started) goTab(id, 'dynamic');
 }
 
 // Creates the session; true when the server has it. An error is shown under the plan's Start button.
-async function dynStart(id, scopeNote = '') {
-  const c = dynChosen();
+async function dynStart(id, scopeNote = '', chosen = null) {
+  const c = chosen || dynChosen();
   const body = {
     device_id: c.dev?.value,
     mode: c.mode,

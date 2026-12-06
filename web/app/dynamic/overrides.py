@@ -150,7 +150,8 @@ def stamp_summary(scan_dir: Path, overrides: dict[str, dict[str, Any]], by_sessi
         if latest:
             sv, sid = latest["verdict"], latest["session_id"]
             if sid != v.get("session_id", own):  # an earlier session speaks for the rule: its record, not this one's
-                v = dict(v, **{k: latest[k] for k in ("confidence", "reason", "evidence_events", "occurrences")})
+                v = dict(v, probe_id=latest.get("probe_id"),  # every field from the deciding session, none mixed
+                         **{k: latest[k] for k in ("confidence", "reason", "evidence_events", "occurrences")})
         else:  # not in dyn_verdicts: the entry's own record, or none for an override-only entry
             sv = v["session_verdict"] if "session_verdict" in v else v["verdict"]
             sid = v.get("session_id", own) if sv is not None else None

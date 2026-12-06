@@ -102,6 +102,23 @@ class FinalizeTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_provisional_is_evaluated_once_until_a_new_event_arrives(self):
+        from web.app.dynamic import correlate, finalize as fin
+        fin._provisional_cache.clear()
+        cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")], final=None)
+        try:
+            real = correlate.evaluate
+            with patch.object(correlate, "evaluate", side_effect=real) as ev:
+                first = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional").json()
+                again = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional").json()
+                self.assertEqual((first, ev.call_count), (again, 1))  # the console polls; nothing new, no new work
+                ws.send_json({"type": "event", "event": _crypto_event(sid, 2, "DES/CBC/PKCS5Padding")})
+                ws.receive_json()
+                self.client.get(f"{BUNDLE_SESSIONS}/{sid}/provisional")
+                self.assertEqual(ev.call_count, 2)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_the_session_list_counts_each_finalized_session_verdicts(self):
         cm, ws, sid = self._session(lambda s: [_crypto_event(s, 1, "AES/ECB/PKCS5Padding")])
         try:

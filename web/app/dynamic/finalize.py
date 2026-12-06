@@ -3,6 +3,7 @@
 Safe to run again on the same session: verdict rows are replaced, findings are refreshed by (RuleId, AffectedName).
 Only a finished session (done or error) can be finalized, because verdicts from a running session would be a guess.
 """
+import asyncio
 import json
 import time
 from typing import Any
@@ -77,8 +78,19 @@ async def provisional(scan_id: str, session_id: str) -> list[dict[str, Any]]:
     end = row["finished_at"] or int(time.time())
     duration = max(0, end - (row["started_at"] or row["created_at"] or end))
     usable, _ = _probe_inputs(row["probes"])  # a probe whose source changed is left out: finalize says so
-    return [{k: v[k] for k in ("rule_id", "verdict", "confidence", "reason", "evidence")}
-            for v in correlate.evaluate(row, usable, events, float(duration))]
+    key = (session_id, len(events), events[-1].get("seq") if events else None, row["state"])
+    if key not in _provisional_cache:
+        # CPU-bound on a large session: off the event loop, so runner sockets and other requests keep moving.
+        verdicts = await asyncio.to_thread(correlate.evaluate, row, usable, events, float(duration))
+        if len(_provisional_cache) >= 32:
+            _provisional_cache.pop(next(iter(_provisional_cache)))
+        _provisional_cache[key] = [{k: v[k] for k in ("rule_id", "verdict", "confidence", "reason", "evidence")}
+                                   for v in verdicts]
+    return _provisional_cache[key]
+
+
+# ponytail: per process and small (32 entries); the console polls every 2.5 s and most polls see no new event.
+_provisional_cache: dict[tuple, list[dict[str, Any]]] = {}
 
 
 async def finalize(scan_id: str, session_id: str) -> dict[str, Any]:
