@@ -118,6 +118,7 @@ of the wrong type.
 | `frida_server_binary_error` | string or null | Managed mode: why no frida-server could be picked (for example the file for this version and ABI is missing) |
 | `agent_version` | string or null | Malimite Agent (the malimite-android app) installed on the device, or null |
 | `agent_modes` | string array or null | Capture modes the agent supports: `proxy`, `tunnel` (an agent before 0.2.0 reports only `proxy`) |
+| `agent_status_verified` | bool or null | `true` when the agent's status was read from its DUMP-protected status provider (or, for a bridge device, sent by the paired agent), `false` when it came from a logcat line (an agent without the provider; any app can write such a line), null without an agent |
 
 #### Frida client pool
 

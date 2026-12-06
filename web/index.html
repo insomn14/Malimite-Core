@@ -5193,7 +5193,9 @@ function dyngPreflight(d, runners = []) {
   if (d.agent_version) out.push(['ok', `Malimite Agent ${d.agent_version}`, (d.agent_modes || []).includes('tunnel')
     ? 'Traffic capture routes only the app under test, and can tunnel apps that ignore the proxy setting.'
     : 'Traffic capture routes only the app under test. Update the agent to 0.2.0 or later for tunnel mode.']);
-  else out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
+  if (d.agent_version && d.agent_status_verified === false) out.push(['warn', 'Malimite Agent status unverified',
+    'This agent version reports its status through logcat, which any app on the device can write. Update Malimite Agent: newer versions answer over adb only.']);
+  if (!d.agent_version) out.push(['unk', 'Malimite Agent not installed', 'Without it, traffic capture changes the device-wide proxy. Install the malimite-android app for per-app capture and frida-server downloads.']);
   if (dyngKnown(d.abi)) out.push(['ok', 'ABI ' + d.abi, 'frida-server and native code must be built for this ABI.']);
   else out.push(['unk', 'ABI: unknown', '']);
   return out;

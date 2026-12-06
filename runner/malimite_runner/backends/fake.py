@@ -46,7 +46,7 @@ class FakeBackend(Backend):
                 "frida_server": "16.5.1", "frida_client": "16.5.1", "frida_match": True,
                 "frida_client_status": "available",
                 "frida_server_binary": None, "frida_server_binary_error": None,
-                "agent_version": None, "agent_modes": None}
+                "agent_version": None, "agent_modes": None, "agent_status_verified": None}
         if os.environ.get("MALIMITE_FAKE_FRIDA_MATRIX") != "1":
             return [base]
         # One more device per Frida client status, so the web UI can be checked by hand without a device.

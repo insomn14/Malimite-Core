@@ -25,7 +25,7 @@ def _backend(args, cfg) -> Backend:
                                   java_bridge=Path(cfg.java_bridge) if cfg.java_bridge else None)
     from .backends.android import AndroidBackend
     return AndroidBackend(adb=cfg.adb, frida_server=cfg.frida_server, adb_connect=cfg.adb_connect,
-                          external_port=cfg.frida_port, server_port=cfg.frida_server_port,
+                          external_port=cfg.frida_port, server_port=cfg.frida_server_port, serials=cfg.serials,
                           java_bridge=Path(cfg.java_bridge) if cfg.java_bridge else None)
 
 

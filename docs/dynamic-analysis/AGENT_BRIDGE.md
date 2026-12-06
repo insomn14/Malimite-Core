@@ -24,7 +24,7 @@ Text frames are JSON objects with a `type`. Binary frames carry relayed TCP byte
 
 | Direction | `type` | Fields |
 |---|---|---|
-| agent → web | `hello` | `status`: the same object as `MALIMITE_AGENT` / heartbeat, plus `root` (bool: su works for the app), `sessions_enabled` (bool) |
+| agent → web | `hello` | `status`: the same object as the status provider (RUNNER.md, Agent status) / heartbeat, plus `root` (bool: su works for the app), `sessions_enabled` (bool) |
 | agent → web | `status` | `status`: sent whenever it changes |
 | web → agent | `cmd` | `id` (string, unique per connection), `op`, `args` (object) |
 | agent → web | `result` | `id`, `ok` (bool), `data` (object, on success) or `error` (string, on failure) |
@@ -97,7 +97,7 @@ The web restarts the child if it exits (at most once a minute) and stops it on s
 - `list_devices` / `device_info`: one device per connected agent: serial `agent:<agent_id>`, label = model, platform
   android, preflight from the agent's status (`abi`, Android version, `root` = `su` when the agent reports root,
   `frida_server` = running version or `none`, `frida_client`, `frida_match` and `frida_client_status` for the
-  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`).
+  version of the agent's frida-server (`no_server` when its status has no `frida`), `agent_version`, `agent_modes`, `agent_status_verified: true`, since the paired agent sends it itself).
 - `prepare(serial, apk, package)`: `consent` (summary: package, probes, server) → `force_stop` → `install` →
   `frida_start`.
 - `open_run`: the pool client for the version `frida_start` returned (installed when allowed; a
