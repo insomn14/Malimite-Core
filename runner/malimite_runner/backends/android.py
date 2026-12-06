@@ -68,6 +68,10 @@ class AndroidBackend(Backend):
         self._server_version: dict[str, str] = {}  # version of the frida-server prepare() started, when it knows it
         self._agent_frida_version: dict[str, str] = {}  # the version Malimite Agent's status gives its frida-server
         self._agent_vpn: set[str] = set()  # serials whose traffic goes through the Malimite Agent VPN
+        # The frida-server this runner started, per serial: (its pids, its token or None, started for attach).
+        self._started: dict[str, tuple[str, str | None, bool]] = {}
+        self._guarded: set[str] = set()  # serials with this process's iptables guard (GUARD_CHAIN) on
+        self._guard: dict[str, tuple[str, str]] = {}  # the last session's (frida_guard, frida_guard_reason)
         self._root: dict[str, str | None] = {}
         self._info: dict[str, tuple[float, dict[str, Any]]] = {}  # device_info() cache: (monotonic time, info)
         self._props: dict[str, dict[str, str]] = {}  # getprop output, per serial
@@ -85,12 +89,14 @@ class AndroidBackend(Backend):
 
     # ── adb helpers ─────────────────────────────────────────────────────────────
 
-    def _run(self, *args: str, timeout: float = 60.0) -> tuple[int, str]:
-        proc = subprocess.run([self._adb, *args], capture_output=True, text=True, timeout=timeout)
+    def _run(self, *args: str, timeout: float = 60.0, input: str | None = None) -> tuple[int, str]:
+        # stdin is the token's way in (input) or nothing: never the runner's own stdin.
+        proc = subprocess.run([self._adb, *args], capture_output=True, text=True, timeout=timeout,
+                              input=input if input is not None else "")
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
-    def _dev(self, serial: str, *args: str, timeout: float = 60.0) -> tuple[int, str]:
-        return self._run("-s", serial, *args, timeout=timeout)
+    def _dev(self, serial: str, *args: str, timeout: float = 60.0, input: str | None = None) -> tuple[int, str]:
+        return self._run("-s", serial, *args, timeout=timeout, input=input)
 
     # ── Backend ────────────────────────────────────────────────────────────────
 
@@ -121,6 +127,7 @@ class AndroidBackend(Backend):
             if fresh or cached is None or time.monotonic() - cached[0] > INFO_TTL:
                 cached = (time.monotonic(), self._probe_device(serial))
                 self._info[serial] = cached
+            cached[1].update(self._guard_fields(serial, cached[1]))  # a session may have changed it since
             return cached[1]
 
     def _probe_device(self, serial: str) -> dict[str, Any]:
@@ -237,6 +244,7 @@ class AndroidBackend(Backend):
                 # the device already; attach fails clearly if not.
                 log.info("frida-server is not managed on %s: %s", serial, note or "MALIMITE_FRIDA_SERVER is not set "
                          "and Malimite Agent is not installed")
+                self._started.pop(serial, None)  # not ours: no token
                 return
             log.info("frida-server on %s: %s", serial, note)
             claimed = self._agent_frida_version[serial]
@@ -272,7 +280,12 @@ class AndroidBackend(Backend):
         _, remote = self._dev(serial, "shell", f"sha256sum {path} 2>/dev/null")
         running = self._dev(serial, "shell", f"pidof {name}")[1].strip()
         port = self._frida_port.get(serial, self._server_port)
-        if remote.split()[:1] == [local_sha] and running and self._listening(serial, port):
+        attach = not spawn_wanted(self._props.get(serial, {}).get("ro.build.version.sdk"))
+        # Kept only when this runner started that very process (same pids, flags): only then is its token known.
+        started = self._started.pop(serial, None)
+        if remote.split()[:1] == [local_sha] and running and started and started[0] == running \
+                and started[2] == attach and self._listening(serial, port):
+            self._started[serial] = started
             return
         if running:
             # Every copy, and with SIGKILL: a copy left from another version keeps running (it ignored SIGTERM on
@@ -294,10 +307,22 @@ class AndroidBackend(Backend):
         if rc != 0:
             raise RuntimeError(f"could not {what} to the device: {out.strip()[-200:]}")
         self._dev(serial, "shell", f"chmod 755 {path}")
-        self._root_shell(serial, f"sh -c '({path} -l 127.0.0.1:{port} >/dev/null 2>&1 &)'")
+        _, help_text = self._root_shell(serial, f"{path} --help 2>&1", timeout=30)
+        # A per-start token: any app on the device can reach 127.0.0.1:<port>. It goes in on stdin, so it is on no
+        # command line of the runner host, adb or su; frida-server's own argv is root's, hidden from apps
+        # (/proc is hidepid=2 since Android 7). A fork without --token gets the iptables guard only.
+        token = secrets.token_urlsafe(24) if "--token=" in help_text else None
+        cmd = f"{path} -l 127.0.0.1:{port}{server_flags(help_text, attach)}"
+        if token:
+            self._root_shell(serial, f'read -r t; ({cmd} --token="$t" </dev/null >/dev/null 2>&1 &)',
+                             input=token + "\n")
+        else:
+            self._root_shell(serial, f"({cmd} </dev/null >/dev/null 2>&1 &)")
         for _ in range(20):
             time.sleep(0.25)
-            if self._dev(serial, "shell", f"pidof {name}")[1].strip():
+            pids = self._dev(serial, "shell", f"pidof {name}")[1].strip()
+            if pids:
+                self._started[serial] = (pids, token, attach)
                 return
         raise RuntimeError("frida-server did not start on the device (is adbd running as root?)")
 
@@ -463,10 +488,11 @@ class AndroidBackend(Backend):
             self._root[serial] = mode
         return self._root[serial]
 
-    def _root_shell(self, serial: str, script: str, timeout: float = 60.0) -> tuple[int, str]:
+    def _root_shell(self, serial: str, script: str, timeout: float = 60.0,
+                    input: str | None = None) -> tuple[int, str]:
         if self._root_mode(serial) == "su":
-            return self._dev(serial, "shell", "su", "-c", shlex.quote(script), timeout=timeout)
-        return self._dev(serial, "shell", script, timeout=timeout)
+            return self._dev(serial, "shell", "su", "-c", shlex.quote(script), timeout=timeout, input=input)
+        return self._dev(serial, "shell", script, timeout=timeout, input=input)
 
     def _install_system_ca(self, serial: str, ca_pem: Path) -> None:
         name = ca_file_name(ca_pem)
@@ -527,6 +553,10 @@ class AndroidBackend(Backend):
         return failed
 
     def reconcile_traffic(self, serial: str) -> bool:
+        if serial not in self._guarded and self.device_info(serial).get("root") in ("adb", "su"):
+            # A frida-server guard an earlier runner process left behind (it stopped mid-session).
+            self._guarded.add(serial)
+            self._guard_off(serial)
         _, proxy = self._dev(serial, "shell", "settings", "get", "global", "http_proxy")
         _, leftover = self._dev(serial, "shell", f"[ -d {TRAFFIC_DIR} ] && echo yes")
         agent_left = False
@@ -549,8 +579,131 @@ class AndroidBackend(Backend):
         if server == "none":
             raise RuntimeError(NO_FRIDA_SERVER + ", or set MALIMITE_FRIDA_SERVER (see RUNNER.md)")
         python = frida_pool.ensure(server, emit)
-        return frida_run(f"127.0.0.1:{port}", package, probes, emit, on_end, self._java_bridge,
-                         cleanup=lambda: self._unforward(serial), python=python)
+        token = None if self._external_port is not None else (self._started.get(serial) or ("", None))[1]
+        device_port = self._external_port or self._frida_port.get(serial, self._server_port)
+        guard = self._guard_on(serial, device_port, token)
+
+        def cleanup() -> None:
+            self._unforward(serial)
+            self._guard_off(serial)
+
+        def ended(reason: str | None) -> None:
+            self._guard_off(serial)
+            on_end(reason)
+
+        try:
+            return frida_run(f"127.0.0.1:{port}", package, probes, emit, ended, self._java_bridge, cleanup=cleanup,
+                             python=python, token=token, guard=guard,
+                             spawn=spawn_wanted(self._props.get(serial, {}).get("ro.build.version.sdk")))
+        except Exception:
+            self._guard_off(serial)
+            raise
+
+    # ── frida-server port guard (iptables) ─────────────────────────────────────
+
+    def _guard_on(self, serial: str, port: int, token: str | None) -> tuple[str, str]:
+        """While a session runs, only root, adb (shell) and Malimite Agent may connect to frida-server's port: this
+        also covers a frida-server the user started, which has no token. Returns (frida_guard, frida_guard_reason)."""
+        err = None
+        try:
+            if self._root_mode(serial) is None:
+                err = "no root on the device for iptables"
+            else:
+                agent = self.app_uid(serial, AGENT_PACKAGE)
+                self._guarded.add(serial)  # before the first rule, so a half-done guard is removed too
+                rc, out = self._root_shell(serial, frida_guard_script(port, [0, 2000] + ([agent] if agent else [])),
+                                           timeout=30)
+                if rc != 0:
+                    err = f"iptables failed: {out.strip()[-150:]}"
+        except (subprocess.SubprocessError, OSError) as exc:
+            err = f"iptables failed: {exc}"
+        if err:
+            self._guard_off(serial)
+        no_token = "" if token else (NOT_OURS if serial not in self._started or self._external_port is not None
+                                     else NO_TOKEN_OPTION)
+        self._guard[serial] = guard_state(no_token, err)
+        return self._guard[serial]
+
+    def _guard_off(self, serial: str) -> None:
+        if serial not in self._guarded:
+            return
+        self._guarded.discard(serial)
+        try:
+            rc, out = self._root_shell(serial, frida_guard_cleanup_script(), timeout=30)
+            if rc != 0:
+                log.warning("removing the frida-server guard on %s failed: %s", serial, out.strip()[-200:])
+        except (subprocess.SubprocessError, OSError) as exc:  # the device may be gone; reconcile removes it later
+            log.warning("removing the frida-server guard on %s failed: %s", serial, exc)
+
+    def _guard_fields(self, serial: str, info: dict[str, Any]) -> dict[str, Any]:
+        """frida_guard for preflight: the last session's, else what a session would get."""
+        if serial in self._guard:
+            mode, reason = self._guard[serial]
+        elif info.get("root") == UNKNOWN:
+            return {}
+        else:
+            rooted = info.get("root") in ("adb", "su") or (info.get("root") == "adb-available"
+                                                           and self._external_port is None)
+            managed = self._external_port is None and bool(info.get("frida_server_binary"))
+            mode, reason = guard_state("" if managed else NOT_OURS, None if rooted else "no root on the device")
+        return {"frida_guard": mode, "frida_guard_reason": reason}
+
+
+GUARD_CHAIN = "MALIMITE_FRIDA_ADB"  # Malimite Agent's own guard is MALIMITE_FRIDA: neither removes the other's
+NOT_OURS = "frida-server was not started by Malimite, so it has no token"
+NO_TOKEN_OPTION = "this frida-server has no --token option (a fork?), so it runs without a token"
+SPAWN_SDK = 35  # Android 15+: attach by default (MALIMITE_FRIDA_SPAWN)
+
+
+def frida_guard_cleanup_script(chain: str = GUARD_CHAIN) -> str:
+    """Removes the guard chain and its jumps, IPv4 and IPv6. Safe to run any number of times."""
+    return ("for t in iptables ip6tables; do "
+            f"while $t -w -D OUTPUT -j {chain} 2>/dev/null; do :; done; "
+            f"$t -w -F {chain} 2>/dev/null; $t -w -X {chain} 2>/dev/null; done; true")
+
+
+def frida_guard_script(port: int, uids: list[int], chain: str = GUARD_CHAIN) -> str:
+    """filter OUTPUT: TCP to `port` on this device (out through lo: 127.0.0.1, ::1 and the device's own addresses) is
+    reset unless the socket's owner is one of `uids`. Connections to other hosts are untouched. IPv6 is best effort."""
+    if not 1 <= int(port) <= 65535:
+        raise ValueError(f"bad port {port}")
+
+    def rules(t: str) -> list[str]:
+        match = f"-o lo -p tcp --dport {int(port)}"
+        return ([f"{t} -w -N {chain}"]
+                + [f"{t} -w -A {chain} {match} -m owner --uid-owner {int(u)} -j RETURN" for u in uids]
+                + [f"{t} -w -A {chain} {match} -j REJECT --reject-with tcp-reset", f"{t} -w -I OUTPUT -j {chain}"])
+    return (frida_guard_cleanup_script(chain) + "; set -e; " + "; ".join(rules("iptables")) + "; set +e; "
+            + " && ".join(rules("ip6tables")) + "; true")
+
+
+def guard_state(no_token: str, iptables_error: str | None) -> tuple[str, str]:
+    """(frida_guard, frida_guard_reason). `no_token` is why there is no token ("" when there is one)."""
+    who = "only root, adb and Malimite Agent may connect to frida-server's port"
+    if not no_token and not iptables_error:
+        return "token+iptables", f"frida-server needs this session's token, and {who}"
+    if not no_token:
+        return "token", f"frida-server needs this session's token; the port guard is off ({iptables_error})"
+    if not iptables_error:
+        return "iptables", f"{who}; {no_token}"
+    return "none", f"any app on the device can use frida-server as root: {no_token}, and {iptables_error}"
+
+
+def spawn_wanted(sdk: Any) -> bool:
+    """MALIMITE_FRIDA_SPAWN: always | never | auto (default: attach on Android 15+, SDK 35, else spawn). Spawning
+    injects Frida into zygote and system_server, which took system_server down on an Android 16 phone (HyperOS)."""
+    mode = os.environ.get("MALIMITE_FRIDA_SPAWN", "auto").strip().lower()
+    if mode in ("always", "never"):
+        return mode == "always"
+    return not (str(sdk).isdigit() and int(str(sdk)) >= SPAWN_SDK)
+
+
+def server_flags(help_text: str, attach: bool) -> str:
+    """When attaching: -C (no crash reporter inside system_server) and -P (no preload into zygote), if offered."""
+    if not attach:
+        return ""
+    return "".join(f" {flag}" for flag, opt in (("-C", "--ignore-crashes"), ("-P", "--disable-preload"))
+                   if opt in help_text)
 
 
 def parse_getprop(out: str) -> dict[str, str]:
@@ -709,18 +862,33 @@ STOP_WAIT = 4.0   # the session manager gives a stop 8 s in all
 
 def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callable[[dict[str, Any]], None],
               on_end: Callable[[str | None], None], java_bridge: Path | None,
-              cleanup: Callable[[], None], python: str) -> RunHandle:
-    """Spawn the app through the frida-server at `address`, load the probes, and resume it, in a Frida worker
-    (frida_worker.py) run by `python`, the pool client that matches the frida-server. Shared by the adb backend and
-    the Malimite Agent bridge backend. `cleanup` runs once when the run is stopped."""
+              cleanup: Callable[[], None], python: str, token: str | None = None, spawn: bool = True,
+              guard: tuple[str, str] | None = None) -> RunHandle:
+    """Spawn the app (or, with spawn=False, wait for it to be opened and attach) through the frida-server at
+    `address`, load the probes, and resume it, in a Frida worker (frida_worker.py) run by `python`, the pool client
+    that matches the frida-server. Shared by the adb backend and the Malimite Agent bridge backend. `token` is the
+    frida-server's, `guard` its (frida_guard, frida_guard_reason) for the launch event. `cleanup` runs once when
+    the run is stopped."""
     for spec in probes:
         if not spec.verified():
             raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
+    data: dict[str, Any] = {"state": "spawning" if spawn else "attaching", "package": package, "spawn": spawn,
+                            "notes": [] if spawn else [
+                                f"Open {package} on the phone when asked: Malimite attaches to it instead of "
+                                "spawning it (Android 15+, or MALIMITE_FRIDA_SPAWN=never), because spawning injects "
+                                "Frida into zygote and system_server, which crashed some Android 16 phones."]}
+    if guard:
+        data["frida_guard"], data["frida_guard_reason"] = guard
+        if guard[0] != "token+iptables":
+            data["notes"].append(f"frida-server port guard: {guard[0]} ({guard[1]})")
+    if data["notes"]:  # attach mode, or a weaker guard: worth telling; otherwise the run just starts
+        emit({"kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+              "data": data})
     proc = subprocess.Popen([python, "-I", str(WORKER)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
     run = _WorkerRun(proc, emit, on_end, cleanup)
     run.send({"op": "start", "address": address, "package": package, "java_bridge": str(java_bridge or "") or None,
-              "probes": [probe_payload(p) for p in probes]})
+              "token": token, "spawn": spawn, "probes": [probe_payload(p) for p in probes]})
     if not run.started.wait(START_TIMEOUT):
         run.kill()
         raise RuntimeError(f"Frida did not start {package} within {int(START_TIMEOUT)} s")

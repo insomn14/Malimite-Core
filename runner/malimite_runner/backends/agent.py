@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import frida_pool
-from .android import NO_FRIDA_SERVER, UNKNOWN, ca_der, frida_run
+from .android import NO_FRIDA_SERVER, UNKNOWN, ca_der, frida_run, spawn_wanted
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -26,6 +26,9 @@ CMD_TIMEOUT = 60
 INSTALL_TIMEOUT = 600   # the agent downloads the APK and installs it as root
 NO_ROOT = "Traffic capture over the bridge needs root on the phone"
 SOCKS_TARGET = "socks"
+FRIDA_GUARDS = ("token+iptables", "token", "iptables", "none")
+OLD_AGENT_GUARD = ("none", "this Malimite Agent starts frida-server without a token or port guard, so any app on the "
+                           "phone can use it as root while it runs; update Malimite Agent")
 # What failed, for the user: "<phrase>: <the agent's error>".
 _FAILED = {"consent": "The session was not allowed on the phone",
            "install": "Malimite Agent could not install the app",
@@ -46,7 +49,8 @@ class AgentBridgeBackend(Backend):
         self._java_bridge = java_bridge
         self._lock = threading.Lock()
         self._sessions: dict[str, tuple[str, str]] = {}   # serial -> (session_id, package) of the last prepare
-        self._frida: dict[str, dict[str, Any]] = {}       # serial -> frida_start answer {port, version}
+        # serial -> frida_start answer {port, version, token, guard, guard_reason}; the token never leaves the runner
+        self._frida: dict[str, dict[str, Any]] = {}
         self._tunnels: dict[str, int] = {}                # serial -> local port of its open tunnel
         self._traffic: dict[str, str] = {}                # serial -> session_id whose capture setup_traffic began
 
@@ -107,7 +111,12 @@ class AgentBridgeBackend(Backend):
         except (RuntimeError, TimeoutError) as exc:
             log.warning("could not list Malimite Agent devices: %s", exc)
             return []
-        return [device_info(a) for a in agents or [] if isinstance(a, dict) and a.get("agent_id")]
+        devices = [device_info(a) for a in agents or [] if isinstance(a, dict) and a.get("agent_id")]
+        with self._lock:
+            for d in devices:  # the guard of the last frida_start; nothing is reported before one
+                if d["serial"] in self._frida:
+                    d["frida_guard"], d["frida_guard_reason"] = frida_guard(self._frida[d["serial"]])
+        return devices
 
     # ── session ────────────────────────────────────────────────────────────────
 
@@ -155,6 +164,8 @@ class AgentBridgeBackend(Backend):
         port = frida.get("port")
         if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
             raise RuntimeError(f"Malimite Agent reported no usable frida-server port ({port!r})")
+        token = frida.get("token") if isinstance(frida.get("token"), str) and frida.get("token") else None
+        spawn = spawn_wanted((self._agent_entry(serial).get("device") or {}).get("sdk"))
         tunnel = self._http("POST", self._agent_path(serial) + "/tunnels", {"port": port, "session_id": session_id})
         local = (tunnel or {}).get("local_port") if isinstance(tunnel, dict) else None
         if not isinstance(local, int):
@@ -168,7 +179,8 @@ class AgentBridgeBackend(Backend):
 
         try:
             return frida_run(f"127.0.0.1:{local}", package, probes, emit, ended, self._java_bridge,
-                             cleanup=lambda: self._teardown(serial), python=python)
+                             cleanup=lambda: self._teardown(serial), python=python, token=token, spawn=spawn,
+                             guard=frida_guard(frida))
         except Exception:
             self._teardown(serial)
             raise
@@ -195,10 +207,15 @@ class AgentBridgeBackend(Backend):
 
     def _agent_root(self, serial: str) -> bool:
         """Whether the agent's last status says su works for it (the bridge listing carries that status)."""
+        a = self._agent_entry(serial)
+        return isinstance(a.get("status"), dict) and a["status"].get("root") is True
+
+    def _agent_entry(self, serial: str) -> dict[str, Any]:
+        """The agent's bridge listing entry."""
         agent_id = serial[len(SERIAL_PREFIX):]
         for a in self._http("GET", BRIDGE) or []:
             if isinstance(a, dict) and a.get("agent_id") == agent_id:
-                return isinstance(a.get("status"), dict) and a["status"].get("root") is True
+                return a
         raise RuntimeError("Malimite Agent is not connected to the server (is Sessions from this server on in the app?)")
 
     # ── traffic: root redirect into the proxy's SOCKS5 listener (AGENT_BRIDGE.md section 7) ──
@@ -248,6 +265,14 @@ class AgentBridgeBackend(Backend):
         except RuntimeError:
             return None
         return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
+
+
+def frida_guard(answer: dict[str, Any]) -> tuple[str, str]:
+    """(frida_guard, frida_guard_reason) from a frida_start answer; an agent that reports none has none."""
+    guard = answer.get("guard")
+    if guard not in FRIDA_GUARDS:
+        return OLD_AGENT_GUARD
+    return guard, re.sub(r"[^\w .,:;()/+'-]", "", str(answer.get("guard_reason") or ""))[:200]
 
 
 def device_info(agent: dict[str, Any]) -> dict[str, Any]:

@@ -31,14 +31,14 @@ class _Adb(AndroidBackend):
         self.answers = answers
         self.calls: list[str] = []
 
-    def _run(self, *args, timeout=60.0):
+    def _run(self, *args, timeout=60.0, input=None):
         cmd = " ".join(args)
         self.calls.append(cmd)
         if cmd == "devices -l":
             return 0, "List of devices attached\nemu-1 device product:x model:Pixel_7 device:x\n"
         return 1, ""
 
-    def _dev(self, serial, *args, timeout=60.0):
+    def _dev(self, serial, *args, timeout=60.0, input=None):
         cmd = " ".join(str(a) for a in args)
         self.calls.append(cmd)
         for prefix, answer in self.answers.items():
@@ -141,7 +141,7 @@ class DeviceInfoTests(unittest.TestCase):
         clock = [0.0]
 
         class _Slow(_Adb):
-            def _dev(self, serial, *args, timeout=60.0):
+            def _dev(self, serial, *args, timeout=60.0, input=None):
                 clock[0] += 8   # every call takes 8 s
                 return super()._dev(serial, *args, timeout=timeout)
 
@@ -155,12 +155,12 @@ class DeviceInfoTests(unittest.TestCase):
         started = threading.Barrier(2, timeout=5)
 
         class _Two(_Adb):
-            def _run(self, *args, timeout=60.0):
+            def _run(self, *args, timeout=60.0, input=None):
                 if args == ("devices", "-l"):
                     return 0, "List of devices attached\na device\nb device\n"
                 return super()._run(*args, timeout=timeout)
 
-            def _dev(self, serial, *args, timeout=60.0):
+            def _dev(self, serial, *args, timeout=60.0, input=None):
                 if args[:2] == ("shell", "getprop"):
                     started.wait()   # both devices must be inside getprop at the same time
                 return super()._dev(serial, *args, timeout=timeout)
@@ -299,7 +299,7 @@ class ProbeCachingTests(unittest.TestCase):
         gate = threading.Event()
 
         class _Slow(_Adb):
-            def _dev(self, serial, *args, timeout=60.0):
+            def _dev(self, serial, *args, timeout=60.0, input=None):
                 if args[:2] == ("shell", "getprop"):
                     gate.wait(5)
                 return super()._dev(serial, *args, timeout=timeout)
