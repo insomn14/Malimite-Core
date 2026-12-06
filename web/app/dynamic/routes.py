@@ -73,6 +73,10 @@ def _device_info(d: dict[str, Any]) -> dict[str, Any]:
         out["frida_client_status"] = d["frida_client_status"]
     if isinstance(d.get("frida_server_binary_error"), str):
         out["frida_server_binary_error"] = d["frida_server_binary_error"][:400]
+    if d.get("frida_guard") in ("token+iptables", "token", "iptables", "none"):
+        out["frida_guard"] = d["frida_guard"]
+        if isinstance(d.get("frida_guard_reason"), str):
+            out["frida_guard_reason"] = d["frida_guard_reason"][:300]
     if isinstance(d.get("agent_modes"), list):
         out["agent_modes"] = [m for m in ("proxy", "tunnel") if m in d["agent_modes"]]
     return out

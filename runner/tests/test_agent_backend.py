@@ -205,6 +205,17 @@ class AgentBackendTests(unittest.TestCase):
         self.assertEqual([(e["kind"], e["data"]) for e in events],
                          [("runner.frida_client", {"state": "ready", "version": "17.5.2", "match": "exact"})])
 
+    def test_the_frida_start_token_and_guard_reach_the_worker_and_the_listing(self):
+        self.bridge.answers = {"frida_start": (200, {"ok": True, "data": {
+            "port": 4321, "version": "17.5.2", "token": "t0k", "guard": "token+iptables", "guard_reason": "ok"}})}
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        with patch.object(agent, "frida_run") as run:
+            self.b.open_run("agent:a1", "com.example", [], lambda e: None, lambda r: None)
+        self.assertEqual(run.call_args.kwargs["token"], "t0k")
+        self.assertTrue(run.call_args.kwargs["spawn"])  # SDK 34
+        self.assertEqual(self.b.list_devices()[0]["frida_guard"], "token+iptables")
+        self.assertNotIn("t0k", str(self.b.list_devices()))
+
     def test_open_run_failure_closes_the_tunnel(self):
         self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
         with patch.object(agent, "frida_run", side_effect=RuntimeError("spawn failed")):
