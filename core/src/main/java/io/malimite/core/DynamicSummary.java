@@ -71,6 +71,35 @@ final class DynamicSummary {
         return v != null && v.has("override") ? v : null;
     }
 
+    /** The flows a reviewer marked as evidence for this rule (a {@code DYN-} finding reads its base rule, as the
+     * web UI does), flattened to {flow_id, session_id, method, url, status, note, actor, at}; null when none. A mark
+     * whose flow row is gone keeps its note and actor, with no method/url/status. */
+    JSONArray evidenceFor(String ruleId) {
+        JSONObject all = ruleId == null ? null : json.optJSONObject("evidence");
+        if (all == null) return null;
+        JSONArray marks = all.optJSONArray(isDynamicRule(ruleId) ? ruleId.substring(RULE_PREFIX.length()) : ruleId);
+        if (marks == null || marks.isEmpty()) return null;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < marks.length(); i++) {
+            JSONObject m = marks.optJSONObject(i);
+            if (m == null) continue;
+            JSONObject e = new JSONObject();
+            e.put("flow_id", m.optString("flow_id"));
+            e.put("session_id", m.optString("session_id"));
+            JSONObject f = m.optJSONObject("flow");
+            if (f != null) {
+                e.put("method", f.optString("method"));
+                e.put("url", f.optString("scheme", "http") + "://" + f.optString("host") + f.optString("path"));
+                if (!f.isNull("status")) e.put("status", f.opt("status"));
+            }
+            e.put("note", m.optString("note"));
+            e.put("actor", m.optString("actor"));
+            if (m.has("at") && !m.isNull("at")) e.put("at", m.opt("at"));
+            out.put(e);
+        }
+        return out.isEmpty() ? null : out;
+    }
+
     /** What the report template shows: counts, the verdict table, network observations, the consent record
      * and the disclaimer. Evidence is event numbers and masked summaries only. */
     JSONObject reportBlock() {

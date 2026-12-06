@@ -252,7 +252,7 @@ const L = {
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
   dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"], evMarked:["Bukti dari lalu lintas yang ditandai peninjau","Evidence marked by a reviewer from captured traffic"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -284,6 +284,8 @@ const st = s => `<span class="st ${esc(s)}">${pair(STL,s)}</span>`;
 const vd = v => `<span class="vd ${esc(v)}">${esc(v)}</span>`;
 // A reviewer's override: "Overridden by reviewer: <verdict> (session: <session verdict or none>) — <reason>".
 const ovl = d => d && d.override ? `<div class="small"><b>${t("ovBy")}:</b> ${vd(d.override.verdict)} (${t("ovSession")}: ${d.session_verdict ? esc(d.session_verdict) : t("ovNone")}) — ${esc(d.override.reason||"")}</div>` : "";
+// Flows a reviewer marked as evidence for the rule: "<method> <url> · <status> — <note> (<actor>, <time>)".
+const evl = a => (a && a.length) ? `<div class="small"><b>${t("evMarked")}:</b><ul>${a.map(e=>`<li><span class="mono">${esc(e.method||"")} ${esc(e.url||e.flow_id||"")}</span>${e.status!==undefined&&e.status!==null?` · ${esc(e.status)}`:""}${e.note?` — ${esc(e.note)}`:""} <span class="muted">(${esc(e.actor||"")}${e.at?`, ${esc(new Date(e.at*1000).toISOString().slice(0,16).replace("T"," "))} UTC`:""})</span></li>`).join("")}</ul></div>` : "";
 const kvRow = (k,v) => (v===undefined||v===null||v==="") ? "" : `<tr><td class="k">${k}</td><td>${v}</td></tr>`;
 
 /* ---------- derived data ---------- */
@@ -462,7 +464,7 @@ const details = `
         :`<p>${tx(f.remediation)}</p>`}</div>
       ${f.reviewer_note?`<div class="f-sec"><div class="h">${t("reviewerNote")}</div><p>${tx(f.reviewer_note)}</p></div>`:""}
       ${f.reference?`<div class="f-sec"><div class="h">${t("reference")}</div><p class="small">${link(f.reference)}</p></div>`:""}
-      ${f.dynamic?`<div class="f-sec"><div class="h">${t("dynamic")}</div><p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p>${ovl(f.dynamic)}</div>`:""}
+      ${f.dynamic||f.dynamic_evidence?`<div class="f-sec"><div class="h">${t("dynamic")}</div>${f.dynamic?`<p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p>${ovl(f.dynamic)}`:""}${evl(f.dynamic_evidence)}</div>`:""}
       ${f.source==="LLM"?`<div class="note">${t("llmNote")}</div>`:""}
       ${f.source==="AI_ASSISTANT"?`<div class="note">${t("aiAssistantNote")}</div>`:""}
     </div>

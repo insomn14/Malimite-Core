@@ -164,13 +164,16 @@ public final class SarifExporter {
                     : dynamic.verdictFor(v.ruleId());
             String verdict = dv != null ? dv.optString("verdict")
                     : DynamicSummary.isDynamicRule(v.ruleId()) ? "CONFIRMED" : null;
-            if (verdict != null) {
+            org.json.JSONArray ev = dynamic == null ? null : dynamic.evidenceFor(v.ruleId());
+            if (verdict != null || ev != null) {
                 JsonObject props = new JsonObject();
-                props.addProperty("dynamicVerdict", verdict);
+                if (verdict != null) props.addProperty("dynamicVerdict", verdict);
                 if (dv != null && dv.has("override")) {
                     props.add("dynamicVerdictOverride",
                             JsonParser.parseString(dv.getJSONObject("override").toString()));
                 }
+                // Flows a reviewer marked as evidence for the rule (they never change the verdict).
+                if (ev != null) props.add("dynamicEvidence", JsonParser.parseString(ev.toString()));
                 res.add("properties", props);
             }
             results.add(res);
