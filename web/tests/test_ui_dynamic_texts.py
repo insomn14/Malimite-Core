@@ -27,8 +27,13 @@ class DynamicTextTests(unittest.TestCase):
             "Malimite Agent could not install the app: pm install failed: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: x]":
                 ("signed with a different key", "Replace an install signed with another key"),
             "io.x was not opened within 90 s to attach to it": ("within 90 s", "Open io.x now"),
-            "Malimite Agent is not connected to the server (is Sessions from this server on in the app?)":
+            "Malimite Agent is not connected to the server: check that Malimite Agent is running and that "
+            "\"Sessions from this server\" is on in the app.":
                 ("not connected", "Sessions from this server"),
+            "Malimite Agent is not connected to the server: the phone stopped answering, but never closed the "
+            "connection, so the link between it and this server went dead while it still looked up. Over USB "
+            "this is the adb reverse channel wedging: `adb usb` brings it back.":
+                ("not connected", "<code>adb usb</code>"),
             "No answer on the phone to the session prompt within 120s": ("answered", "Allow"),
             "The session was not allowed on the phone: denied": ("not allowed", "Allow"),
             "This device has no frida-server. Install one": ("Frida", "#/dynamic/devices"),

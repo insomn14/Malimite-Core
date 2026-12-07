@@ -59,6 +59,7 @@ these calls from the runner whose id it started as the bridge runner.
 | Call | Body | Answer |
 |---|---|---|
 | `GET /api/v1/dynamic/bridge/agents` | | `[{agent_id, device: {model, android, sdk, abi, agent_version}, status, connected_at}]`, connected agents only |
+| `GET /api/v1/dynamic/bridge/agents/{agent_id}/drop` | | `{reason, at, hint}`: why that agent's last connection ended, asked when it is missing from the listing. `unanswered` (it stopped answering pings without closing: the link went dead while it still looked up, which over USB is the `adb reverse` channel wedging) or `closed` (it closed the socket: the app or the switch). `null` when this process never saw it drop. `hint` is the sentence a failed session shows |
 | `POST /api/v1/dynamic/bridge/agents/{agent_id}/cmd` | `{op, args, timeout_s}` | the agent's `result` (`ok`, `data`/`error`); 504 on timeout; 404 when the agent is not connected |
 | `POST /api/v1/dynamic/bridge/agents/{agent_id}/install` | `{apk_path, package, session_id, reinstall?}` | resolves `apk_path` (the path from the start command) to the scan's file, creates a one-time download URL valid for 10 minutes, sends `install`, returns the result. With `reinstall: true` (403 unless the session was started with `options.reinstall`) it first sends `uninstall` for the session's package; when that fails the answer is `{ok: false, error: "uninstall before install: <agent error>"}` and nothing is installed |
 | `POST /api/v1/dynamic/bridge/agents/{agent_id}/tunnels` | `{port, session_id}` | `{local_port}`: a listener on `127.0.0.1` only; each accepted connection becomes a stream (`tcp_open`) |
@@ -66,6 +67,24 @@ these calls from the runner whose id it started as the bridge runner.
 
 One-time APK download: `GET /api/v1/dynamic/agents/apk/{one_time_code}` with the agent's Bearer token. The code is
 bound to that agent and spent on use.
+
+### 2.1 The stream socket
+
+The agent may hold two sockets to `/api/v1/dynamic/agents/ws`. The first is the control socket: `hello`, `status`,
+`ping`/`pong`, commands and their results. Right after `hello` the web answers `{"type": "welcome",
+"stream_socket": true}`; an agent that understands it opens a second socket to the same URL with `?role=stream`
+and the same token. That one carries the relay (section 3): the binary frames and the messages that must stay in
+order with them, `tcp_connect`, `tcp_connected` and `tcp_close`. `tcp_open` stays on the control socket, since the
+web waits for its result before it relays a byte.
+
+Why: the tested app's traffic is the only thing here that can be megabytes long. On one socket a command, a ping or
+a session's teardown queues behind it, so a busy app can make a healthy phone look dead. Each socket also gets its
+own send lock on the web and its own reader thread on the phone.
+
+The two live and die together: losing either ends the connection, so no stream outlives the socket that carried it.
+The web refuses `?role=stream` with 4412 when there is no control connection to join or one is already attached. An
+agent that never opens the second socket (before 0.3.4), or a server that never sends the welcome, keeps everything
+on the one socket.
 
 ## 3. TCP relay
 

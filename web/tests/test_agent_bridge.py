@@ -96,7 +96,13 @@ class BridgeTestCase(unittest.TestCase):
         if hello:
             ws.send_json({"type": "hello", "status": STATUS})
             self._until(lambda: (agent_hub.get(self.agent_id) or None) and agent_hub.get(self.agent_id).status)
+            self.assertEqual(ws.receive_json(), {"type": "welcome", "stream_socket": True})
         return ws
+
+    def _stream(self, token=None):
+        """The agent's second socket (section 2.1); as a context manager, like websocket_connect."""
+        return self.client.websocket_connect("/api/v1/dynamic/agents/ws?role=stream",
+                                             headers={"Authorization": f"Bearer {token or self.agent_token}"})
 
     def _until(self, cond, timeout=3.0):
         deadline = time.time() + timeout
@@ -145,6 +151,59 @@ class AgentSocketTests(BridgeTestCase):
             self.assertEqual(types, ["ping"] * 3)
             self.assertEqual(ws.receive()["code"], 4408)
         self._until(lambda: agent_hub.get(self.agent_id) is None)
+
+    def test_a_socket_that_stops_answering_is_told_apart_from_one_that_closed(self):
+        with patch.object(agent_hub, "PING_S", 0.05):
+            ws = self._connect()
+            for _ in range(3):
+                ws.receive_json()
+            ws.receive()
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual(drop["reason"], agent_hub.DROP_UNANSWERED)
+        self.assertIn("adb usb", drop["hint"])
+
+    def test_a_clean_close_asks_about_the_switch_not_the_link(self):
+        cm = self.client.websocket_connect("/api/v1/dynamic/agents/ws",
+                                           headers={"Authorization": f"Bearer {self.agent_token}"})
+        ws = cm.__enter__()
+        ws.send_json({"type": "hello", "status": STATUS})
+        self._until(lambda: agent_hub.get(self.agent_id) is not None)
+        cm.__exit__(None, None, None)
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual(drop["reason"], agent_hub.DROP_CLOSED)
+        self.assertIn("Sessions from this server", drop["hint"])
+        self.assertNotIn("adb usb", drop["hint"])
+
+    def test_a_second_stream_socket_is_refused(self):
+        self._connect()
+        with self._stream():
+            self._until(lambda: agent_hub.get(self.agent_id).data_ws is not None)
+            with self.assertRaises(WebSocketDisconnect) as second:
+                with self._stream():
+                    pass
+            self.assertEqual(second.exception.code, 4412)
+
+    def test_a_stream_socket_without_a_control_connection_is_refused(self):
+        with self.assertRaises(WebSocketDisconnect) as alone:
+            with self._stream():
+                pass
+        self.assertEqual(alone.exception.code, 4412)
+
+    def test_losing_the_stream_socket_ends_the_connection(self):
+        ws = self._connect()
+        cm = self.client.websocket_connect(
+            f"/api/v1/dynamic/agents/ws?role=stream", headers={"Authorization": f"Bearer {self.agent_token}"})
+        cm.__enter__()
+        self._until(lambda: agent_hub.get(self.agent_id).data_ws is not None)
+        cm.__exit__(None, None, None)
+        self.assertEqual(ws.receive()["code"], 4408)
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+
+    def test_an_agent_that_never_connected_has_no_reason(self):
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual((drop["reason"], drop["hint"]), (None, None))
 
     def test_unpair_drops_the_socket(self):
         ws = self._connect()
@@ -212,6 +271,22 @@ class RelayTests(BridgeTestCase):
         self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/tunnels/{port}").status_code, 204)
         with self.assertRaises(OSError):
             socket.create_connection(("127.0.0.1", port), timeout=1)
+
+    def test_the_relay_uses_the_stream_socket_while_commands_keep_the_control_one(self):
+        ws = self._connect()
+        with self._stream() as data:
+            self._until(lambda: agent_hub.get(self.agent_id).data_ws is not None)
+            control = FakeAgent(ws, lambda c: {"ok": True, "data": {}})   # tcp_open and the other commands
+            relay = FakeAgent(data, lambda c: {"ok": True, "data": {}})   # bytes, and tcp_close with them
+            port = self._tunnel()
+            s = socket.create_connection(("127.0.0.1", port), timeout=3)
+            s.sendall(b"hello frida")
+            self.assertEqual(s.recv(100), b"hello frida")  # it came back over the stream socket
+            s.close()
+            # tcp_close rides with the stream's bytes, so it can never overtake them on the other socket.
+            self._until(lambda: any(c["op"] == "tcp_close" for c in relay.cmds))
+            self.assertEqual([c["op"] for c in control.cmds], ["tcp_open"])
+            self.assertEqual(self._bridge("DELETE", f"/agents/{self.agent_id}/tunnels/{port}").status_code, 204)
 
     def test_refused_tcp_open_closes_the_local_connection(self):
         FakeAgent(self._connect(), lambda c: {"ok": False, "error": "port not allowed"})
