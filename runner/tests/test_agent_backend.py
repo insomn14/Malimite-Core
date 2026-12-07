@@ -139,6 +139,27 @@ class AgentBackendTests(unittest.TestCase):
                 self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
             self.assertIn(text, str(ctx.exception))
 
+    def test_a_signature_mismatch_says_what_happened_and_what_to_do(self):
+        self.bridge.answers = {"install": (200, {"ok": False, "error": "pm install failed: Failure "
+                                                 "[INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package com.example signatures "
+                                                 "do not match previously installed version; ignoring!]"})}
+        with self.assertRaises(RuntimeError) as ctx:
+            self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        msg = str(ctx.exception)
+        self.assertIn("already has com.example signed with a different key", msg)
+        self.assertIn("Replace an install signed with another key", msg)
+
+    def test_reinstall_asks_the_web_to_uninstall_first_and_tells_the_phone_owner(self):
+        self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start={**START, "reinstall": True})
+        self.assertEqual(self.bridge.ops(), ["consent", "force_stop", "POST /install", "frida_start"])
+        self.assertIn("com.example is uninstalled first, which deletes its data on this phone",
+                      self.bridge.calls[0][2]["args"]["summary"])
+        self.assertEqual(self.bridge.calls[2][2], {"apk_path": "/api/v1/dynamic/apk/tok", "package": "com.example",
+                                                   "session_id": "s1", "reinstall": True})
+        self.bridge.answers = {"install": (200, {"ok": False, "error": "uninstall before install: Unknown op: uninstall"})}
+        with self.assertRaisesRegex(RuntimeError, "This Malimite Agent cannot uninstall apps yet"):
+            self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start={**START, "reinstall": True})
+
     def test_traffic_without_root_fails_before_the_phone_is_asked(self):
         self.bridge.answers = {"agents": (200, [{**AGENT, "status": {**AGENT["status"], "root": False}}])}
         with self.assertRaisesRegex(RuntimeError, NO_ROOT):

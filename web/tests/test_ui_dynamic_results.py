@@ -63,6 +63,7 @@ class DynamicResultsTests(unittest.TestCase):
         while not cls.server.started and time.time() < deadline:
             time.sleep(0.05)
         cls.dom = render(port, root / "chrome", f"scan/{SCAN}/dynamic")
+        cls.launcher = render(port, root / "chrome-new", f"scan/{SCAN}/dynamic/new")
 
     @classmethod
     def tearDownClass(cls):
@@ -99,6 +100,20 @@ class DynamicResultsTests(unittest.TestCase):
         probes = re.search(r'<div class="dynlc-body" id="dyn-side-probes">.*?</div></aside>', self.dom, re.S).group(0)
         self.assertNotIn('type="checkbox"', probes)
         self.assertIn("2 loaded · fixed", self.dom)
+
+    def test_results_and_launcher_are_separate_views(self):
+        self.assertNotIn('id="dyn-launch"', self.dom)
+        self.assertIn('onclick="dynNewSession()"', self.dom)
+        self.assertIn('id="dyn-launch"', self.launcher)
+        self.assertNotIn('id="dyn-results"', self.launcher)
+        self.assertNotIn('id="dyn-console"', self.launcher)
+        crumb = re.search(r'<div class="dynl-crumb".*?</div>', self.launcher, re.S).group(0)
+        self.assertIn(f'href="#/scan/{SCAN}/dynamic"', crumb)
+        self.assertIn(">Cancel</a>", crumb)
+
+    def test_a_finalized_error_session_keeps_its_results_and_ended_sessions_have_no_controls(self):
+        self.assertNotIn('class="dynr-fail"', self.dom)   # session B recorded nothing, but it was finalized
+        self.assertRegex(self.dom, r'<div class="dync-ctl" role="group" aria-label="Session controls" hidden=""')
 
 
 if __name__ == "__main__":

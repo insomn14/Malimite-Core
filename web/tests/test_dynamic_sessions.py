@@ -230,6 +230,33 @@ class SessionCreationTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_reinstall_is_off_by_default_and_when_asked_reaches_the_command_the_consent_and_the_row(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            dev = f"{runner_id}:emu-5554"
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, options={"reinstall": "yes"}))
+            self.assertEqual(r.status_code, 422)   # strict bool: no truthy strings
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(dev))
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertNotIn("reinstall_confirmed", r.json()["consent"])
+            self.assertFalse(r.json()["options"]["reinstall"])
+            self.assertFalse(ws.receive_json()["reinstall"])
+            self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{r.json()['session_id']}/stop")
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": r.json()["session_id"], "state": "done"})
+            ws.send_json({"type": "heartbeat", "ts_ms": 1})
+            self._wait_state(r.json()["session_id"], "done")
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                 json=_body(dev, options={"reinstall": True}))
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertTrue(r.json()["consent"]["reinstall_confirmed"])
+            self.assertTrue(r.json()["options"]["reinstall"])
+            self.assertTrue(ws.receive_json()["reinstall"])
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_unknown_probe_and_bad_param_are_refused(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
@@ -400,6 +427,10 @@ class SessionLifecycleTests(DynamicSessionTestCase):
                 ws.receive_json()
             rows = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions").json()
             self.assertEqual(rows[0]["event_count"], 4)
+            # The runner's own notes (progress, dropped) are not something the session recorded about the app.
+            self.assertEqual(rows[0]["recorded_count"], 2)
+            one = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()
+            self.assertEqual((one["event_count"], one["recorded_count"]), (4, 2))
         finally:
             cm.__exit__(None, None, None)
 
