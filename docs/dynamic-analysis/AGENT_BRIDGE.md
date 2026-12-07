@@ -68,6 +68,24 @@ these calls from the runner whose id it started as the bridge runner.
 One-time APK download: `GET /api/v1/dynamic/agents/apk/{one_time_code}` with the agent's Bearer token. The code is
 bound to that agent and spent on use.
 
+### 2.1 The stream socket
+
+The agent may hold two sockets to `/api/v1/dynamic/agents/ws`. The first is the control socket: `hello`, `status`,
+`ping`/`pong`, commands and their results. Right after `hello` the web answers `{"type": "welcome",
+"stream_socket": true}`; an agent that understands it opens a second socket to the same URL with `?role=stream`
+and the same token. That one carries the relay (section 3): the binary frames and the messages that must stay in
+order with them, `tcp_connect`, `tcp_connected` and `tcp_close`. `tcp_open` stays on the control socket, since the
+web waits for its result before it relays a byte.
+
+Why: the tested app's traffic is the only thing here that can be megabytes long. On one socket a command, a ping or
+a session's teardown queues behind it, so a busy app can make a healthy phone look dead. Each socket also gets its
+own send lock on the web and its own reader thread on the phone.
+
+The two live and die together: losing either ends the connection, so no stream outlives the socket that carried it.
+The web refuses `?role=stream` with 4412 when there is no control connection to join or one is already attached. An
+agent that never opens the second socket (before 0.3.4), or a server that never sends the welcome, keeps everything
+on the one socket.
+
 ## 3. TCP relay
 
 Binary frame: 4-byte big-endian stream id, then payload bytes (may be empty only as a keep-alive; ignored). Stream

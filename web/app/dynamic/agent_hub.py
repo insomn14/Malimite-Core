@@ -132,6 +132,11 @@ class AgentConn:
         self._next_sid = 1
         self._pending: dict[str, asyncio.Future] = {}
         self._send_lock = asyncio.Lock()
+        # Section 2.1: the stream socket, when the agent opened one. Relay bytes are the only thing that can be
+        # megabytes long, so they get their own socket and their own lock; commands and pings never queue behind
+        # them. An agent that opens no stream socket (before 0.3.4) keeps everything on the one socket.
+        self.data_ws: WebSocket | None = None
+        self._data_lock = asyncio.Lock()
         self.streams: dict[int, _Stream] = {}
         self.tunnels: dict[int, _Tunnel] = {}   # local_port -> tunnel
         self.targets: dict[str, _Target] = {}   # name -> target
@@ -140,13 +145,20 @@ class AgentConn:
         async with self._send_lock:
             await self.ws.send_text(json.dumps(msg, separators=(",", ":")))
 
+    async def send_stream_json(self, msg: dict[str, Any]) -> None:
+        """Everything that must stay in order with a stream's bytes: it travels on the same socket as they do."""
+        ws, lock = (self.data_ws, self._data_lock) if self.data_ws is not None else (self.ws, self._send_lock)
+        async with lock:
+            await ws.send_text(json.dumps(msg, separators=(",", ":")))
+
     async def send_bytes(self, data: bytes) -> None:
         # Awaited by the stream's reader, so a slow agent link stops it from reading the local socket: the queue
         # for the agent is bounded by the socket's own send buffer, well under MAX_QUEUED.
-        async with self._send_lock:
-            await self.ws.send_bytes(data)
+        ws, lock = (self.data_ws, self._data_lock) if self.data_ws is not None else (self.ws, self._send_lock)
+        async with lock:
+            await ws.send_bytes(data)
 
-    async def cmd(self, op: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:
+    async def cmd(self, op: str, args: dict[str, Any], timeout: float, stream: bool = False) -> dict[str, Any]:
         """The agent's result as {"ok": True, "data": {...}} or {"ok": False, "error": "..."}.
         Raises asyncio.TimeoutError or AgentGone."""
         if self.closed:
@@ -155,7 +167,8 @@ class AgentConn:
         fut = asyncio.get_running_loop().create_future()
         self._pending[cid] = fut
         try:
-            await self.send_json({"type": "cmd", "id": cid, "op": op, "args": args})
+            msg = {"type": "cmd", "id": cid, "op": op, "args": args}
+            await (self.send_stream_json(msg) if stream else self.send_json(msg))
             return await asyncio.wait_for(fut, timeout)
         except (WebSocketDisconnect, RuntimeError) as exc:
             raise AgentGone() from exc
@@ -168,6 +181,10 @@ class AgentConn:
         kind = msg.get("type")
         if kind in ("hello", "status"):
             self._on_status(msg)
+            if kind == "hello":
+                # Offer the stream socket (section 2.1). An agent that does not know the message ignores it, and
+                # one that does opens its second socket only because this server said it understands one.
+                _spawn(self.send_json({"type": "welcome", "stream_socket": True}))
         elif kind == "result":
             fut = self._pending.get(msg.get("id")) if isinstance(msg.get("id"), str) else None
             if fut is None or fut.done():
@@ -283,7 +300,7 @@ class AgentConn:
 
     def _refuse_connect(self, sid: Any, error: str) -> None:
         log.info("agent %s: tcp_connect %r refused: %s", self.agent_id, sid, error)
-        _spawn(self.send_json({"type": "tcp_connected", "stream": sid, "ok": False, "error": error}))
+        _spawn(self.send_stream_json({"type": "tcp_connected", "stream": sid, "ok": False, "error": error}))
 
     def _on_tcp_connect(self, sid: Any, name: Any) -> None:
         if self.closed:
@@ -321,7 +338,7 @@ class AgentConn:
         stream.writer = writer
         stream.opened = True
         try:
-            await self.send_json({"type": "tcp_connected", "stream": sid, "ok": True})
+            await self.send_stream_json({"type": "tcp_connected", "stream": sid, "ok": True})
             await self._pump(sid, reader)
         except (ConnectionError, WebSocketDisconnect, RuntimeError):
             pass
@@ -340,7 +357,7 @@ class AgentConn:
 
     async def _tcp_close(self, sid: int) -> None:
         try:
-            await self.cmd("tcp_close", {"stream": sid}, OPEN_TIMEOUT_S)
+            await self.cmd("tcp_close", {"stream": sid}, OPEN_TIMEOUT_S, stream=True)
         except (AgentGone, asyncio.TimeoutError):
             pass
 
@@ -459,9 +476,44 @@ async def _pinger(conn: AgentConn) -> None:
         await conn.send_json({"type": "ping"})
 
 
-async def _reader(conn: AgentConn) -> None:
+async def _stream_socket(ws: WebSocket, agent_id: str) -> None:
+    """The agent's second socket (section 2.1), carrying relay bytes and the messages ordered with them. It joins
+    the control connection that is already up; losing it ends that connection, so no stream is left half-open."""
+    conn = _live.get(agent_id)
+    if conn is None or conn.closed or conn.data_ws is not None:
+        await ws.close(code=4412)  # no control connection to join, or it already has one
+        return
+    await ws.accept()
+    conn.data_ws = ws
+    log.info("agent %s opened its stream socket; the relay no longer shares the control socket", agent_id)
+    try:
+        await _reader(conn, ws)
+    finally:
+        if conn.data_ws is ws:
+            conn.data_ws = None
+            _drop_conn(conn, DROP_CLOSED)
+            try:
+                await conn.ws.close(code=4408)
+            except Exception:  # already gone
+                pass
+        try:
+            await ws.close(code=4408)
+        except Exception:
+            pass
+
+
+def _drop_conn(conn: AgentConn, reason: str) -> None:
+    """Take the agent out of the listing and shut its connection down. Either socket's handler may get here first."""
+    if _live.get(conn.agent_id) is conn:
+        _note_drop(conn.agent_id, reason)
+        del _live[conn.agent_id]
+    conn.shutdown()
+
+
+async def _reader(conn: AgentConn, ws: WebSocket | None = None) -> None:
+    ws = ws if ws is not None else conn.ws
     while True:
-        msg = await conn.ws.receive()
+        msg = await ws.receive()
         if msg["type"] == "websocket.disconnect":
             return
         if msg.get("bytes") is not None:
@@ -493,6 +545,9 @@ async def agent_socket(ws: WebSocket) -> None:
     if ratelimit.WS_AGENT.hit(agent_id):
         await ws.close(code=4429)
         return
+    if ws.query_params.get("role") == "stream":
+        await _stream_socket(ws, agent_id)
+        return
     await ws.accept()
     conn = AgentConn(agent_id, ws, _origin(ws))
     previous = _live.get(agent_id)
@@ -516,15 +571,16 @@ async def agent_socket(ws: WebSocket) -> None:
             t.cancel()
             if t.done() and not t.cancelled():
                 t.exception()  # a send or receive on a dead socket; already handled by ending the connection
-        if _live.get(agent_id) is conn:
-            # Not for a socket already replaced by a reconnect: that agent is here, this handler is just catching up.
-            _note_drop(agent_id, DROP_UNANSWERED if unanswered else DROP_CLOSED)
-            del _live[agent_id]
-        conn.shutdown()
-        try:
-            await ws.close(code=4408)
-        except Exception:
-            pass
+        # Not for a socket already replaced by a reconnect: that agent is here, this handler is just catching up.
+        _drop_conn(conn, DROP_UNANSWERED if unanswered else DROP_CLOSED)
+        data, conn.data_ws = conn.data_ws, None  # its reader ends with it, which is what frees the stream socket
+        for sock in (data, ws):
+            if sock is None:
+                continue
+            try:
+                await sock.close(code=4408)
+            except Exception:
+                pass
 
 
 # ── one-time APK download for agents ──────────────────────────────────────────
