@@ -146,6 +146,34 @@ class AgentSocketTests(BridgeTestCase):
             self.assertEqual(ws.receive()["code"], 4408)
         self._until(lambda: agent_hub.get(self.agent_id) is None)
 
+    def test_a_socket_that_stops_answering_is_told_apart_from_one_that_closed(self):
+        with patch.object(agent_hub, "PING_S", 0.05):
+            ws = self._connect()
+            for _ in range(3):
+                ws.receive_json()
+            ws.receive()
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual(drop["reason"], agent_hub.DROP_UNANSWERED)
+        self.assertIn("adb usb", drop["hint"])
+
+    def test_a_clean_close_asks_about_the_switch_not_the_link(self):
+        cm = self.client.websocket_connect("/api/v1/dynamic/agents/ws",
+                                           headers={"Authorization": f"Bearer {self.agent_token}"})
+        ws = cm.__enter__()
+        ws.send_json({"type": "hello", "status": STATUS})
+        self._until(lambda: agent_hub.get(self.agent_id) is not None)
+        cm.__exit__(None, None, None)
+        self._until(lambda: agent_hub.get(self.agent_id) is None)
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual(drop["reason"], agent_hub.DROP_CLOSED)
+        self.assertIn("Sessions from this server", drop["hint"])
+        self.assertNotIn("adb usb", drop["hint"])
+
+    def test_an_agent_that_never_connected_has_no_reason(self):
+        drop = self._bridge("GET", f"/agents/{self.agent_id}/drop").json()
+        self.assertEqual((drop["reason"], drop["hint"]), (None, None))
+
     def test_unpair_drops_the_socket(self):
         ws = self._connect()
         self.client.delete(f"/api/v1/dynamic/agents/{self.agent_id}", headers={"X-Api-Key": "s3cret"})

@@ -5166,8 +5166,13 @@ function dynFailHelp(err, state, pkg) {
   const m = e.match(/was not opened within (\d+)\s*s/);
   if (m) return {cause: `${app} was not opened on the phone within ${esc(m[1])} s, so the probes could not attach to it.`,
     todo: `Start again, open ${app} on the phone as soon as the console says <strong>Open ${esc(pkg || 'the app')} now</strong>, and wait for <strong>Probes active</strong> before using it.`};
-  if (/Malimite Agent is not connected/i.test(e)) return {cause: 'Malimite Agent on the phone was not connected to this server.',
-    todo: `On the phone, open Malimite Agent, turn on <strong>Sessions from this server</strong> and check that it is paired with this server (see ${devs}). Then start again.`};
+  if (/Malimite Agent is not connected/i.test(e)) {
+    // The server says how the last connection ended, after the colon; it knows more than this page can guess.
+    const why = e.split(/:\s+/).slice(1).join(': ').trim();
+    return {cause: 'Malimite Agent on the phone was not connected to this server.',
+      todo: why ? esc(why.charAt(0).toUpperCase() + why.slice(1)).replace(/`([^`]+)`/g, '<code>$1</code>')
+        : `On the phone, open Malimite Agent, turn on <strong>Sessions from this server</strong> and check that it is paired with this server (see ${devs}). Then start again.`};
+  }
   if (/No answer on the phone to the session prompt/i.test(e)) return {cause: 'Nobody answered the session prompt on the phone in time.',
     todo: 'Start again and tap <strong>Allow</strong> in the Malimite Agent prompt on the phone when it appears.'};
   if (/not allowed on the phone|switched off on the phone/i.test(e)) return {cause: 'The session was not allowed on the phone.',

@@ -32,6 +32,7 @@ class _Bridge:
     def __init__(self):
         self.calls: list[tuple[str, str, dict | None, str | None]] = []
         self.answers: dict[str, tuple[int, object]] = {}
+        self.drop_hint: str | None = "`adb usb` brings the link back."
         bridge = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -55,6 +56,8 @@ class _Bridge:
                     return self._reply(*bridge.answers[key])
                 if self.path == "/api/v1/dynamic/bridge/agents":
                     return self._reply(200, [AGENT])
+                if self.path.endswith("/drop"):
+                    return self._reply(200, {"reason": "unanswered", "hint": bridge.drop_hint})
                 if self.path.endswith("/tunnels") and self.command == "POST":
                     return self._reply(200, {"local_port": 40001})
                 if self.path.endswith("/targets") or "/targets/" in self.path:
@@ -138,6 +141,20 @@ class AgentBackendTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
             self.assertIn(text, str(ctx.exception))
+
+    def test_a_missing_agent_carries_the_servers_reason(self):
+        self.bridge.answers = {"consent": (404, {})}
+        with self.assertRaises(RuntimeError) as ctx:
+            self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        self.assertIn("adb usb", str(ctx.exception))
+        self.assertIn("GET /drop", self.bridge.ops())
+
+    def test_a_missing_agent_falls_back_when_the_server_has_no_reason(self):
+        self.bridge.answers = {"consent": (404, {})}
+        self.bridge.drop_hint = None  # the web restarted, or the agent never connected
+        with self.assertRaises(RuntimeError) as ctx:
+            self.b.prepare("agent:a1", "/tmp/app.apk", "com.example", start=START)
+        self.assertIn("Sessions from this server", str(ctx.exception))
 
     def test_a_signature_mismatch_says_what_happened_and_what_to_do(self):
         self.bridge.answers = {"install": (200, {"ok": False, "error": "pm install failed: Failure "

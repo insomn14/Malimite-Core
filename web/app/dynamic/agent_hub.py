@@ -44,6 +44,32 @@ MAX_AGENT_STREAMS = 64  # open agent-initiated streams per connection
 INSTALL_TIMEOUT_S = 300.0  # download + pm install of a large APK over a phone link
 MAX_QUEUED = 1 << 20    # 1 MiB, the back-pressure limit of section 3
 APK_TTL_S = 600
+
+# Why an agent's last connection ended, so a session that cannot reach it says something the user can act on
+# rather than "is the switch on?". A socket that stops answering pings without closing is the signature of a
+# wedged link, not of a phone that went away: TCP is still up, nothing crosses it.
+_drops: dict[str, tuple[str, float]] = {}
+DROP_UNANSWERED = "unanswered"
+DROP_CLOSED = "closed"
+DROP_HINTS = {
+    DROP_UNANSWERED:
+        "the phone stopped answering, but never closed the connection, so the link between it and this server "
+        "went dead while it still looked up. Over USB this is the adb reverse channel wedging: `adb usb` brings "
+        "it back (`adb reconnect`, restarting the adb server and restarting adbd do not). Then start again.",
+    DROP_CLOSED:
+        "the phone closed the connection, so check that Malimite Agent is still running and that "
+        "\"Sessions from this server\" is on, then start again.",
+}
+
+
+def _note_drop(agent_id: str, reason: str) -> None:
+    _drops[agent_id] = (reason, time.time())
+
+
+def drop_hint(agent_id: str) -> str | None:
+    """One sentence on why the agent is not here, from how its last connection ended."""
+    entry = _drops.get(agent_id)
+    return DROP_HINTS.get(entry[0]) if entry else None
 BRIDGE_LABEL = "Malimite Agent bridge"
 RESTART_EVERY_S = 60.0
 _CHUNK = 64 * 1024
@@ -410,6 +436,7 @@ def reset() -> None:
     for conn in list(_live.values()):
         conn.closed = True
     _live.clear()
+    _drops.clear()
     _apk_codes.clear()
     _bridge_runner = None
 
@@ -477,15 +504,21 @@ async def agent_socket(ws: WebSocket) -> None:
             await previous.ws.close(code=4409)
         except Exception:  # already gone
             pass
+    _drops.pop(agent_id, None)
     tasks = [asyncio.create_task(_reader(conn)), asyncio.create_task(_pinger(conn))]
+    pinger = tasks[1]
+    unanswered = False
     try:
-        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        unanswered = pinger in done  # the pinger only returns when the agent has missed MISSED_PONGS pongs
     finally:
         for t in tasks:
             t.cancel()
             if t.done() and not t.cancelled():
                 t.exception()  # a send or receive on a dead socket; already handled by ending the connection
         if _live.get(agent_id) is conn:
+            # Not for a socket already replaced by a reconnect: that agent is here, this handler is just catching up.
+            _note_drop(agent_id, DROP_UNANSWERED if unanswered else DROP_CLOSED)
             del _live[agent_id]
         conn.shutdown()
         try:
@@ -611,6 +644,16 @@ async def bridge_agents(authorization: str = Header("")) -> list[dict[str, Any]]
                     "status": dict(conn.status, root=conn.root, sessions_enabled=conn.sessions_enabled),
                     "connected_at": conn.connected_at})
     return out
+
+
+@router.get("/bridge/agents/{agent_id}/drop")
+async def bridge_agent_drop(agent_id: str, authorization: str = Header("")) -> dict[str, Any]:
+    """Why this agent is not connected, asked only when it is missing from the listing: the answer turns a dead
+    end into something to do. Unknown to this process (a restart, or it never connected) gives a null hint."""
+    _bridge_auth(authorization)
+    entry = _drops.get(agent_id)
+    return {"reason": entry[0] if entry else None, "at": entry[1] if entry else None,
+            "hint": drop_hint(agent_id)}
 
 
 @router.post("/bridge/agents/{agent_id}/cmd")

@@ -28,6 +28,13 @@ INSTALL_TIMEOUT = 600   # the agent downloads the APK and installs it as root
 NO_ROOT = "Traffic capture over the bridge needs root on the phone"
 SOCKS_TARGET = "socks"
 FRIDA_GUARDS = ("token+iptables", "token", "iptables", "none")
+
+
+def agent_of(path: str) -> str | None:
+    """The agent id in a bridge path like /…/bridge/agents/<id>/cmd, or None when the path names no agent."""
+    rest = path[len(BRIDGE):].strip("/") if path.startswith(BRIDGE) else ""
+    first = rest.split("/")[0]
+    return urllib.parse.unquote(first) or None
 OLD_AGENT_GUARD = ("none", "this Malimite Agent starts frida-server without a token or port guard, so any app on the "
                            "phone can use it as root while it runs; update Malimite Agent")
 # What failed, for the user: "<phrase>: <the agent's error>".
@@ -71,8 +78,8 @@ class AgentBridgeBackend(Backend):
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
-                raise RuntimeError("Malimite Agent is not connected to the server (is Sessions from this server on "
-                                   "in the app?)") from None
+                raise RuntimeError("Malimite Agent is not connected to the server: " +
+                                   self._why_gone(agent_of(path))) from None
             if exc.code == 504:
                 raise TimeoutError("Malimite Agent did not answer in time") from None
             detail = exc.read()[:200].decode(errors="replace")
@@ -249,7 +256,19 @@ class AgentBridgeBackend(Backend):
         for a in self._http("GET", BRIDGE) or []:
             if isinstance(a, dict) and a.get("agent_id") == agent_id:
                 return a
-        raise RuntimeError("Malimite Agent is not connected to the server (is Sessions from this server on in the app?)")
+        raise RuntimeError("Malimite Agent is not connected to the server: " + self._why_gone(agent_id))
+
+    def _why_gone(self, agent_id: str | None) -> str:
+        """How the agent's last connection ended, in words. The server knows; asked only on this error path."""
+        fallback = "check that Malimite Agent is running and that \"Sessions from this server\" is on in the app."
+        if agent_id is None:
+            return fallback
+        try:
+            hint = (self._http("GET", f"{BRIDGE}/{agent_id}/drop") or {}).get("hint")
+        except Exception as exc:  # the web is the one thing we were already failing to reach
+            log.warning("asking why agent %s is gone failed: %s", agent_id, exc)
+            return fallback
+        return hint if isinstance(hint, str) and hint else fallback
 
     # ── traffic: root redirect into the proxy's SOCKS5 listener (AGENT_BRIDGE.md section 7) ──
 
