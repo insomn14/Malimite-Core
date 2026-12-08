@@ -3918,7 +3918,7 @@ function renderAgentForm() {
           <label>Fallback model<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}" placeholder="optional"></label>
         </div>
         <div class="cfgp-row2">
-          <label>Permission cap<select class="ctl" id="ag-cap">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c)}</option>`).join('')}</select></label>
+          <label>Permission cap<select class="ctl" id="ag-cap" title="The most this agent may ever do. It only narrows the session's own mode, never raises it: 'bypass' means it adds no limit of its own.">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c === 'bypass' ? 'bypass (no extra limit)' : c)}</option>`).join('')}</select></label>
           <label>Data policy<select class="ctl" id="ag-policy">${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
         </div>
         <div class="cfgp-row2">
@@ -5291,7 +5291,12 @@ const DYN_AGENT_MODES = [
   ['plan', 'Plan', 'Read and propose only. Every device action is refused; the assistant describes what it would run.'],
   ['ask', 'Ask', 'Each device action pauses for your Approve in the chat. The default.'],
   ['accept', 'Accept edits', 'A probe draft is stored without asking. Starting or stopping a session still pauses.'],
+  ['bypass', 'Bypass', 'Device actions inside this scan\u2019s package run without asking each time. Lab devices and emulators only; the safety floor below still applies, and it drops back to Plan when the session ends.'],
 ];
+const DYN_BYPASS_TEXT = 'In Bypass the assistant starts and stops sessions on this device without asking you each time. '
+  + 'Everything in the safety floor still holds: it stays inside this scan\u2019s package, it cannot arm a bypass probe '
+  + 'or accept consent, the budget still runs out, and Stop agent still cuts in. The mode drops back to Plan as soon as '
+  + 'the session is no longer running on the device.';
 const DYN_AGENT_FLOOR = [
   'Only you can accept a session\u2019s consent, in the launcher or on the chat\u2019s Approve card.',
   'The device must be connected through a runner or a paired agent, and the scope is locked to this scan\u2019s package.',
@@ -5324,7 +5329,7 @@ async function dynAgentLoad(id) {
   box.innerHTML = `
     <div class="dyn-agent-head">
       <label>Mode
-        <select id="dyn-agent-mode" data-scan="${escAttr(id)}" data-sid="${escAttr(log.mode_from_session || '')}" ${log.mode_from_session ? '' : 'disabled'}>
+        <select id="dyn-agent-mode" data-scan="${escAttr(id)}" data-sid="${escAttr(log.mode_from_session || '')}" data-was="${escAttr(log.mode || 'ask')}" ${log.mode_from_session ? '' : 'disabled'}>
           ${DYN_AGENT_MODES.map(([k, label]) => `<option value="${k}" ${k === log.mode ? 'selected' : ''}>${esc(label)}</option>`).join('')}
         </select>
       </label>
@@ -5347,6 +5352,7 @@ async function dynAgentLoad(id) {
         <td><span class="badge ${a.decision === 'deny' ? 'badge-high' : a.decision === 'ask' ? 'badge-medium' : 'badge-done'}">${esc(a.decision)}</span></td>
         <td>${esc(a.approver || '\u2014')}</td><td class="muted">${esc(a.reason || '')}</td></tr>`).join('')}</tbody></table></div>`
       : '<p class="muted" style="font-size:.85rem;margin:0">The assistant has not called a dynamic tool for this scan yet.</p>'}`;
+  dynBypassBanner(log.mode);   // a mode already in force when the tab opens, not only one just set
 }
 
 function dynDraftsHtml(id, drafts) {
@@ -5398,12 +5404,47 @@ async function dynDraftDecide(btn) {
 async function dynAgentModeChange(sel) {
   const msg = document.getElementById('dyn-agent-msg');
   if (msg) msg.innerHTML = '';
+  const applied = await setAgentMode(sel.dataset.scan, sel.dataset.sid, sel.value,
+                                     m => { if (msg) msg.innerHTML = `<div class="alert alert-error">${esc(m)}</div>`; });
+  if (applied === null) { sel.value = sel.dataset.was || 'ask'; return; }
+  sel.value = applied;
+  sel.dataset.was = applied;
+}
+
+/* The one place a mode is written, from the Dynamic card and from the composer pill alike. Bypass
+   asks first (PLAN.md 7.1: explicit confirmation) and sends the acknowledgement the server
+   requires; it returns the mode the server says is now in force, or null when nothing changed. */
+async function setAgentMode(scanId, sessionId, mode, showErr) {
+  if (mode === 'bypass' && !await uiConfirm(DYN_BYPASS_TEXT,
+      {title: 'Let the assistant act without asking?', confirmLabel: 'Enable Bypass', danger: true})) return null;
   try {
-    await api(`/scans/${sel.dataset.scan}/dynamic/sessions/${encodeURIComponent(sel.dataset.sid)}/agent/mode`,
-              {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: sel.value})});
-    const pill = document.getElementById('chat-agent-mode');
-    if (pill) pill.value = sel.value;
-  } catch (e) { if (msg) msg.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+    const out = await api(`/scans/${scanId}/dynamic/sessions/${encodeURIComponent(sessionId)}/agent/mode`,
+                          {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                           body: JSON.stringify({mode, acknowledge: mode === 'bypass'})});
+    const applied = out.agent_mode || mode;
+    document.querySelectorAll('#chat-agent-mode, #dyn-agent-mode').forEach(el => {
+      el.value = applied;
+      el.dataset.was = applied;
+    });
+    dynBypassBanner(applied);
+    return applied;
+  } catch (e) {
+    showErr(e.message);
+    return null;
+  }
+}
+
+/* A permanent banner while Bypass is on — the mockup's red strip, rendered wherever the chat is. */
+function dynBypassBanner(mode) {
+  document.querySelectorAll('.dyn-bypass-banner').forEach(el => el.remove());
+  if (mode !== 'bypass') return;
+  for (const host of [document.getElementById('chat-err'), document.getElementById('dyn-agent-msg')]) {
+    if (!host) continue;
+    const div = document.createElement('div');
+    div.className = 'alert alert-error dyn-bypass-banner';
+    div.textContent = 'Bypass is on: the assistant runs device actions on this session without asking you each time.';
+    host.after(div);
+  }
 }
 
 document.addEventListener('click', e => {
@@ -7724,15 +7765,23 @@ async function chatAgentDefInit() {
 const CHAT_RUN_STATE = {running: ['Running', 'badge badge-info'], parked: ['Needs your approval', 'badge badge-medium'],
                         done: ['Done', 'badge'], error: ['Error', 'badge badge-high'], stopped: ['Stopped', 'badge']};
 
-function chatSubagentsHtml(runs) {
+const chatTok = n => !n ? '' : (n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n));
+
+function chatSubagentsHtml(runs, total) {
   if (!runs || !runs.length) return '';
-  return '<div class="chat-sub-title">Sub-agents of this chat</div>' + runs.map(r => {
+  // Tokens are what the provider itself reported; a provider that reports none shows nothing
+  // rather than a guess (PLAN.md 7.4).
+  const tok = total && (total.tokens_in || total.tokens_out)
+    ? ` <span class="muted">· ${chatTok(total.tokens_in)} in / ${chatTok(total.tokens_out)} out</span>` : '';
+  return `<div class="chat-sub-title">Sub-agents of this chat${tok}</div>` + runs.map(r => {
     const [label, cls] = CHAT_RUN_STATE[r.state] || [r.state || '', ''];
     const why = r.reason || r.summary || '';
     return `<div class="chat-sub-row"><button type="button" class="btn btn-ghost btn-sm" data-sub-sid="${escAttr(r.child_session_id)}"
       title="Open this sub-agent's transcript">${esc(r.agent_name || r.agent_id || 'agent')}</button>
       <span class="${cls}">${esc(label)}</span>
       <span class="muted">${esc(r.provider || '')}${r.model ? ' \u00b7 ' + esc(r.model) : ''}</span>
+      ${(r.usage || {}).tokens_in || (r.usage || {}).tokens_out
+        ? `<span class="muted">${esc(chatTok(r.usage.tokens_in))}/${esc(chatTok(r.usage.tokens_out))} tok</span>` : ''}
       <span class="chat-sub-task" title="${escAttr(why)}">${esc((r.task || '').slice(0, 120))}</span></div>`;
   }).join('');
 }
@@ -7777,14 +7826,14 @@ async function chatAgentModeInit(id, detail) {
     ? 'What the assistant may do with dynamic analysis (Alt+M)'
     : 'Set once this scan has a dynamic session \u2014 until then the assistant asks before every device action.';
   sel.hidden = false;
+  sel.dataset.was = log.mode;
+  dynBypassBanner(log.mode);
   sel.onchange = async () => {
     const err = document.getElementById('chat-err');
-    try {
-      await api(`/scans/${id}/dynamic/sessions/${encodeURIComponent(sel.dataset.sid)}/agent/mode`,
-                {method: 'PUT', headers: {'Content-Type': 'application/json'},
-                 body: JSON.stringify({mode: sel.value})});
-      if (err) err.innerHTML = '';
-    } catch (e) { if (err) err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+    if (err) err.innerHTML = '';
+    const applied = await setAgentMode(id, sel.dataset.sid, sel.value,
+                                       m => { if (err) err.innerHTML = `<div class="alert alert-error">${esc(m)}</div>`; });
+    if (applied === null) sel.value = sel.dataset.was || 'ask';
   };
 }
 document.addEventListener('keydown', e => {
@@ -7933,7 +7982,7 @@ async function tabAssistant(el, id, detail) {
     if (document.querySelector('.chat-card')?.dataset.chatScan !== id) return;
     const el2 = document.getElementById('chat-subagents');
     if (!el2) return;
-    el2.innerHTML = chatSubagentsHtml(d.runs);
+    el2.innerHTML = chatSubagentsHtml(d.runs, d.usage_total);
     el2.hidden = !d.runs.length;
     el2.querySelectorAll('[data-sub-sid]').forEach(b => {
       b.onclick = () => loadSession(b.dataset.subSid).catch(() => {});

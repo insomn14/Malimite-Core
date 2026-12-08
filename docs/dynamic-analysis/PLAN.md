@@ -524,6 +524,35 @@ serta mode **Bypass** yang tetap tidak ada sebagai nilai (§14 #6) — jadi cata
 **D4d — Preset, reviewer, usage (≈1 minggu)**
 - Preset bawaan (Traffic Analyst, Crypto & Storage Verifier, PoC Writer, Device Operator, Independent Reviewer), usage accounting (token per run), rincian per agent di Appendix A report.
 
+*Status D4d (selesai)*: lima preset bawaan di `web/app/agent/agents.py` — **Traffic Analyst** (cap plan),
+**Crypto & Storage Verifier** (ask, boleh draft probe pasif), **PoC Writer** (ask), **Device Operator** (ask,
+hanya start/stop sesi), **Independent Reviewer** (plan, disarankan provider berbeda) — semuanya copy-only seperti
+Orchestrator, dan hanya **satu run hidup per definisi** per chat (aturan "maks. 1 Device Operator per device").
+Usage accounting nyata: parser stream memunculkan event `usage` (Anthropic dari `message_start`/`message_delta`,
+Ollama dari objek `done`, OpenAI/DeepSeek lewat `stream_options.include_usage`; endpoint kustom tidak dikirimi
+field itu dan memang tidak melaporkan apa pun), `_loop` mencatat tiap putaran ke tabel baru `AgentUsage`
+(session, provider, model), dan angkanya tampil di strip sub-agent serta `GET /chat/{sid}/agent-runs`. Tidak ada
+estimasi token (ADR-023). Appendix agent di report: `dynamic_summary.json` kini memuat `agents[]` (agent, vendor,
+model, allow/ask/deny, token, `role_hash`), `DynamicSummary` meneruskannya, dan template Android merender tabel
+"AI agents used in this session" — `TEMPLATE_VERSION` dinaikkan **15 → 16** bersama
+`_HTML_REPORT_TEMPLATE_VERSION`.
+
+**Mode Bypass (§7.1) dibangun** (ADR-022): nilai keempat `agent_mode`, satu-satunya efeknya tier `modify_device`
+jadi ALLOW. Lantai keamanan tidak berubah sedikit pun — scope lock, larangan mengarmir probe `bypass`, consent,
+anggaran bersama, dan cap definisi agent tetap berlaku. Dibatasi tiga hal: wajib `acknowledge: true` (dialog
+danger di UI), hanya device lab/emulator kecuali `DYNAMIC_AGENT_BYPASS_PHYSICAL=1`, dan `session_mode()`
+menurunkannya ke **Plan** setiap kali dibaca bila sesi tidak lagi `running`/`paused` atau device tak memenuhi
+syarat. Setiap aksi tercatat dengan `approver: bypass_mode` dan UI menampilkan banner permanen. Skema dynamic
+naik ke **v12** (CHECK `agent_mode` dibangun ulang agar menerima `bypass`). Catatan §14 #6 tetap: **review
+keamanan sebelum rilis** — yang dibangun sengaja kecil dan mudah ditinjau.
+
+Belum dikerjakan: *cost cap* dalam mata uang (butuh tabel harga per model, §14 #8) dan sinyal "consent dicabut"
+tersendiri (saat ini pencabutan consent = sesi berakhir, yang sudah menurunkan mode).
+
+Diuji di emulator lewat `tools/dast-e2e/run.py --agent` dan tes unit `test_agent_usage.py` (+ tambahan di
+`test_dynamic_agent_policy.py`, `test_dynamic_store.py`, `test_ui_agent_mode.py`, `test_agent_subagents.py`,
+`HtmlReporterTest.java`).
+
 Estimasi tambahan akibat multi-agent: **±3–4 minggu** di atas rencana D4 semula. Urutan wajib: D4a → D4b → D4c → D4d.
 
 ### Fase D5 — iOS (≈3–4 minggu, risiko tertinggi)
@@ -576,7 +605,7 @@ Modifikasi: `web/app/main.py` (include router, `ScanDetail` field, delete scan i
 3. **Multi-user**: apakah web dipakai tim (butuh per-user consent/audit, kini hanya satu `API_KEY` global)? Mempengaruhi D7.
 4. **Lisensi/distribusi**: boleh mem-bundle frida/mitmproxy di image Docker, atau hanya instruksi instalasi?
 5. **Corellium / device farm** di roadmap atau di luar scope?
-6. **Mode Bypass untuk agent (§7.1)**: apakah boleh ada sama sekali pada rilis pertama? Rekomendasi: D4 dirilis hanya dengan Plan + Accept edits; Bypass menyusul setelah review keamanan, terbatas pada emulator/lab.
+6. **Mode Bypass untuk agent (§7.1)**: *dijawab — dibangun di D4d* dengan batas emulator/lab + acknowledgement + penurunan otomatis ke Plan (ADR-022). Yang masih diperlukan: **review keamanan sebelum rilis**, bukan sebelum kode.
 7. **Independent Reviewer**: wajib memakai provider/model berbeda dari Orchestrator (cross-check sungguhan) atau hanya disarankan?
 8. **Batas biaya**: cukup batas token/aksi per sesi, atau perlu *cost cap* dalam mata uang per run (butuh tabel harga per model)?
 9. **Berbagi definisi agent per tim**: apakah definisi/preset perlu dibagikan antar pengguna (terkait #3 multi-user), atau tetap per instalasi?

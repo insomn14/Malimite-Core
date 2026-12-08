@@ -58,12 +58,21 @@ class ModeAndFloorTests(unittest.TestCase):
     def setUp(self):
         self.src = INDEX.read_text(encoding="utf-8")
 
-    def test_bypass_is_not_offered_anywhere_in_the_ui(self):
+    def test_every_mode_is_offered_and_bypass_says_what_it_does_not_change(self):
+        """D4d: Bypass exists now. The option text has to say what it removes (the per-action
+        approval) and what it does not (the floor, the budget, the lab-device limit)."""
         modes = _const(self.src, "DYN_AGENT_MODES")
-        self.assertIn("'plan'", modes)
-        self.assertIn("'ask'", modes)
-        self.assertIn("'accept'", modes)
-        self.assertNotIn("'bypass'", modes)
+        for mode in ("'plan'", "'ask'", "'accept'", "'bypass'"):
+            self.assertIn(mode, modes)
+        bypass = [line for line in modes.splitlines() if "'bypass'" in line][0]
+        for text in ("without asking", "emulators only", "safety floor", "drops back to Plan"):
+            self.assertIn(text, bypass)
+
+    def test_turning_bypass_on_goes_through_a_danger_dialog_and_an_acknowledgement(self):
+        self.assertIn("danger: true", _function(self.src, "setAgentMode"))
+        self.assertIn("acknowledge: mode === 'bypass'", _function(self.src, "setAgentMode"))
+        # and it leaves a banner up for as long as it is on
+        self.assertIn("Bypass is on", _function(self.src, "dynBypassBanner"))
 
     def test_every_confirmation_tool_has_a_label(self):
         labels = _const(self.src, "CHAT_CONFIRM_LABEL")

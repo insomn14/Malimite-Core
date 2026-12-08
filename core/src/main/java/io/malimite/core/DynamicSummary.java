@@ -104,7 +104,8 @@ final class DynamicSummary {
      * and the disclaimer. Evidence is event numbers and masked summaries only. */
     JSONObject reportBlock() {
         JSONObject out = new JSONObject();
-        for (String key : new String[]{"session", "verdict_counts", "verdicts", "network", "disclaimer"}) {
+        for (String key : new String[]{"session", "verdict_counts", "verdicts", "network", "agents",
+                                       "disclaimer"}) {
             if (json.has(key)) out.put(key, json.get(key));
         }
         return out;

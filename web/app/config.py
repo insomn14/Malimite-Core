@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # the repo's own probes/ tree, and are loaded alongside it (hash-pinned the same way).
     dynamic_agent_max_actions: int = 30
     dynamic_agent_max_minutes: float = 60.0
+    # Bypass mode (PLAN.md 7.1): the assistant runs device actions inside the scope lock without
+    # asking each time. Offered only on a device that looks like an emulator or lab device; set this
+    # to allow it on a physical phone too. It never relaxes the safety floor — a bypass probe, the
+    # package lock, consent and the budget are unchanged in every mode.
+    dynamic_agent_bypass_physical: bool = False
     dynamic_probes_user_dir: str = str(Path.home() / ".malimite" / "probes")
 
     # Agent definitions the user creates in the Config tab (PLAN.md 7.2, D4b): same file pattern as

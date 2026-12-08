@@ -94,7 +94,9 @@ class ParserTests(unittest.IsolatedAsyncioTestCase):
                 {"type": "message_delta", "delta": {"stop_reason": "max_tokens"},
                  "usage": {"output_tokens": 8192}},
             )))
-        self.assertEqual(evs, [{"type": "stop", "reason": "max_tokens"}])  # no fabricated text/tool_use event
+        # No fabricated text/tool_use event — but the tokens it spent thinking are still reported (D4d).
+        self.assertEqual(evs, [{"type": "usage", "in": 64000, "out": 8192},
+                               {"type": "stop", "reason": "max_tokens"}])
         self.assertIn("thinking", cm.output[0])
         self.assertIn("max_tokens", cm.output[0])
         self.assertIn("8192", cm.output[0])

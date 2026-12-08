@@ -343,3 +343,52 @@ the snapshot has `can_spawn: false`, which also means the spawn tools are never 
 Consequences: a run is reproducible from its row (definition snapshot plus `role_hash`), editing or
 deleting a definition cannot change a running child, and the only way to widen a child is to spawn a
 new one from a wider parent — which the parent's own cap still bounds.
+
+## ADR-022: Bypass removes the per-action approval and nothing else, and it expires with the session
+
+Status: Accepted (D4d), shipped behind the limits below. PLAN.md 14 #6 asks for a security review
+before a release that offers it; this ADR records what was actually built so that review has
+something concrete to read.
+
+Context: PLAN.md 7.1 describes a fourth mode in which the assistant acts on the device without
+asking each time. The risk is obvious — it is the only mode where a model's output reaches a device
+with no human in the loop — and the earlier phases deliberately left it out entirely.
+
+Decision: `bypass` is a value of `dyn_sessions.agent_mode` whose single effect is that the
+`modify_device` tier is ALLOW instead of ASK. Everything else in `policy.decide()` runs unchanged:
+the scope lock, the refusal to arm a bypass probe, consent, the shared budget, the agent
+definition's own cap (`min(session_mode, permission_cap)` still applies, so a definition capped at
+Ask stays at Ask). Three limits bound it:
+  * it is written only with an explicit `acknowledge: true` — the danger dialog in the UI, not a
+    stray PUT;
+  * only on a device whose serial or label reads as an emulator or lab device, unless the admin
+    sets `DYNAMIC_AGENT_BYPASS_PHYSICAL=1`;
+  * `session_mode()` re-derives it on every read: a session that is not `running` or `paused`, or a
+    device that no longer qualifies, reads back as `plan`. The mode cannot outlive the session, a
+    lost device, or a change of that setting.
+Every action it allows is audited with `approver: bypass_mode`, and the UI carries a permanent
+banner while it is on.
+
+Consequences: the dangerous part of the mode is small and reviewable — one cell of the mode table,
+plus three guards. "Consent revoked" from PLAN.md 7.1 is covered only indirectly (revoking it ends
+the session, which drops the mode); there is no separate consent-revocation signal yet.
+
+## ADR-023: Token counts are the provider's, or they are absent
+
+Status: Accepted (D4d).
+
+Context: PLAN.md 7.4 wants usage per run in the UI and in the report. Vendors differ: Anthropic
+sends usage on `message_start`/`message_delta`, Ollama on its final object, OpenAI-compatible
+servers only when the request asks (`stream_options.include_usage`), and some custom endpoints 400
+on a field they do not know.
+
+Decision: each stream parser normalizes what its vendor sent through one helper and emits a `usage`
+event; nothing is ever estimated from message lengths. `stream_options` is sent only to `openai` and
+`deepseek`, the two built-ins known to accept it — a custom endpoint is left alone and simply
+reports nothing. `_loop` records each round into `AgentUsage(session_id, provider, model)`, so a
+session that changed provider keeps both rows and a sub-agent keeps its own. The UI and the report
+show a count only where one exists, rather than a zero that would read as "free".
+
+Consequences: numbers shown are defensible — they are the vendor's own — at the cost of being
+missing for self-hosted OpenAI-compatible servers. Cost in currency is still not computed; that
+needs a price table per model (PLAN.md 14 #8) and is not part of this phase.

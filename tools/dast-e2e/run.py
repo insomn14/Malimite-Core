@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 PACKAGE = "io.malimite.lab.crypto"
-REPORT_TEMPLATE = "15"
+REPORT_TEMPLATE = "16"   # HtmlReporter.TEMPLATE_VERSION and web scanner.HTML_REPORT_TEMPLATE_VERSION
 PROBES = ["android.crypto.cipher-trace", "android.detect.root-frida", "android.storage.prefs-write",
           "android.storage.file-write", "android.webview.load"]
 
@@ -721,6 +721,8 @@ class StubLlm:
                          "function": {"name": turn["name"], "arguments": json.dumps(turn["args"])}}]},
                         "finish_reason": None}]})
                     chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+                # D4d: the final chunk carries usage, like an OpenAI-compatible server asked for it
+                chunks.append({"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 8}})
                 payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
                 raw = payload.encode()
                 self.send_response(200)
@@ -990,9 +992,10 @@ def _agent_checks(a, api: Api, scans: Path, scan_id: str, device_id: str, serial
         "tools_allowlist": ["dynamic_list_sessions", "dynamic_plan_session"],
         "provider": "e2e-stub", "model": "stub-1"})
     listing = api.ok("GET", "/api/v1/agents")
+    by_id = {x["id"]: x for x in listing["agents"]}
     check("agent def: the built-in Orchestrator and the new definition are both listed",
-          [x["id"] for x in listing["agents"]][:2] == ["orchestrator", "e2e-reader"]
-          and listing["agents"][0]["builtin"] and not listing["agents"][1]["builtin"], listing["agents"])
+          listing["agents"][0]["id"] == "orchestrator" and by_id["orchestrator"]["builtin"]
+          and "e2e-reader" in by_id and not by_id["e2e-reader"]["builtin"], sorted(by_id))
     check("agent def: a built-in cannot be edited or deleted through the API",
           api.call("PUT", "/api/v1/agents/orchestrator", body={"name": "Mine"})[0] == 422
           and api.call("DELETE", "/api/v1/agents/orchestrator")[0] == 422)
@@ -1160,11 +1163,77 @@ def _agent_checks(a, api: Api, scans: Path, scan_id: str, device_id: str, serial
     check("subagent: stopping the parent is accepted and reports its children",
           "children_stopped" in api.ok("POST", f"{chat_path}/{bsid}/stop"))
 
+    # ── 12. D4d: built-in presets, Bypass mode, token accounting, the report's agent appendix ──
+    listed = {x["id"]: x for x in api.ok("GET", "/api/v1/agents")["agents"]}
+    presets = ("orchestrator", "traffic-analyst", "crypto-storage-verifier", "poc-writer",
+               "device-operator", "independent-reviewer")
+    check("preset: every built-in specialist is offered, read-only",
+          all(p in listed and listed[p]["builtin"] for p in presets)
+          and listed["traffic-analyst"]["permission_cap"] == "plan"
+          and not listed["traffic-analyst"]["can_spawn"] and listed["orchestrator"]["can_spawn"],
+          sorted(listed))
+    check("preset: a preset cannot be edited or deleted through the API",
+          api.call("PUT", "/api/v1/agents/poc-writer", body={"name": "Mine"})[0] == 422
+          and api.call("DELETE", "/api/v1/agents/device-operator")[0] == 422)
+
+    # A live session to carry the mode. Bypass is for a lab device, which the emulator is.
+    bsid = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions",
+                  body=session_body(device_id, PACKAGE, ["android.crypto.cipher-trace"], {}))["session_id"]
+    wait_for("the bypass session running",
+             lambda: session_row(api, scan_id, bsid)["state"] == "running", 180)
+    mode_url = f"/api/v1/scans/{scan_id}/dynamic/sessions/{bsid}/agent/mode"
+    code, body_out = api.call("PUT", mode_url, body={"mode": "bypass"})
+    check("bypass: the server refuses it without the analyst's acknowledgement",
+          code == 422 and "acknowledge" in json.dumps(body_out), (code, body_out))
+    check("bypass: acknowledged, it is in force for the session and the chat",
+          api.ok("PUT", mode_url, body={"mode": "bypass", "acknowledge": True})["agent_mode"] == "bypass"
+          and api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")["mode"] == "bypass")
+
+    stub.push_tool("dynamic_stop_session", {"session_id": bsid})
+    stub.push_text("Stopped it without asking, as Bypass allows.")
+    evs14, bchat = ask("Stop that session.")
+    bstop = tool_results(evs14, "dynamic_stop_session")
+    check("bypass: a device action runs with no confirmation card at all",
+          bool(bstop) and bstop[0]["ok"]
+          and not [e for e in evs14 if e.get("type") == "tool_confirm_needed"],
+          [e.get("type") for e in evs14])
+    blog = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")
+    brow = next((x for x in blog["actions"] if x["tool"] == "dynamic_stop_session"
+                 and x["mode"] == "bypass"), None)
+    check("bypass: the audit row names bypass_mode as the approver",
+          bool(brow) and (brow["decision"], brow["approver"]) == ("allow", "bypass_mode"), brow)
+    wait_for("the bypass session terminal",
+             lambda: session_row(api, scan_id, bsid)["state"] in ("done", "error", "aborted"), 120)
+    check("bypass: it drops back to Plan once the session is no longer live",
+          api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")["mode"] == "plan")
+    # The floor is unchanged in Bypass: a bypass probe is still the analyst's to arm.
+    api.ok("PUT", mode_url, body={"mode": "plan"})
+
+    used = api.ok("GET", f"{chat_path}/{bchat}/agent-runs")
+    check("usage: the tokens the provider reported are stored for the chat",
+          (used.get("usage") or {}).get("tokens_in", 0) > 0
+          and used["usage"]["by"][0]["provider"] == "e2e-stub", used.get("usage"))
+
+    fin5 = api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/sessions/{bsid}/finalize", timeout=600)
+    check("appendix: finalize regenerated the report", bool(fin5.get("report_regenerated")), fin5)
+    summary = json.loads((scans / scan_id / "dynamic_summary.json").read_text())
+    agents_block = summary.get("agents") or []
+    orch = next((x for x in agents_block if x["provider"] == "e2e-stub"), None)
+    check("appendix: dynamic_summary.json names every agent, its vendor and its tokens",
+          bool(orch) and orch["tokens_in"] > 0 and orch["allowed"] >= 1 and "name" in orch,
+          agents_block)
+    report = (scans / scan_id / "report.html").read_text(errors="replace")
+    check("appendix: the report carries the agent appendix and the template bump",
+          "AI agents used in this session" in report and 'content="16"' in report,
+          [l for l in report.splitlines() if "malimite-report-template" in l][:1])
+
     for aid in ("e2e-reader", "e2e-fallback", "e2e-local", "e2e-remote", "e2e-worker", "e2e-boss", "e2e-wide"):
         api.call("DELETE", f"/api/v1/agents/{aid}")
     api.call("DELETE", "/api/v1/config/providers/e2e-cloud")
-    check("agent def: deleting the definitions leaves only the built-in",
-          [x["id"] for x in api.ok("GET", "/api/v1/agents")["agents"]] == ["orchestrator"])
+    left = api.ok("GET", "/api/v1/agents")["agents"]
+    check("agent def: deleting the definitions leaves only the built-ins",
+          all(x["builtin"] for x in left) and not [x for x in left if x["id"].startswith("e2e-")],
+          [x["id"] for x in left])
 
 def sample_logcat(serial: str, since: str) -> list[str]:
     """MALIMITE_SAMPLE lines logged after `since` (device epoch seconds)."""

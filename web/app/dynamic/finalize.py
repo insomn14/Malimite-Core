@@ -12,7 +12,8 @@ import aiosqlite
 
 from .. import scanner
 from ..config import settings
-from . import correlate, dyn_findings, evidence, flows, occurrences, overrides, probes, sessions
+from ..agent import agents as agent_defs, store as chat_store
+from . import correlate, dyn_findings, evidence, flows, occurrences, overrides, policy, probes, sessions
 from .store import ensure_dynamic_store
 
 
@@ -25,6 +26,31 @@ async def _all_events(scan_dir, session_id: str) -> list[dict[str, Any]]:
         if len(page) < 500:
             return out
         last = page[-1]["seq"]
+
+
+async def _agent_appendix(scan_dir) -> list[dict[str, Any]]:
+    """The report's agent appendix (PLAN.md 7.4): every agent that acted on this scan, the vendor
+    and model it ran on, what it was allowed to do, and the tokens those vendors reported. The names
+    come from the definitions; the numbers come from the audit log and the chat store, so a deleted
+    definition still shows its id."""
+    rows = await policy.agents_seen(scan_dir)
+    if not rows:
+        return []
+    chat_db = chat_store.path_for(scan_dir)
+    out = []
+    for r in rows:
+        used = {"tokens_in": 0, "tokens_out": 0, "rounds": 0}
+        for sid in r.pop("sessions", []):
+            try:
+                u = await chat_store.usage(chat_db, sid)
+            except Exception:   # a chat database that is gone must not fail a finalize
+                continue
+            for k in used:
+                used[k] += u[k]
+        definition = agent_defs.get(r["agent_id"]) if r["agent_id"] else None
+        out.append({**r, "name": (definition or {}).get("name") or r["agent_id"] or "AI Assistant",
+                    "role_hash": agent_defs.role_hash(definition) if definition else None, **used})
+    return out
 
 
 def _probe_inputs(row_probes: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -149,7 +175,8 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
         titles = {pid: (d.manifest.title, d.manifest.category) for pid, d in catalog.items()}
         own = await dyn_findings.upsert_verdict_findings(detail.db_path, detail.bundle_executable, session_id,
                                                          row.get("package") or "", verdicts, titles)
-        dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts)
+        dyn_findings.write_summary(scan_dir, row, verdicts, candidates, counts,
+                                   await _agent_appendix(scan_dir))
     finally:
         # apply_verdicts took the overrides off the rows; they must go back even if a later step failed.
         await overrides.reapply(scan_dir, detail.db_path)

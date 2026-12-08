@@ -131,6 +131,13 @@ async def _spawn(ctx: Ctx, a: dict) -> str:
     if live >= settings.agent_max_concurrent:
         raise PermissionError(f"{live} sub-agents are already running or waiting for the analyst "
                               f"(max {settings.agent_max_concurrent}); await_agents first")
+    # One live run per definition. PLAN.md 7.2 asks for at most one Device Operator per device, and
+    # the same rule reads sensibly for every specialist: two copies of one agent would race for the
+    # device lock and split the shared budget for no gain.
+    if any(r["agent_id"] == child_def["id"] and r["state"] in ("running", "parked")
+           for r in await store.list_runs(chat_db, ctx.chat_sid)):
+        raise PermissionError(f"{child_def['name']} is already running in this chat; await it before "
+                              f"spawning another one")
 
     child = agent_defs.narrow_for_child(parent, child_def)
     try:

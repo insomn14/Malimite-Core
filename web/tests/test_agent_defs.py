@@ -28,7 +28,12 @@ class StoreTests(unittest.TestCase):
     def test_orchestrator_is_the_default_and_is_builtin(self):
         self.assertEqual(agents.default()["id"], "orchestrator")
         self.assertTrue(agents.get("orchestrator")["builtin"])
-        self.assertEqual([a["id"] for a in agents.listing()], ["orchestrator"])
+        ids = [a["id"] for a in agents.listing()]
+        self.assertEqual(ids[0], "orchestrator")
+        # D4d: the specialists PLAN.md 7.2 names ship as built-ins too, all copy-only.
+        self.assertEqual(set(ids), set(agents.BUILTIN))
+        self.assertTrue(all(agents.get(i)["builtin"] for i in ids))
+        self.assertIn("traffic-analyst", ids)
 
     def test_an_unknown_id_resolves_to_the_orchestrator_instead_of_failing_the_chat(self):
         self.assertEqual(agents.resolve("deleted-yesterday")["id"], "orchestrator")
@@ -64,7 +69,7 @@ class StoreTests(unittest.TestCase):
 
     def test_bad_input_is_refused_with_a_message(self):
         for fields in ({"name": ""},
-                       {"name": "A", "permission_cap": "bypass"},
+                       {"name": "A", "permission_cap": "whatever"},
                        {"name": "A", "data_policy": "anything"},
                        {"name": "A", "role_prompt": "x" * (agents.ROLE_PROMPT_MAX + 1)},
                        {"name": "A", "budget": {"max_actions": -1}},
@@ -194,7 +199,7 @@ class RouteTests(unittest.TestCase):
 
     def test_list_returns_the_builtin_the_caps_and_the_tool_names(self):
         body = self.c.get("/api/v1/agents").json()
-        self.assertEqual([a["id"] for a in body["agents"]], ["orchestrator"])
+        self.assertEqual([a["id"] for a in body["agents"]], list(agents.BUILTIN))
         self.assertEqual(body["caps"], list(agents.CAPS))
         self.assertIn("scan_overview", body["tools"])
 
@@ -204,7 +209,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(r.json()["agent"]["permission_cap"], "plan")
         r = self.c.put("/api/v1/agents/traffic", json={"name": "Traffic", "permission_cap": "ask"})
         self.assertEqual(r.json()["agent"]["permission_cap"], "ask")
-        self.assertEqual(len(self.c.get("/api/v1/agents").json()["agents"]), 2)
+        self.assertEqual(len(self.c.get("/api/v1/agents").json()["agents"]), len(agents.BUILTIN) + 1)
         self.assertEqual(self.c.delete("/api/v1/agents/traffic").status_code, 204)
         self.assertEqual(self.c.delete("/api/v1/agents/traffic").status_code, 404)
 
@@ -214,9 +219,19 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.c.delete("/api/v1/agents/orchestrator").status_code, 422)
 
     def test_a_bad_definition_answers_422_with_the_reason(self):
-        r = self.c.put("/api/v1/agents/x", json={"name": "X", "permission_cap": "bypass"})
+        r = self.c.put("/api/v1/agents/x", json={"name": "X", "permission_cap": "whatever"})
         self.assertEqual(r.status_code, 422)
         self.assertIn("permission_cap", r.json()["detail"])
+
+    def test_a_cap_of_bypass_is_an_upper_bound_not_a_grant(self):
+        """D4d: 'bypass' is a legal cap — it means the definition does not narrow the session. The
+        session's own mode still decides, which is what the built-in Orchestrator relies on."""
+        r = self.c.put("/api/v1/agents/wide", json={"name": "Wide", "permission_cap": "bypass"})
+        self.assertEqual(r.status_code, 200, r.text)
+        from web.app.dynamic import policy
+        self.assertEqual(policy.effective_mode("ask", "bypass"), "ask")
+        self.assertEqual(policy.effective_mode("bypass", "bypass"), "bypass")
+        self.assertEqual(policy.effective_mode("bypass", "ask"), "ask")
 
     def test_providers_carry_their_capabilities(self):
         rows = {p["provider"]: p for p in self.c.get("/api/v1/config/providers").json()["providers"]}

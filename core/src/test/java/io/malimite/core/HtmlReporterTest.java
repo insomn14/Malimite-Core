@@ -579,6 +579,22 @@ class HtmlReporterTest {
         assertEquals(HtmlReporter.buildReportJson(report).toString(), data.toString());
     }
 
+    @Test void agentAppendixIsPassedThroughForTheReportToRender(@TempDir Path tmp) throws Exception {
+        // D4d: which AI agent acted, on which vendor, and what the vendor said it cost. A scan no
+        // agent touched keeps an empty array, and the template then renders no appendix at all.
+        Files.writeString(tmp.resolve("dynamic_summary.json"),
+                "{\"schema_version\":1,\"session\":{\"session_id\":\"s1\"},\"verdicts\":[],\"network\":[],"
+                + "\"agents\":[{\"agent_id\":\"traffic-analyst\",\"name\":\"Traffic Analyst\","
+                + "\"provider\":\"ollama\",\"model\":\"llama3.1\",\"allowed\":4,\"asked\":1,\"denied\":2,"
+                + "\"tokens_in\":1800,\"tokens_out\":220,\"role_hash\":\"abc123\"}],\"disclaimer\":\"x\"}");
+        JSONArray agents = renderedData(reportWithFindings(), tmp).getJSONObject("dynamic")
+                .getJSONArray("agents");
+        assertEquals(1, agents.length());
+        assertEquals("Traffic Analyst", agents.getJSONObject(0).getString("name"));
+        assertEquals("ollama", agents.getJSONObject(0).getString("provider"));
+        assertEquals(1800, agents.getJSONObject(0).getInt("tokens_in"));
+    }
+
     @Test void unreadableOrWrongVersionSummaryIsIgnored(@TempDir Path tmp) throws Exception {
         Files.writeString(tmp.resolve("dynamic_summary.json"), "{not json");
         assertFalse(renderedData(reportWithFindings(), tmp).has("dynamic"));

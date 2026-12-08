@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 11
+DYNAMIC_SCHEMA_VERSION = 12
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS dyn_sessions (
   started_at INTEGER,
   finished_at INTEGER,
   error TEXT,
-  agent_mode TEXT CHECK (agent_mode IN ('plan', 'ask', 'accept')),
+  agent_mode TEXT CHECK (agent_mode IN ('plan', 'ask', 'accept', 'bypass')),
   ci_pipeline_url TEXT,
   ci_commit_sha TEXT,
   ci_triggered_by TEXT
@@ -207,6 +207,34 @@ async def _allow_refuted(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _allow_bypass_mode(db: aiosqlite.Connection) -> None:
+    """Scans from before D4d have a dyn_sessions CHECK without 'bypass'. SQLite cannot alter a
+    CHECK, so the table is rebuilt with the current definition and its rows copied by name — by
+    name, not SELECT *, because older databases got agent_mode and checklist_json from an ALTER and
+    carry them in a different column order. Other tables reference dyn_sessions by name, and the
+    rebuilt table keeps that name, so their foreign keys still resolve."""
+    async with db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='dyn_sessions'") as cur:
+        row = await cur.fetchone()
+    if row is None or "'bypass'" in row[0]:
+        return
+    ddl = _DDL[_DDL.index("CREATE TABLE IF NOT EXISTS dyn_sessions"):].split(";")[0]
+    cols = [line.strip().split()[0] for line in ddl.splitlines()[1:]
+            if line.strip() and not line.strip().startswith((")", "('", "CHECK"))]
+    async with db.execute("PRAGMA table_info(dyn_sessions)") as cur:
+        have = {r[1] for r in await cur.fetchall()}
+    names = ", ".join(c for c in cols if c in have)
+    await db.execute("PRAGMA foreign_keys=off")
+    await db.execute("BEGIN")
+    await db.execute(ddl.replace("CREATE TABLE IF NOT EXISTS dyn_sessions",
+                                 "CREATE TABLE dyn_sessions_new", 1))
+    await db.execute(f"INSERT INTO dyn_sessions_new ({names}) SELECT {names} FROM dyn_sessions")
+    await db.execute("DROP TABLE dyn_sessions")
+    await db.execute("ALTER TABLE dyn_sessions_new RENAME TO dyn_sessions")
+    await db.commit()
+    await db.execute("PRAGMA foreign_keys=on")
+    await db.executescript(_DDL)   # the indexes that went with the old table
+
+
 def dynamic_db_path(scan_dir: Path) -> Path:
     return scan_dir / DYNAMIC_DB_NAME
 
@@ -261,6 +289,7 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
             if column not in have:
                 await db.execute(f"ALTER TABLE dyn_agent_actions ADD COLUMN {column} TEXT")
         await _allow_refuted(db)
+        await _allow_bypass_mode(db)
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()
     return path

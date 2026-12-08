@@ -5,8 +5,11 @@ this returns: the mode a session runs in cannot be loosened from the chat, by a 
 by the tool's own arguments. Decisions are appended to dyn_agent_actions whether the tool ran or
 not, so a denial is as auditable as an action.
 
-Modes are Plan < Ask < Accept. Bypass is deliberately absent: PLAN.md 14 #6 holds it back until
-the security review, and there is no value of agent_mode that reaches the bypass column.
+Modes are Plan < Ask < Accept < Bypass. Bypass (PLAN.md 7.1) lets the assistant run a device action
+without asking each time; it is NOT a way around the safety floor. Arming a bypass probe, accepting
+consent, leaving the scan's package and the per-session budget all behave exactly as they do in
+every other mode, and the mode itself only holds while the session is live on a lab device —
+session_mode() drops it back to Plan otherwise.
 """
 import hashlib
 import json
@@ -20,7 +23,7 @@ import aiosqlite
 from ..config import settings
 from .store import ensure_dynamic_store, migrated_db_path
 
-MODES = ("plan", "ask", "accept")
+MODES = ("plan", "ask", "accept", "bypass")
 DEFAULT_MODE = "ask"
 _ORDER = {m: i for i, m in enumerate(MODES)}
 
@@ -44,10 +47,27 @@ _TABLE: dict[str, dict[str, str]] = {
     "plan":   {"read": ALLOW, "observe": DENY, "modify_device": DENY},
     "ask":    {"read": ALLOW, "observe": ASK, "modify_device": ASK},
     "accept": {"read": ALLOW, "observe": ALLOW, "modify_device": ASK},
+    # Bypass: no per-action approval for a device action that is already inside the scope lock. The
+    # floors below in decide() still run, so a bypass probe, another package or an exhausted budget
+    # is refused here exactly as in Ask.
+    "bypass": {"read": ALLOW, "observe": ALLOW, "modify_device": ALLOW},
 }
+
+# Bypass is only offered on a device that is obviously a lab one (PLAN.md 7.1). There is no field
+# for this in the runner's hello, so it is read off the serial and label the runner did report;
+# DYNAMIC_AGENT_BYPASS_PHYSICAL=1 is the admin's way to say "I know what this device is".
+_LAB_HINTS = ("emulator", "sdk_gphone", "sdk gphone", "genymotion", "avd", "lab", "simulator")
+
+
+def is_lab_device(device_id: str | None, label: str | None) -> bool:
+    if settings.dynamic_agent_bypass_physical:
+        return True
+    text = f"{device_id or ''} {label or ''}".lower()
+    return text.strip() != "" and any(h in text for h in _LAB_HINTS)
 
 _PLAN_REASON = ("plan_mode: this session's agent mode is Plan, so the assistant may only read and "
                 "propose. Describe the step you want and let the analyst raise the mode or run it.")
+_BYPASS_LIVE = ("running", "paused")   # Bypass holds only while the session is actually on the device
 
 
 @dataclass(frozen=True)
@@ -190,28 +210,76 @@ async def actions(scan_dir: Path, chat_session_id: str | None = None, limit: int
             return [dict(r) for r in await cur.fetchall()]
 
 
+async def agents_seen(scan_dir: Path) -> list[dict[str, Any]]:
+    """One row per (agent, provider, model) that acted on this scan, for the report's agent appendix
+    (PLAN.md 7.4): how many actions it was allowed, asked for or denied, and when. Which vendor saw
+    this app's data is the point — arguments stay hashed, nothing of the conversation is here."""
+    path = await migrated_db_path(scan_dir)
+    if path is None:
+        return []
+    async with aiosqlite.connect(path) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT COALESCE(agent_id,'') AS agent_id, COALESCE(provider,'') AS provider, "
+            "COALESCE(model,'') AS model, COUNT(*) AS actions, "
+            "SUM(decision='allow') AS allowed, SUM(decision='ask') AS asked, SUM(decision='deny') AS denied, "
+            "SUM(decision='allow' AND tier!='read') AS device_actions, "
+            "MIN(ts_ms) AS first_ts, MAX(ts_ms) AS last_ts, "
+            "GROUP_CONCAT(DISTINCT chat_session_id) AS sessions "
+            "FROM dyn_agent_actions GROUP BY agent_id, provider, model ORDER BY actions DESC") as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+    for r in rows:
+        r["sessions"] = sorted(set((r.pop("sessions") or "").split(","))) if r.get("sessions") else []
+    return rows
+
+
 async def session_mode(scan_dir: Path) -> tuple[str, str | None]:
     """The agent mode in force for this scan: the newest session's, else the default. Returns
-    (mode, session_id) so the audit row can name the session the mode came from."""
+    (mode, session_id) so the audit row can name the session the mode came from.
+
+    Bypass is re-checked on every read, not only when it is set: it drops back to Plan as soon as
+    the session is no longer live on the device (stopped, finished, device lost) or the device is
+    not a lab one (PLAN.md 7.1). A budget that ran out is handled in decide(), which refuses the
+    action with the reason rather than silently changing the mode.
+    """
     path = await migrated_db_path(scan_dir)
     if path is None:
         return DEFAULT_MODE, None
     async with aiosqlite.connect(path) as db:
-        async with db.execute("SELECT session_id, agent_mode FROM dyn_sessions "
-                              "ORDER BY created_at DESC LIMIT 1") as cur:
+        async with db.execute("SELECT session_id, agent_mode, state, device_id, device_label "
+                              "FROM dyn_sessions ORDER BY created_at DESC LIMIT 1") as cur:
             row = await cur.fetchone()
     if row is None:
         return DEFAULT_MODE, None
-    return normalize_mode(row[1]), row[0]
+    mode = normalize_mode(row[1])
+    if mode == "bypass" and not (row[2] in _BYPASS_LIVE and is_lab_device(row[3], row[4])):
+        return "plan", row[0]
+    return mode, row[0]
 
 
-async def set_mode(scan_dir: Path, session_id: str, mode: str) -> bool:
+async def set_mode(scan_dir: Path, session_id: str, mode: str, *, acknowledged: bool = False) -> bool:
+    """Writes the session's mode. Bypass needs the analyst's explicit acknowledgement (the danger
+    dialog in the UI) and a live lab device; both are checked here so the API is as strict as the
+    UI, and session_mode() re-checks the device on every read."""
     if mode not in MODES:
         raise ValueError(f"mode must be one of {list(MODES)}")
     path = await migrated_db_path(scan_dir)
     if path is None:
         return False
     async with aiosqlite.connect(path) as db:
+        if mode == "bypass":
+            async with db.execute("SELECT state, device_id, device_label FROM dyn_sessions "
+                                  "WHERE session_id = ?", (session_id,)) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return False
+            if not acknowledged:
+                raise ValueError("bypass needs the analyst's explicit acknowledgement")
+            if not is_lab_device(row[1], row[2]):
+                raise ValueError("bypass is only available on a lab device or emulator; set "
+                                 "DYNAMIC_AGENT_BYPASS_PHYSICAL=1 to allow it on this device")
+            if row[0] not in _BYPASS_LIVE:
+                raise ValueError(f"bypass needs a live session; this one is {row[0]}")
         cur = await db.execute("UPDATE dyn_sessions SET agent_mode = ? WHERE session_id = ?", (mode, session_id))
         await db.commit()
         return cur.rowcount > 0

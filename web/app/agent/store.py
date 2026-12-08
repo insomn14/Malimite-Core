@@ -24,6 +24,11 @@ CREATE TABLE IF NOT EXISTS AgentRuns(
     provider TEXT, model TEXT, role_hash TEXT, agent_json TEXT,
     created REAL, ended REAL);
 CREATE INDEX IF NOT EXISTS ix_agent_runs_parent ON AgentRuns(parent_session_id);
+CREATE TABLE IF NOT EXISTS AgentUsage(
+    session_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+    tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
+    rounds INTEGER NOT NULL DEFAULT 0, updated REAL,
+    PRIMARY KEY(session_id, provider, model));
 CREATE TABLE IF NOT EXISTS ChatMessages(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL REFERENCES ChatSessions(id) ON DELETE CASCADE,
@@ -244,3 +249,36 @@ async def count_runs(path: str, parent_session_id: str) -> tuple[int, int]:
             (parent_session_id,)) as c:
             total, live = await c.fetchone()
     return int(total or 0), int(live or 0)
+
+
+# ── token usage (PLAN.md 7.4, D4d) ───────────────────────────────────────────
+# One row per (chat session, provider, model): a session can change provider, and a sub-agent runs
+# on its own. Only what the provider itself reported is stored — nothing here is estimated, and a
+# provider that reports nothing simply has no row.
+
+
+async def add_usage(path: str, sid: str, provider: str, model: str, tokens_in: int, tokens_out: int) -> None:
+    async with _conn(path) as db:
+        await db.execute(
+            "INSERT INTO AgentUsage(session_id,provider,model,tokens_in,tokens_out,rounds,updated) "
+            "VALUES (?,?,?,?,?,1,?) ON CONFLICT(session_id,provider,model) DO UPDATE SET "
+            "tokens_in=tokens_in+excluded.tokens_in, tokens_out=tokens_out+excluded.tokens_out, "
+            "rounds=rounds+1, updated=excluded.updated",
+            (sid, provider or "", model or "", int(tokens_in), int(tokens_out), time.time()))
+        await db.commit()
+
+
+async def usage(path: str, sid: str) -> dict:
+    """{tokens_in, tokens_out, rounds, by: [{provider, model, tokens_in, tokens_out, rounds}]} for
+    one chat session. Empty counts mean the providers used never reported any."""
+    async with _conn(path) as db:
+        async with db.execute("SELECT provider,model,tokens_in,tokens_out,rounds FROM AgentUsage "
+                              "WHERE session_id=? ORDER BY tokens_in DESC", (sid,)) as c:
+            rows = await c.fetchall()
+    by = [{"provider": p, "model": m, "tokens_in": i, "tokens_out": o, "rounds": r} for p, m, i, o, r in rows]
+    return {"tokens_in": sum(b["tokens_in"] for b in by), "tokens_out": sum(b["tokens_out"] for b in by),
+            "rounds": sum(b["rounds"] for b in by), "by": by}
+
+
+async def usage_many(path: str, sids: list[str]) -> dict[str, dict]:
+    return {sid: await usage(path, sid) for sid in sids}

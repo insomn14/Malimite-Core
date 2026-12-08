@@ -15,7 +15,7 @@ import random
 import time
 import urllib.parse
 from dataclasses import dataclass
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 import httpx
 
@@ -51,6 +51,11 @@ _TOOL_USE = {"claude": "yes", "claude-oauth": "yes", "openai": "yes", "deepseek"
              "bedrock": "yes", "ollama": "experimental", "glm": "experimental"}
 # Providers that keep the conversation on this machine (agents.data_policy = local_only): ollama, and
 # a custom endpoint whose base_url is a loopback host.
+# OpenAI-compatible servers only report token usage on a stream when asked, and only these two
+# built-ins are known to accept the flag; everything else (custom endpoints, glm) is left alone and
+# simply reports no usage.
+_USAGE_IN_STREAM = ("openai", "deepseek")
+
 _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
@@ -334,6 +339,19 @@ def _args(raw) -> dict:
         return {"_invalid_json": str(raw)[:200]}
 
 
+def _usage_event(tokens_in: Any, tokens_out: Any) -> Optional[dict]:
+    """A `usage` event, or None when the provider did not report any (PLAN.md 7.4, D4d).
+
+    Every vendor names these differently and some never send them at all, so this is the one place
+    that normalizes them. Counts are what the provider says they are — this never estimates.
+    """
+    try:
+        tin, tout = int(tokens_in or 0), int(tokens_out or 0)
+    except (TypeError, ValueError):
+        return None
+    return {"type": "usage", "in": tin, "out": tout} if (tin or tout) else None
+
+
 # ── stream parsers (pure: take SSE `data:` payload strings) ───────────────────
 
 async def parse_anthropic(data: AsyncIterator[str]) -> AsyncIterator[dict]:
@@ -378,12 +396,16 @@ async def parse_anthropic(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     if not saw_visible:
         _log.warning("claude stream produced no visible text/tool_use: stop_reason=%s block_types=%s usage=%s",
                      reason, sorted(block_types_seen), usage)
+    ev = _usage_event(usage.get("input_tokens"), usage.get("output_tokens"))
+    if ev:
+        yield ev
     yield {"type": "stop", "reason": reason}
 
 
 async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     calls: dict[int, dict] = {}
     reason = "stop"
+    usage: dict = {}
     async for d in data:
         if d.strip() == "[DONE]":
             break
@@ -391,6 +413,8 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
             ev = json.loads(d)
         except ValueError:
             continue
+        if isinstance(ev.get("usage"), dict):   # only sent when the server was asked for it
+            usage = ev["usage"]
         for ch in ev.get("choices", []):
             dl = ch.get("delta") or {}
             if dl.get("content"):
@@ -408,6 +432,9 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
             reason = ch.get("finish_reason") or reason
     for i, c in sorted(calls.items()):
         yield {"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"], "input": _args(c["args"])}
+    ev = _usage_event(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if ev:
+        yield ev
     yield {"type": "stop", "reason": "tool_use" if calls else reason}
 
 
@@ -415,6 +442,7 @@ async def parse_ollama(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     """Native /api/chat stream: one JSON object per line; tool calls arrive whole (args as an object)."""
     calls: list[dict] = []
     reason = "stop"
+    usage: dict | None = None
     async for d in data:
         try:
             ev = json.loads(d)
@@ -431,8 +459,11 @@ async def parse_ollama(data: AsyncIterator[str]) -> AsyncIterator[dict]:
                           "input": _args(fn.get("arguments"))})
         if ev.get("done"):
             reason = ev.get("done_reason") or reason
+            usage = _usage_event(ev.get("prompt_eval_count"), ev.get("eval_count"))
     for c in calls:
         yield {"type": "tool_use", **c}
+    if usage:
+        yield usage
     yield {"type": "stop", "reason": "tool_use" if calls else reason}
 
 
@@ -598,6 +629,8 @@ async def chat_step(cfg: LlmCfg, system: str, messages: list[dict], tools: list[
         headers.update(cfg.headers or {})
         body = {"model": cfg.model, "stream": True, "max_tokens": settings.chat_max_output_tokens,
                 "messages": to_openai(system, messages), "tools": _tools_openai(tools)}
+        if cfg.provider in _USAGE_IN_STREAM:   # not for custom endpoints: an unknown field can 400 them
+            body["stream_options"] = {"include_usage": True}
         if not allow_tools:
             body["tool_choice"] = "none"
         parse = parse_openai

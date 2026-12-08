@@ -175,7 +175,8 @@ def network_observations(candidates: list[dict[str, Any]]) -> dict[str, dict[str
 
 
 def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[str, Any]],
-                  candidates: list[dict[str, Any]], counts: dict[str, int]) -> Path:
+                  candidates: list[dict[str, Any]], counts: dict[str, int],
+                  agents: list[dict[str, Any]] | None = None) -> Path:
     """dynamic_summary.json is what ReportRenderer reads. Only counts and masked evidence go in; no flow bodies."""
     data = {
         "schema_version": 1,
@@ -195,6 +196,9 @@ def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[s
                      for v in verdicts],
         "network": [{"kind": c["kind"], "severity": c["severity"], "title": c["title"], "hosts": c["hosts"],
                      "params": c["params"], "summary": c["summary"], "cwe": c["cwe"]} for c in candidates],
+        # Which AI agent acted, on which vendor, and what it cost (PLAN.md 7.4's egress record).
+        # Empty for a session no agent touched, and then the report renders no agent appendix.
+        "agents": agents or [],
         "disclaimer": DISCLAIMER,
     }
     return save_summary(scan_dir, data)

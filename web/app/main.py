@@ -1652,7 +1652,13 @@ async def chat_agent_runs(request: Request, scan_id: str, session_id: str):
     chat_db = chat_store.path_for(scanner._scan_dir(scan_id))
     rows = await chat_store.list_runs(chat_db, session_id)
     live = {r["child_session_id"] for r in rows if r["child_session_id"] in agent_runs.RUNS}
-    return {"runs": [{**r, "live": r["child_session_id"] in live} for r in rows]}
+    used = await chat_store.usage_many(chat_db, [session_id] + [r["child_session_id"] for r in rows])
+    total_in = sum(u["tokens_in"] for u in used.values())
+    total_out = sum(u["tokens_out"] for u in used.values())
+    return {"runs": [{**r, "live": r["child_session_id"] in live,
+                      "usage": used.get(r["child_session_id"], {})} for r in rows],
+            "usage": used.get(session_id, {}),
+            "usage_total": {"tokens_in": total_in, "tokens_out": total_out}}
 
 
 @app.delete("/api/v1/scans/{scan_id}/chat/{session_id}", status_code=204)

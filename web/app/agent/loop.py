@@ -196,6 +196,7 @@ async def _loop(
     while turn < turns:
         last = turn == turns - 1   # forced wrap-up: a visible answer beats a "max rounds" error
         text, tool_uses, results = "", [], []
+        spent = {"in": 0, "out": 0}   # what this round's provider says it cost (D4d; 0 = not reported)
         stop, defer, awaiting_confirm = "", False, None
         task = None
         try:
@@ -217,6 +218,9 @@ async def _loop(
                             yield {"type": "token", "text": ev["text"]}
                         elif ev["type"] == "stop":
                             stop = ev.get("reason") or ""
+                        elif ev["type"] == "usage":
+                            spent["in"] += ev["in"]
+                            spent["out"] += ev["out"]
                         elif ev["type"] == "tool_use" and not last:   # a model that ignores tool_choice=none is not executed
                             tool_uses.append({"type": "tool_use", "id": ev["id"], "name": ev["name"],
                                               "input": ev["input"]})
@@ -228,6 +232,8 @@ async def _loop(
                     continue   # same turn, next provider in the agent's chain
                 yield {"type": "error", "message": str(e)}
                 return
+            if spent["in"] or spent["out"]:
+                yield {"type": "usage", "provider": cfg.provider, "model": cfg.model, **spent}
             if not tool_uses and not (carry + text).strip():
                 # A round with neither visible text nor a tool call is not "nothing to do" — it is the
                 # provider's stream coming back empty (seen with claude-oauth: 200 OK, no exception, zero
@@ -290,6 +296,12 @@ async def _loop(
         finally:
             if task is not None and not task.done():
                 task.cancel()
+            if spent["in"] or spent["out"]:
+                # Recorded per round, not per turn: a continuation round costs tokens too, and a
+                # cancelled turn still spent what it spent. Never yielded from here — this block
+                # also runs while the generator is being closed, where a yield is an error.
+                with anyio.CancelScope(shield=True):
+                    await store.add_usage(chat_db, sid, cfg.provider, cfg.model, spent["in"], spent["out"])
             if not defer:
                 with anyio.CancelScope(shield=True):
                     full = carry + text

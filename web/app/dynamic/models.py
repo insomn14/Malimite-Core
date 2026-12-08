@@ -249,11 +249,17 @@ class SessionCreate(BaseModel):
 
 
 class AgentModeIn(BaseModel):
-    """The permission mode the AI Assistant runs in for this session (PLAN.md 7.1). 'bypass' is
-    deliberately not a value: it waits for the security review (PLAN.md 14 #6)."""
+    """The permission mode the AI Assistant runs in for this session (PLAN.md 7.1).
+
+    `bypass` additionally needs `acknowledge: true` — the analyst confirming, in the danger dialog,
+    that device actions inside the scope lock will run without asking each time. The server still
+    refuses it off a lab device or once the session is no longer live, and the safety floor is
+    unchanged in every mode.
+    """
     model_config = ConfigDict(extra="forbid")
 
-    mode: Literal["plan", "ask", "accept"]
+    mode: Literal["plan", "ask", "accept", "bypass"]
+    acknowledge: bool = False
 
 
 class DraftDecisionIn(BaseModel):

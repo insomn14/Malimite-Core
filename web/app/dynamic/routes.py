@@ -350,9 +350,14 @@ async def set_agent_mode(scan_id: str, session_id: str, body: AgentModeIn) -> di
     """Raise or lower the mode the assistant's dynamic tools run in for this session. Enforced by
     policy.decide() on the server; the chat cannot change it."""
     scan_dir = await _session_dir(scan_id, session_id)
-    if not await policy.set_mode(scan_dir, session_id, body.mode):
+    try:
+        ok = await policy.set_mode(scan_dir, session_id, body.mode, acknowledged=body.acknowledge)
+    except ValueError as e:   # bypass without the acknowledgement, off a lab device, or not live
+        raise HTTPException(status_code=422, detail=str(e))
+    if not ok:
         raise HTTPException(status_code=404, detail="session not found")
-    return {"session_id": session_id, "agent_mode": body.mode}
+    mode, _ = await policy.session_mode(scan_dir)
+    return {"session_id": session_id, "agent_mode": mode}
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/agent/actions")

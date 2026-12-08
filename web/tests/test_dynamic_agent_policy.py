@@ -45,11 +45,33 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode="accept").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_stop_session", {}, mode="accept").decision, policy.ASK)
 
-    def test_no_mode_reaches_the_bypass_column(self):
-        self.assertNotIn("bypass", policy.MODES)
-        self.assertEqual(policy.normalize_mode("bypass"), policy.DEFAULT_MODE)
-        # An unknown or missing mode falls back to Ask, never to something looser.
-        self.assertEqual(policy.decide("dynamic_start_session", {}, mode="bypass").decision, policy.ASK)
+    def test_bypass_runs_device_actions_without_asking_but_keeps_every_floor(self):
+        """D4d: Bypass removes the per-action approval, nothing else. Everything the floor covers
+        answers exactly as it does in Ask."""
+        self.assertEqual(policy.decide("dynamic_start_session", {}, mode="bypass").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="bypass").decision, policy.ALLOW)
+        out = policy.decide("dynamic_start_session", {"package": "com.other.app"}, mode="bypass", package=PKG)
+        self.assertEqual((out.decision, "out_of_scope" in out.reason), (policy.DENY, True))
+        armed = policy.decide("dynamic_start_session", {"probes": ["p.bypass"]}, mode="bypass",
+                              bypass_probe_ids=["p.bypass"])
+        self.assertEqual((armed.decision, "bypass_requires_human" in armed.reason), (policy.DENY, True))
+        spent = policy.decide("dynamic_start_session", {}, mode="bypass", actions_used=999)
+        self.assertEqual((spent.decision, "budget_exhausted" in spent.reason), (policy.DENY, True))
+        # An agent definition capped lower still caps it.
+        self.assertEqual(policy.decide("dynamic_start_session", {}, mode="bypass", cap="ask").decision,
+                         policy.ASK)
+
+    def test_an_unknown_mode_still_falls_back_to_ask(self):
+        self.assertEqual(policy.normalize_mode("something"), policy.DEFAULT_MODE)
+        self.assertEqual(policy.decide("dynamic_start_session", {}, mode=None).decision, policy.ASK)
+
+    def test_bypass_is_only_offered_on_a_lab_device(self):
+        self.assertTrue(policy.is_lab_device("emulator-5554", "Pixel_7 API 33"))
+        self.assertTrue(policy.is_lab_device("abc123", "Lab phone"))
+        self.assertFalse(policy.is_lab_device("R5CT30XXXXX", "Galaxy S21"))
+        self.assertFalse(policy.is_lab_device("", ""))
+        with patch.object(settings, "dynamic_agent_bypass_physical", True):
+            self.assertTrue(policy.is_lab_device("R5CT30XXXXX", "Galaxy S21"))
 
     def test_scope_lock_denies_another_package(self):
         d = policy.decide("dynamic_start_session", {"package": "com.other.app"}, mode="accept", package=PKG)
@@ -93,7 +115,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.effective_mode("accept", "plan"), "plan")
         self.assertEqual(policy.effective_mode("plan", "accept"), "plan")
         self.assertEqual(policy.effective_mode("accept", None), "accept")
-        self.assertEqual(policy.effective_mode("accept", "bypass"), "accept")   # no such cap exists
+        self.assertEqual(policy.effective_mode("accept", "bypass"), "accept")   # a cap never raises
         d = policy.decide("dynamic_start_session", {}, mode="accept", cap="plan")
         self.assertEqual(d.decision, policy.DENY)
         self.assertIn("plan_mode", d.reason)
@@ -148,12 +170,14 @@ class AuditAndModeTests(ASYNC):
         p.start()
         self.addCleanup(p.stop)
 
-    async def _session(self, session_id="s-1", agent_mode=None, created_at=1):
+    async def _session(self, session_id="s-1", agent_mode=None, created_at=1, state="running",
+                       device_id="emulator-5554", device_label="Pixel_7"):
         import aiosqlite
         path = await ensure_dynamic_store(self.scan_dir)
         async with aiosqlite.connect(path) as db:
-            await db.execute("INSERT INTO dyn_sessions (session_id, scan_id, state, agent_mode, created_at) "
-                             "VALUES (?,?,?,?,?)", (session_id, "scan-1", "running", agent_mode, created_at))
+            await db.execute("INSERT INTO dyn_sessions (session_id, scan_id, state, agent_mode, created_at, "
+                             "device_id, device_label) VALUES (?,?,?,?,?,?,?)",
+                             (session_id, "scan-1", state, agent_mode, created_at, device_id, device_label))
             await db.commit()
 
     async def test_default_mode_without_any_session_is_ask(self):
@@ -167,10 +191,44 @@ class AuditAndModeTests(ASYNC):
     async def test_set_mode_rejects_an_unknown_mode_and_a_missing_session(self):
         await self._session("s-1")
         with self.assertRaises(ValueError):
-            await policy.set_mode(self.scan_dir, "s-1", "bypass")
+            await policy.set_mode(self.scan_dir, "s-1", "something")
         self.assertFalse(await policy.set_mode(self.scan_dir, "nope", "plan"))
         self.assertTrue(await policy.set_mode(self.scan_dir, "s-1", "accept"))
         self.assertEqual(await policy.session_mode(self.scan_dir), ("accept", "s-1"))
+
+    async def test_bypass_needs_an_acknowledgement_and_a_live_lab_device(self):
+        await self._session("s-1")
+        with self.assertRaises(ValueError) as e:   # the danger dialog's confirmation is required
+            await policy.set_mode(self.scan_dir, "s-1", "bypass")
+        self.assertIn("acknowledge", str(e.exception))
+        self.assertTrue(await policy.set_mode(self.scan_dir, "s-1", "bypass", acknowledged=True))
+        self.assertEqual(await policy.session_mode(self.scan_dir), ("bypass", "s-1"))
+
+    async def test_bypass_is_refused_on_a_physical_device_unless_the_admin_allowed_it(self):
+        await self._session("phone", device_id="R5CT30XXXXX", device_label="Galaxy S21")
+        with self.assertRaises(ValueError) as e:
+            await policy.set_mode(self.scan_dir, "phone", "bypass", acknowledged=True)
+        self.assertIn("lab device", str(e.exception))
+        with patch.object(settings, "dynamic_agent_bypass_physical", True):
+            self.assertTrue(await policy.set_mode(self.scan_dir, "phone", "bypass", acknowledged=True))
+            self.assertEqual((await policy.session_mode(self.scan_dir))[0], "bypass")
+        # With the flag off again the stored value no longer holds: it reads back as Plan.
+        self.assertEqual(await policy.session_mode(self.scan_dir), ("plan", "phone"))
+
+    async def test_bypass_drops_to_plan_once_the_session_is_no_longer_live(self):
+        await self._session("s-1")
+        await policy.set_mode(self.scan_dir, "s-1", "bypass", acknowledged=True)
+        import aiosqlite
+        from web.app.dynamic.store import dynamic_db_path
+        for state in ("device_lost", "done", "error", "stopping"):
+            async with aiosqlite.connect(dynamic_db_path(self.scan_dir)) as db:
+                await db.execute("UPDATE dyn_sessions SET state=? WHERE session_id='s-1'", (state,))
+                await db.commit()
+            self.assertEqual(await policy.session_mode(self.scan_dir), ("plan", "s-1"), state)
+        # And it cannot be set again on a session that already ended.
+        with self.assertRaises(ValueError) as e:
+            await policy.set_mode(self.scan_dir, "s-1", "bypass", acknowledged=True)
+        self.assertIn("live session", str(e.exception))
 
     async def test_a_denial_is_logged_as_plainly_as_an_action(self):
         allowed = policy.Decision(policy.ALLOW, "modify_device")

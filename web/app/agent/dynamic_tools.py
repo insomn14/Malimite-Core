@@ -102,12 +102,16 @@ async def _gate(ctx: Ctx, tool: str, args: dict) -> policy.Decision:
     # A call that reaches a tool body after policy said ASK is one the analyst approved in the
     # confirmation card, so the log (and the budget, which counts allowed device actions) records it
     # as allowed by them; one policy allowed outright ran on the session's mode alone.
-    approver = {policy.ASK: "user", policy.ALLOW: "auto_accept"}.get(decision.decision)
-    logged = policy.Decision(policy.ALLOW, decision.tier) if decision.decision == policy.ASK else decision
     agent = ctx.agent or {}
+    effective = policy.effective_mode(mode, agent.get("permission_cap"))
+    # Who let this through: the analyst in the confirmation card, the session's Accept mode, or
+    # Bypass — which is the one the audit reader most wants to be able to pick out (PLAN.md 7.1 #8).
+    approver = {policy.ASK: "user",
+                policy.ALLOW: "bypass_mode" if effective == "bypass" else "auto_accept"}.get(decision.decision)
+    logged = policy.Decision(policy.ALLOW, decision.tier) if decision.decision == policy.ASK else decision
     await policy.record(ctx.scan_dir, chat_session_id=ctx.chat_sid,
                         root_session_id=ctx.root_sid or ctx.chat_sid, tool=tool, args=args,
-                        decision=logged, mode=policy.effective_mode(mode, agent.get("permission_cap")),
+                        decision=logged, mode=effective,
                         session_id=args.get("session_id") or session_id, approver=approver,
                         agent_id=agent.get("id") or None, provider=ctx.provider or None,
                         model=ctx.model or None)

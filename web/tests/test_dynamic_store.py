@@ -121,6 +121,38 @@ class DynamicStoreTests(unittest.IsolatedAsyncioTestCase):
                     await db.execute("INSERT INTO dyn_events (session_id, seq, ts_ms, source, kind) "
                                      "VALUES ('s1', 1, 5, 'frida', 'crypto.cipher.init')")
 
+    async def test_a_pre_bypass_store_is_rebuilt_and_keeps_its_sessions_and_events(self):
+        """D4d adds 'bypass' to the agent_mode CHECK. SQLite cannot alter one, so dyn_sessions is
+        rebuilt — including for an older database whose agent_mode came from an ALTER and therefore
+        sits in a different column order than a fresh one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            scan_dir = Path(tmp)
+            path = store.dynamic_db_path(scan_dir)
+            old_ddl = store._DDL.replace("'plan', 'ask', 'accept', 'bypass'", "'plan', 'ask', 'accept'")
+            self.assertNotIn("'bypass'", old_ddl)
+            with sqlite3.connect(path) as conn:
+                conn.executescript(old_ddl)
+                conn.execute("INSERT INTO dyn_sessions (session_id, scan_id, state, agent_mode, device_id, "
+                             "created_at) VALUES ('s1','x','running','accept','emulator-5554',1)")
+                conn.execute("INSERT INTO dyn_events (session_id, seq, ts_ms, source, kind) "
+                             "VALUES ('s1',1,1,'frida','crypto.cipher.init')")
+                conn.execute("PRAGMA user_version=11")
+            conn.close()
+            await store.ensure_dynamic_store(scan_dir)
+            await store.ensure_dynamic_store(scan_dir)   # the rebuild runs once
+            with sqlite3.connect(path) as conn:
+                conn.execute("UPDATE dyn_sessions SET agent_mode='bypass' WHERE session_id='s1'")
+                row = conn.execute("SELECT agent_mode, device_id, state FROM dyn_sessions").fetchone()
+                events = conn.execute("SELECT COUNT(*) FROM dyn_events").fetchone()[0]
+                broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+                indexes = {r[0] for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='dyn_events'")}
+            conn.close()
+            self.assertEqual(row, ("bypass", "emulator-5554", "running"))
+            self.assertEqual(events, 1)
+            self.assertEqual(broken, [])
+            self.assertIn("dyn_events_kind", indexes)
+
     async def test_rejects_unknown_session_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = await store.ensure_dynamic_store(Path(tmp))

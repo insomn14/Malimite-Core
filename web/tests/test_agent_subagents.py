@@ -74,6 +74,7 @@ class SpawnTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patch.object(settings, "agents_config_path", str(cfgfile)).stop)
         patch.object(settings, "agents_config_path", str(cfgfile)).start()
         agents.create("traffic", CHILD_DEF)
+        agents.create("second", {**CHILD_DEF, "name": "Second Analyst"})
         self.addCleanup(patch.object(subagents, "resolve_agent_llm",
                                      lambda *a, **k: [CFG]).stop)
         patch.object(subagents, "resolve_agent_llm", lambda *a, **k: [CFG]).start()
@@ -151,7 +152,7 @@ class SpawnTests(unittest.IsolatedAsyncioTestCase):
         step = scripted(ANSWER, delay=0.05)
         with patch.object(loop, "chat_step", step):
             a = json.loads(await subagents._spawn(self.ctx(), {"agent_id": "traffic", "task": "a"}))
-            b = json.loads(await subagents._spawn(self.ctx(), {"agent_id": "traffic", "task": "b"}))
+            b = json.loads(await subagents._spawn(self.ctx(), {"agent_id": "second", "task": "b"}))
             got = json.loads(await subagents._await(self.ctx(), {"run_ids": [a["run_id"], b["run_id"]]}))
         self.assertEqual([got["runs"][r["run_id"]]["state"] for r in (a, b)], ["done", "done"])
         self.assertNotEqual(a["session_id"], b["session_id"])
@@ -192,8 +193,22 @@ class SpawnTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_agents_names_the_definitions_but_not_the_caller(self):
         got = json.loads(await subagents._list_agents(self.ctx(), {}))
-        self.assertEqual([a["agent_id"] for a in got["agents"]], ["traffic"])
-        self.assertEqual(got["agents"][0]["permission_cap"], "accept")
+        ids = [a["agent_id"] for a in got["agents"]]
+        self.assertNotIn("orchestrator", ids)      # you are this one
+        self.assertIn("traffic", ids)
+        self.assertIn("traffic-analyst", ids)      # the D4d presets are offered too
+        self.assertEqual(next(a for a in got["agents"] if a["agent_id"] == "traffic")["permission_cap"],
+                         "accept")
+
+    async def test_one_live_run_per_definition(self):
+        """PLAN.md 7.2 wants at most one Device Operator per device; the same rule reads sensibly
+        for every specialist, so a second live copy is refused."""
+        await self.spawn(scripted(CONFIRM))        # parks, so it stays live
+        with self.assertRaises(PermissionError) as e:
+            await subagents._spawn(self.ctx(), {"agent_id": "traffic", "task": "again"})
+        self.assertIn("already running", str(e.exception))
+        out = await self.spawn(scripted(ANSWER), agent_id="second")   # a different one is fine
+        self.assertEqual(json.loads(json.dumps(out))["agent"], "Second Analyst")
 
 
 class LimiterTests(unittest.IsolatedAsyncioTestCase):

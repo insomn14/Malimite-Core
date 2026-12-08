@@ -10,7 +10,8 @@ from web.tests.test_ui_launcher import INDEX, _function
 RUNS = [
     {"child_session_id": "kid1", "agent_name": "Traffic Analyst", "agent_id": "traffic",
      "state": "parked", "provider": "ollama", "model": "llama3.1", "task": "read the flows",
-     "summary": "", "reason": "waiting for the analyst to approve a device action"},
+     "summary": "", "reason": "waiting for the analyst to approve a device action",
+     "usage": {"tokens_in": 18400, "tokens_out": 2200}},
     {"child_session_id": "kid2", "agent_name": "PoC Writer", "agent_id": "poc", "state": "done",
      "provider": "claude", "model": "claude-sonnet-5", "task": "draft the PoC", "summary": "wrote it",
      "reason": ""},
@@ -31,9 +32,10 @@ class SubagentUiTests(unittest.TestCase):
             ".replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');",
             "const escAttr = esc;",
             "const when = c => 'when' + c;",
+            # CHAT_RUN_STATE and chatTok, which the renderer reads
+            src[src.index("const CHAT_RUN_STATE"):src.index("\n\nfunction chatSubagentsHtml")],
             _function(src, "chatSubagentsHtml"),
             _function(src, "chatSessionOptionsHtml"),
-            src[src.index("const CHAT_RUN_STATE"):src.index("\n\nfunction chatSubagentsHtml")],
             f"const RUNS = {json.dumps(RUNS)}; const SESSIONS = {json.dumps(SESSIONS)};",
             f"console.log(JSON.stringify({call}));",
         ])
@@ -49,6 +51,13 @@ class SubagentUiTests(unittest.TestCase):
         # Opening a run means opening its own transcript, which is where its Approve card is.
         self.assertIn('data-sub-sid="kid1"', html)
         self.assertIn('data-sub-sid="kid2"', html)
+
+    def test_tokens_are_shown_only_when_the_provider_reported_them(self):
+        html = self._run("chatSubagentsHtml(RUNS, {'tokens_in': 20600, 'tokens_out': 2500})")
+        self.assertIn("20.6K in / 2.5K out", html)
+        self.assertIn("18.4K/2.2K tok", html)          # the run that has counts
+        self.assertEqual(html.count("tok</span>"), 1)  # the one that has none shows nothing
+        self.assertNotIn("in /", self._run("chatSubagentsHtml(RUNS)"))
 
     def test_no_runs_means_no_strip(self):
         self.assertEqual(self._run("chatSubagentsHtml([])"), "")
