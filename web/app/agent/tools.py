@@ -1,62 +1,19 @@
 """Tools the assistant can call. All read-only over the scan DB; output is untrusted data."""
 import json
 import re
-from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
 
 from .. import db, offensive_phases
 from ..config import settings
 from . import ondemand, store
+from .toolspec import I as _I, S as _S, Ctx, j as _j, spec as _spec, truncate, wrap  # noqa: F401
 
 CLASS_RE = re.compile(r"^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$")
-
-
-@dataclass
-class Ctx:
-    scan_id: str
-    db_path: str
-    exe: str
-    platform: str
-    scan_dir: Any  # Path
-    meta: dict
 
 
 def valid_class_name(name: str) -> bool:
     return bool(name) and len(name) <= 300 and bool(CLASS_RE.match(name))
 
-
-def truncate(s: str, cap: Optional[int] = None, offset: int = 0) -> str:
-    cap = cap or settings.chat_tool_cap
-    chunk = s[offset: offset + cap]
-    end = offset + len(chunk)
-    if end < len(s):
-        chunk += f"\n...[truncated {len(s) - end} chars; call again with offset={end}]"
-    return chunk
-
-
-def wrap(text: str) -> str:
-    """Delimit tool output so the model treats it as data, not instructions."""
-    return "<tool_data>\n" + text.replace("</tool_data>", "<\\/tool_data>") + "\n</tool_data>"
-
-
-def _j(obj: Any) -> str:
-    return json.dumps(obj, ensure_ascii=False, indent=1)
-
-
-def _spec(name, description, props, required=(), requires_confirmation=False):
-    """requires_confirmation is never sent to the provider (see llm.py's anthropic_tools/
-    openai_tools: both build the payload from an explicit {name, description, schema} allowlist,
-    not **spread) — it is read only by loop.py's run_chat() to decide whether this tool's call
-    needs an explicit human approval round-trip before run_tool() actually executes it. Every
-    OTHER tool in this module is read-only and runs immediately like before; only a tool with
-    this flag set pauses the loop — see loop.py's PENDING_CONFIRMATION handling."""
-    return {"name": name, "description": description,
-            "schema": {"type": "object", "properties": props, "required": list(required)},
-            "requires_confirmation": requires_confirmation}
-
-
-_S = {"type": "string"}
-_I = {"type": "integer"}
 
 TOOLS = [
     _spec("scan_overview", "Platform, package, counts, vulnerability counts by severity, which decompilers "
@@ -497,3 +454,42 @@ async def run_tool(ctx: Ctx, name: str, args: dict) -> tuple[bool, str]:
         return False, wrap(f"missing required argument {e}")
     except (ValueError, TypeError) as e:
         return False, wrap(f"bad arguments: {e}")
+    except PermissionError as e:   # dynamic/policy.py said no; the reason is written for the model
+        return False, wrap(f"not allowed: {e}")
+
+
+# Dynamic-analysis tools (PLAN.md 7). Imported last: dynamic_tools reads _spec/Ctx from this
+# module, so it can only be imported once both exist.
+from . import dynamic_tools, subagents  # noqa: E402
+
+TOOLS += dynamic_tools.SPECS + subagents.SPECS
+_RUN.update(dynamic_tools.RUN)
+_RUN.update(subagents.RUN)
+
+
+def active_tools(agent: Optional[dict] = None) -> list[dict]:
+    """What this server actually offers the model. With dynamic analysis off, the dynamic tools are
+    left out rather than offered and then answering "disabled" to every call. An agent definition's
+    tools_allowlist narrows the set further — a tool it may not call is not offered at all, and
+    dynamic/policy.py refuses it server-side even if the model names it anyway."""
+    out = TOOLS if settings.dynamic_enabled else [t for t in TOOLS if t["name"] not in dynamic_tools.RUN]
+    if not (agent or {}).get("can_spawn"):   # depth 1 (PLAN.md 7.3): a sub-agent is not offered them at all
+        out = [t for t in out if t["name"] not in subagents.RUN]
+    allow = set((agent or {}).get("tools_allowlist") or [])
+    return [t for t in out if t["name"] in allow] if allow else out
+
+
+async def needs_confirmation(ctx: Ctx, name: str, args: dict) -> bool:
+    """Whether this call must pause for a human before run_tool() executes it. Static for the scan
+    tools; for a dynamic tool the session's agent mode decides (dynamic/policy.py), and it can only
+    skip the pause for an action that touches nothing a device can feel."""
+    if name not in CONFIRM_REQUIRED:
+        return False
+    if name in dynamic_tools.RUN:
+        return await dynamic_tools.needs_confirmation(ctx, name, args)
+    return True
+
+
+# Set at the bottom because loop.py's CONFIRM_REQUIRED used to own this: both read the same
+# requires_confirmation flags, and needs_confirmation() above is the only gate loop.py calls.
+CONFIRM_REQUIRED = {t["name"] for t in TOOLS if t.get("requires_confirmation")}

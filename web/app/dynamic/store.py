@@ -10,7 +10,7 @@ from pathlib import Path
 import aiosqlite
 
 DYNAMIC_DB_NAME = "dynamic.sqlite"
-DYNAMIC_SCHEMA_VERSION = 8
+DYNAMIC_SCHEMA_VERSION = 11
 
 _DDL = """
 CREATE TABLE IF NOT EXISTS dyn_sessions (
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS dyn_sessions (
   started_at INTEGER,
   finished_at INTEGER,
   error TEXT,
+  agent_mode TEXT CHECK (agent_mode IN ('plan', 'ask', 'accept')),
   ci_pipeline_url TEXT,
   ci_commit_sha TEXT,
   ci_triggered_by TEXT
@@ -145,6 +146,48 @@ CREATE TABLE IF NOT EXISTS dyn_network_observations (
   hosts_json TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS dyn_network_observations_rule ON dyn_network_observations(rule_id);
+
+-- Append-only audit log of every dynamic tool call the AI Assistant made (PLAN.md 7.1 floor 8).
+-- One row per decision, written whether the tool ran or not, so a denial is as visible as an action.
+CREATE TABLE IF NOT EXISTS dyn_agent_actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts_ms INTEGER NOT NULL,
+  chat_session_id TEXT NOT NULL,
+  -- The chat session whose shared budget this action spends: the orchestrator's, for a sub-agent's
+  -- own transcript too (PLAN.md 7.3 — the budget is per session, not per agent). NULL on rows
+  -- written before D4c, which is why every read COALESCEs it onto chat_session_id.
+  root_session_id TEXT,
+  session_id TEXT,
+  tool TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  args_hash TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('allow', 'ask', 'deny')),
+  reason TEXT,
+  approver TEXT,
+  agent_id TEXT,
+  provider TEXT,
+  model TEXT
+);
+CREATE INDEX IF NOT EXISTS dyn_agent_actions_chat ON dyn_agent_actions (chat_session_id, id);
+
+-- Probe drafts the assistant wrote (dynamic_propose_probe). A draft never runs: it is stored for a
+-- human to read in the Probe Library and approve into the user catalog, which is what pins its hash.
+CREATE TABLE IF NOT EXISTS dyn_probe_drafts (
+  id TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  chat_session_id TEXT,
+  probe_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  title TEXT NOT NULL,
+  rationale TEXT,
+  manifest_yaml TEXT NOT NULL,
+  script TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'rejected')) DEFAULT 'draft',
+  decided_at INTEGER,
+  decided_by TEXT
+);
 """
 
 
@@ -168,6 +211,25 @@ def dynamic_db_path(scan_dir: Path) -> Path:
     return scan_dir / DYNAMIC_DB_NAME
 
 
+async def migrated_db_path(scan_dir: Path) -> Path | None:
+    """The scan's dynamic.sqlite, migrated to the current schema — or None when it has none yet.
+
+    Read paths (the audit log, probe drafts, the agent mode) must not create a database for a scan
+    that never ran a session, but they also cannot assume the columns of the version they were
+    written against: a scan from an older release keeps its file until something writes to it. This
+    migrates in place only when the file is actually behind, which costs one PRAGMA otherwise.
+    """
+    path = dynamic_db_path(scan_dir)
+    if not path.exists():
+        return None
+    async with aiosqlite.connect(path) as db:
+        async with db.execute("PRAGMA user_version") as cur:
+            version = (await cur.fetchone())[0]
+    if version < DYNAMIC_SCHEMA_VERSION:
+        await ensure_dynamic_store(scan_dir)
+    return path
+
+
 async def ensure_dynamic_store(scan_dir: Path) -> Path:
     """Create dynamic.sqlite in scan_dir if needed and return its path. Idempotent."""
     path = dynamic_db_path(scan_dir)
@@ -188,6 +250,16 @@ async def ensure_dynamic_store(scan_dir: Path) -> Path:
         async with db.execute("PRAGMA table_info(dyn_verdicts)") as cur:
             if "occurrences_json" not in {row[1] for row in await cur.fetchall()}:
                 await db.execute("ALTER TABLE dyn_verdicts ADD COLUMN occurrences_json TEXT")
+        # Version 8 scans have no per-session agent permission mode (D4a).
+        async with db.execute("PRAGMA table_info(dyn_sessions)") as cur:
+            if "agent_mode" not in {row[1] for row in await cur.fetchall()}:
+                await db.execute("ALTER TABLE dyn_sessions ADD COLUMN agent_mode TEXT")
+        # Version 9 scans have no agent definition / provider on the audit rows (D4b).
+        async with db.execute("PRAGMA table_info(dyn_agent_actions)") as cur:
+            have = {row[1] for row in await cur.fetchall()}
+        for column in ("agent_id", "provider", "model", "root_session_id"):
+            if column not in have:
+                await db.execute(f"ALTER TABLE dyn_agent_actions ADD COLUMN {column} TEXT")
         await _allow_refuted(db)
         await db.execute(f"PRAGMA user_version={DYNAMIC_SCHEMA_VERSION}")
         await db.commit()

@@ -690,7 +690,9 @@ class WriteToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(spec["schema"]["required"], ["vuln_id"])
 
     def test_read_only_tools_do_not_require_confirmation(self):
-        confirm_tools = {"propose_finding", "apply_triage"}
+        # The dynamic tools that touch a device or store a draft are gated the same way (D4a).
+        confirm_tools = {"propose_finding", "apply_triage", "dynamic_start_session",
+                         "dynamic_stop_session", "dynamic_propose_probe"}
         for spec in tools.TOOLS:
             if spec["name"] not in confirm_tools:
                 self.assertFalse(spec.get("requires_confirmation"), spec["name"])

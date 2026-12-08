@@ -248,6 +248,21 @@ class SessionCreate(BaseModel):
     confirm_bypass: bool = False
 
 
+class AgentModeIn(BaseModel):
+    """The permission mode the AI Assistant runs in for this session (PLAN.md 7.1). 'bypass' is
+    deliberately not a value: it waits for the security review (PLAN.md 14 #6)."""
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["plan", "ask", "accept"]
+
+
+class DraftDecisionIn(BaseModel):
+    """A human approves a probe draft into the user catalog, or rejects it. Nothing else can."""
+    model_config = ConfigDict(extra="forbid")
+
+    approve: Annotated[bool, Strict()]
+
+
 class ChecklistTick(BaseModel):
     """The tester says they exercised the feature behind one rule. A tick alone never establishes coverage."""
     model_config = ConfigDict(extra="forbid")

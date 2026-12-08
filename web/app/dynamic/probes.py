@@ -39,11 +39,32 @@ def probes_root() -> Path:
     return Path(settings.dynamic_probes_dir)
 
 
+def user_root() -> Path | None:
+    """Where approved probe drafts live (settings.dynamic_probes_user_dir). Probes here are loaded
+    next to the repo's own, with the same shared lib and the same hash pinning; the repo tree is
+    never written to. None when the directory does not exist yet."""
+    path = Path(settings.dynamic_probes_user_dir)
+    return path if path.is_dir() else None
+
+
 def load_catalog(root: Path | None = None, strict: bool = False) -> dict[str, ProbeDef]:
     """Every valid probe under root, keyed by id. Invalid probes are skipped with a warning,
-    or raise when strict (the lint test uses strict)."""
+    or raise when strict (the lint test uses strict). Loading the default root also picks up the
+    user directory's approved drafts."""
+    explicit = root is not None
     root = root or probes_root()
     common = (root / "lib" / "common.js").read_text(encoding="utf-8")
+    out = _load_dir(root, common, strict)
+    extra = None if explicit else user_root()
+    if extra is not None:
+        for probe_id, defn in _load_dir(extra, common, strict).items():
+            if probe_id in out:
+                raise ValueError(f"approved probe {probe_id} shadows a built-in probe")
+            out[probe_id] = defn
+    return out
+
+
+def _load_dir(root: Path, common: str, strict: bool) -> dict[str, ProbeDef]:
     out: dict[str, ProbeDef] = {}
     for path in sorted(root.glob("*/*.yaml")):
         try:

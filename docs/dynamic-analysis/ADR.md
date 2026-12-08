@@ -200,3 +200,146 @@ false positive.
 
 Consequences: `dyn_verdicts` allows `REFUTED` (store schema version 3 rebuilds the table for older scans),
 `verdict_counts` gains a `REFUTED` key, and the report template is version 11.
+
+## ADR-015: The assistant proposes a dynamic session; the analyst's Approve *is* the consent
+
+Status: Accepted (D4a).
+
+Context: PLAN.md 7 says consent is collected in the UI and that no agent tool may accept it on the
+user's behalf. But `dynamic_start_session` has to produce a session, and a session without a
+consent record is refused by `sessions.create_and_start`.
+
+Decision: the tool pauses the loop (`requires_confirmation`), and the confirmation card renders the
+same consent statement the launcher's consent dialog shows, with the device, the probes, the mode
+and the capture flags the assistant chose. The analyst's Approve click is what stamps the consent
+record, with `scope_note` naming the chat and the reason the assistant gave. Declining settles the
+tool call with "nothing was changed". The assistant never sees a path that sets `accepted` itself:
+it cannot send a consent field at all, and the statement version lives in `agent/dynamic_tools.py`.
+
+Consequences: there is one consent gate per session either way, and the audit log records who
+approved it (`approver: user`). The launcher's dialog and the chat card must keep the same wording —
+both are tested (`test_ui_agent_mode.py`, `test_ui_launcher.py`).
+
+## ADR-016: Bypass mode ships as a mode that does not exist
+
+Status: Accepted (D4a).
+
+Context: PLAN.md 7.1 describes four permission modes and 14 #6 holds Bypass back until a security
+review. A mode that exists in the column of a table but is "not implemented" invites being enabled
+by a flag later, quietly.
+
+Decision: `policy.MODES` is `(plan, ask, accept)`. There is no value of `dyn_sessions.agent_mode`,
+no API value, and no UI option that reaches the bypass column; `normalize_mode` folds anything
+unknown down to `ask`, the strictest mode that still lets work happen. Arming a bypass probe is
+denied for every mode, so an assistant in Accept cannot disable a security control even once.
+
+Consequences: the Bypass review in PLAN.md 14 #6 stays a real gate rather than a flag flip, and D4c
+(sub-agents) can be built on the three modes that exist. When Bypass is approved it arrives as a
+new mode plus its own dialog, not as a config switch.
+
+## ADR-017: A probe the assistant writes is text until a human approves it, and never lands in the repo
+
+Status: Accepted (D4a). Refines ADR-006 and ADR-007.
+
+Context: `dynamic_propose_probe` lets the assistant write a probe for a finding no catalog probe
+covers. A probe is Frida code that runs inside the app: it cannot be loadable because a model asked.
+
+Decision: a draft is stored in the scan's `dynamic.sqlite` (`dyn_probe_drafts`), validated against
+`ProbeManifest` at write time, and refused outright when it declares `intrusiveness: bypass` or
+shadows a catalog id. It is not in the catalog, so no session can load it. Approving one — only
+through `POST .../probe-drafts/{id}/decide` — writes it into `DYNAMIC_PROBES_USER_DIR`
+(`~/.malimite/probes` by default), which `load_catalog()` reads alongside the repo's `probes/` and
+pins by the same hash. The repo tree is never written to by the web service.
+
+Consequences: approved probes survive an upgrade of the repo, a draft can be read and diffed before
+it ever runs, and the hash pinning of ADR-011 holds for assistant-written probes without a second
+mechanism. A user probe may not take a built-in's id: `load_catalog` raises rather than shadow one.
+
+
+---
+
+## ADR-018: An agent definition may only narrow the assistant, and the server is where that happens
+
+Status: Accepted (D4b).
+
+Context: PLAN.md 7.2 lets a user write agent definitions: a role prompt, a tool allowlist, a
+permission cap, a budget and a provider. A definition is user data in a JSON file, and a role prompt
+is text handed to a model — neither can be trusted to hold a boundary.
+
+Decision: a definition is applied in exactly two places, both server-side. `active_tools(agent)`
+offers the model only its allowlist, and `policy.decide()` takes the definition's `permission_cap`,
+`tools_allowlist` and budget alongside the session's own mode: the effective mode is
+`min(session_mode, permission_cap)` over `plan < ask < accept`, the allowlist can only remove a
+tool, and the budget is `min(server limit, definition)`. Nothing in a definition can raise any of
+them, `can_spawn` is forced to false until D4c, and the role prompt goes into the system prompt
+under a header that says it cannot widen what the assistant may do. The safety floor (PLAN.md 7.1)
+is untouched by all of it.
+
+Consequences: a hand-edited `agents.json` is as safe as one written through the API, and an agent
+built for reading can be handed to someone without the session's mode having to change. The cost is
+that a definition cannot express "more than the session allows" at all — raising a cap is the
+analyst's action on the session, which is where it belongs.
+
+---
+
+## ADR-019: A provider falls back only before a round has produced anything
+
+Status: Accepted (D4b).
+
+Context: PLAN.md 7.4 asks for `fallback[{provider, model}]` per agent. The loop streams tokens to
+the browser as they arrive, so a provider can fail after the user has already read half an answer.
+
+Decision: `resolve_agent_llm()` resolves the whole chain up front (dropping entries that are not
+configured, have no tool calling, or fall outside `data_policy`), and `_loop` moves to the next
+entry only when the current one raised before that round emitted any text or tool call. A failure
+after output is an error, not a switch, and a switch emits a `fallback` event the UI shows: the
+answer below it came from a different vendor than the picker names.
+
+Consequences: no duplicated or spliced answers, and `tool_use: none` or a remote vendor under
+`local_only` is refused at resolve time rather than failing mid-conversation. A provider that dies
+mid-answer still needs the user to retry — deliberately, since the alternative is a model
+continuing someone else's half-written text.
+
+## ADR-020: A sub-agent is a chat session, and the orchestrator waits for it inside its own tool call
+
+Status: Accepted (D4c).
+
+Context: PLAN.md 7.3/7.5 asks for sub-agents that can park for a human's approval, and sketched a
+wake-up: `await_agents` returns as soon as anything parks, the orchestrator ends its turn, and a
+child's `finally_` hook writes its result into the parent's history and restarts the parent if it is
+idle. PLAN.md itself calls that the hardest part of D4 — it races a finishing child against a parent
+that may be mid-turn, parked, or gone.
+
+Decision: a spawn creates a real chat session (`ChatSessions.parent_id`) with its own run in
+`runs.py`, and the only shared state is an `AgentRuns` row. `await_agents` polls that row inside the
+parent's own tool call: a generation already outlives its HTTP request and the loop pings while a
+tool is slow, so blocking there costs nothing. There is no wake-up path and no cross-run message
+passing. A parked child is reported as `parked` and the orchestrator says so instead of waiting; the
+analyst approves it in that child's own transcript (its own `/confirm-tool`), and the route's hook
+closes the row out, so the next `await_agents` — or the Sub-agents strip in the UI — sees the result.
+A child that finished while nobody was awaiting is not lost: the row holds the summary.
+
+Consequences: no races, no new primitive in the loop, and the "unified approval queue" is just the
+session list with the children listed under their parent. The cost is that collecting a result the
+orchestrator did not wait for needs one more turn (the analyst says "lanjutkan", or the orchestrator
+awaits again), and a parent that is stopped mid-await stops its children with it.
+
+## ADR-021: The definition a sub-agent runs under is narrowed and pinned at spawn time
+
+Status: Accepted (D4c).
+
+Context: a child's own definition is editable at any moment, and the analyst can also type into a
+child's transcript or approve a card there hours later. Re-resolving the definition on each of those
+turns would mean an edit — or just a wider `permission_cap` on the child's own definition — silently
+widening a run that is already in flight.
+
+Decision: `agents.narrow_for_child(parent, child)` computes the effective definition once (stricter
+cap, intersected tool allowlist, smaller budget, stickier data policy, `can_spawn` cleared) and the
+JSON is stored on the run row. Every later turn of that transcript — a resume after approval, a
+message the analyst types — reads that snapshot instead of the definition file, and
+`dyn_agent_actions.root_session_id` makes the whole family spend one budget. Depth stays 1 because
+the snapshot has `can_spawn: false`, which also means the spawn tools are never offered to a child.
+
+Consequences: a run is reproducible from its row (definition snapshot plus `role_hash`), editing or
+deleting a definition cannot change a running child, and the only way to widen a child is to spawn a
+new one from a wider parent — which the parent's own cap still bounds.

@@ -14,10 +14,11 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
 from . import finalize as finalize_mod
-from . import agent_hub, agents, evidence, flows, overrides, probes, qr, ratelimit, runners, sessions
-from .models import (AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut, DynamicStatus, EvidenceIn,
-                     FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate, VerdictOverrideIn,
-                     validate_rule_id)
+from . import (agent_hub, agents, drafts, evidence, flows, overrides, policy, probes, qr, ratelimit,
+               runners, sessions)
+from .models import (AgentModeIn, AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut,
+                     DraftDecisionIn, DynamicStatus, EvidenceIn, FridaPromptIn, ProbeOut, RunnerTokenIn,
+                     RunnerTokenOut, SessionCreate, VerdictOverrideIn, validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -340,6 +341,63 @@ async def stream_session(scan_id: str, session_id: str,
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ── AI Assistant on this scan's sessions (D4a) ─────────────────────────────────
+
+@scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/agent/mode")
+async def set_agent_mode(scan_id: str, session_id: str, body: AgentModeIn) -> dict[str, Any]:
+    """Raise or lower the mode the assistant's dynamic tools run in for this session. Enforced by
+    policy.decide() on the server; the chat cannot change it."""
+    scan_dir = await _session_dir(scan_id, session_id)
+    if not await policy.set_mode(scan_dir, session_id, body.mode):
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"session_id": session_id, "agent_mode": body.mode}
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/agent/actions")
+async def agent_actions(scan_id: str, chat_session_id: str | None = Query(None, max_length=80),
+                        limit: int = Query(200, ge=1, le=500)) -> dict[str, Any]:
+    """The append-only audit log: every dynamic tool call the assistant made for this scan, with the
+    mode it ran under, the decision and who approved it (PLAN.md 7.1 floor 8)."""
+    _gate()
+    scan_dir = settings.scan_dir / scan_id
+    mode, session_id = await policy.session_mode(scan_dir)
+    # The budget is per chat session; without one named, report what the whole scan has spent so a
+    # reviewer looking at the card is not told "0 of 30" while the log below shows actions.
+    used, minutes = await policy.spent(scan_dir, chat_session_id)
+    return {"mode": mode, "mode_from_session": session_id,
+            "scope": "chat" if chat_session_id else "scan",
+            "budget": {"actions_used": used, "max_actions": settings.dynamic_agent_max_actions,
+                       "minutes_used": round(minutes, 1), "max_minutes": settings.dynamic_agent_max_minutes},
+            "actions": await policy.actions(scan_dir, chat_session_id, limit)}
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/probe-drafts")
+async def list_probe_drafts(scan_id: str, status: str | None = Query(None, max_length=16)) -> list[dict[str, Any]]:
+    _gate()
+    return await drafts.listing(settings.scan_dir / scan_id, status)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/probe-drafts/{draft_id}")
+async def get_probe_draft(scan_id: str, draft_id: str) -> dict[str, Any]:
+    _gate()
+    row = await drafts.get(settings.scan_dir / scan_id, draft_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="draft not found")
+    return row
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/probe-drafts/{draft_id}/decide")
+async def decide_probe_draft(scan_id: str, draft_id: str, body: DraftDecisionIn) -> dict[str, Any]:
+    """Approve a draft into the user probe catalog (where it becomes hash-pinned and loadable), or
+    reject it. This is the only path from a drafted probe to one a session can run."""
+    _gate()
+    try:
+        return await drafts.decide(settings.scan_dir / scan_id, draft_id, approve=body.approve,
+                                   actor=request_actor())
+    except drafts.DraftError as exc:
+        raise HTTPException(status_code=404 if "not found" in str(exc) else 409, detail=str(exc)) from None
 
 
 # ── traffic (D2) ───────────────────────────────────────────────────────────────

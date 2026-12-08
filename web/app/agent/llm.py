@@ -13,6 +13,7 @@ import json
 import logging
 import random
 import time
+import urllib.parse
 from dataclasses import dataclass
 from typing import AsyncIterator, Optional
 
@@ -37,6 +38,33 @@ _KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "deepseek
 # query "does this exact model support vision" without a provider-specific models API call, so a
 # non-vision model's own error response is left to surface instead of guessing per-model.
 VISION_CAPABLE_PROVIDERS = frozenset({"claude", "claude-oauth", "openai", "ollama", "bedrock", "glm"})
+
+# Per-provider capability metadata (PLAN.md 7.4). `tool_use` is what an agent needs to exist at all:
+#   yes          - tool calling is documented and exercised by this code base
+#   experimental - the provider accepts a tools payload but the behavior is unverified here (ollama
+#                  depends on the pulled model, glm is untested, and a custom endpoint is whatever
+#                  the user pointed it at) — the agent editor warns, the call is still allowed
+#   none         - tool calling is not available; an agent may not run on it
+# Vision is the wire-format capability already tracked by VISION_CAPABLE_PROVIDERS, surfaced here too
+# so one GET /config/providers answers both questions.
+_TOOL_USE = {"claude": "yes", "claude-oauth": "yes", "openai": "yes", "deepseek": "yes",
+             "bedrock": "yes", "ollama": "experimental", "glm": "experimental"}
+# Providers that keep the conversation on this machine (agents.data_policy = local_only): ollama, and
+# a custom endpoint whose base_url is a loopback host.
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def caps(provider: str) -> dict:
+    """Capability metadata for one provider id, built-in or custom."""
+    p = (provider or "").strip().lower()
+    if p in PROVIDERS:
+        return {"tool_use": _TOOL_USE.get(p, "experimental"), "vision": p in VISION_CAPABLE_PROVIDERS,
+                "local": p == "ollama", "custom": False}
+    c = llm_config.get_custom(p)
+    if c is None:
+        return {"tool_use": "none", "vision": False, "local": False, "custom": False}
+    host = urllib.parse.urlsplit(c.get("base_url", "")).hostname or ""
+    return {"tool_use": "experimental", "vision": True, "local": host in _LOOPBACK, "custom": True}
 TRUNCATED = frozenset({"length", "max_tokens"})  # stop reasons meaning "cut off by the output limit" (openai-compat / anthropic)
 
 # Transient HTTP statuses worth retrying — same set pi-ai's provider-retry layer uses
@@ -170,6 +198,40 @@ def resolve_llm(scan_provider: str, scan_model: str,
             "ollama": env.get("OLLAMA_BASE_URL", "http://localhost:11434"),
             "glm": env.get("GLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")}[p]
     return LlmCfg(p, m, key, base.rstrip("/"), options=llm_config.ollama_options() if p == "ollama" else None)
+
+
+def resolve_agent_llm(agent: dict, scan_provider: str, scan_model: str, session: str = "") -> list[LlmCfg]:
+    """Every config one agent's turn may run on, primary first then its fallback[] entries.
+
+    Reuses resolve_llm() for the precedence (request override -> scan -> Config default -> settings),
+    so an agent that names no provider is exactly "Scan default". An entry that cannot be resolved at
+    all (not configured, no tool calling, or outside data_policy) is dropped; dropping ALL of them
+    raises, with the primary's own reason — a chat must not silently run on nobody's model.
+    """
+    wanted = [{"provider": agent.get("provider") or "", "model": agent.get("model") or ""}]
+    wanted += list(agent.get("fallback") or [])
+    local_only = (agent.get("data_policy") or "redacted_only") == "local_only"
+    out: list[LlmCfg] = []
+    first_error: Optional[LlmError] = None
+    for entry in wanted:
+        try:
+            cfg = resolve_llm(scan_provider, scan_model, entry.get("provider") or None,
+                              entry.get("model") or None, session=session)
+            c = caps(cfg.provider)
+            if c["tool_use"] == "none":
+                raise LlmError(f"Provider '{cfg.provider}' does not support tool calling, which this "
+                               f"agent needs.")
+            if local_only and not c["local"]:
+                raise LlmError(f"Agent '{agent.get('name') or agent.get('id')}' is local_only, so it "
+                               f"cannot run on '{cfg.provider}'. Pick Ollama or a local endpoint.")
+        except LlmError as e:
+            first_error = first_error or e
+            continue
+        if not any(x.provider == cfg.provider and x.model == cfg.model for x in out):
+            out.append(cfg)
+    if not out:
+        raise first_error or LlmError("No LLM provider configured for this agent.")
+    return out
 
 
 # ── message translation ───────────────────────────────────────────────────────

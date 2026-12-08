@@ -91,6 +91,28 @@ class Settings(BaseSettings):
     # The Malimite Agent APK offered for download at /agent/download (Pair a device and the phone's pairing page).
     # Empty: no download is offered. The file name is shown as is, so name it with its version.
     dynamic_agent_apk: str = ""
+    # AI Assistant on dynamic analysis (PLAN.md 7.1, D4a). The budget is per chat session and counts only
+    # tool calls that actually touched the device (tier != read); spending it drops the assistant back to
+    # reading and proposing. Probe drafts the assistant writes are approved into this directory, never into
+    # the repo's own probes/ tree, and are loaded alongside it (hash-pinned the same way).
+    dynamic_agent_max_actions: int = 30
+    dynamic_agent_max_minutes: float = 60.0
+    dynamic_probes_user_dir: str = str(Path.home() / ".malimite" / "probes")
+
+    # Agent definitions the user creates in the Config tab (PLAN.md 7.2, D4b): same file pattern as
+    # llm_config_path (0600, atomic write). Built-in definitions live in code and are never written here.
+    agents_config_path: str = str(Path.home() / ".malimite" / "agents.json")
+
+    # Sub-agents (PLAN.md 7.3, D4c). Depth is fixed at 1: only an agent with can_spawn may spawn, and a
+    # sub-agent never can. The action/time budget above is shared by every agent of one chat session, so
+    # these only cap how many child runs may exist, not what they are allowed to do.
+    agent_max_subagents: int = 10       # spawns per parent chat session
+    agent_max_concurrent: int = 3       # child runs of one parent running at the same time
+    agent_await_timeout: float = 900.0  # seconds await_agents may block before reporting still-running children
+    agent_summary_chars: int = 4000     # of a child's final answer handed back to the orchestrator
+    # Concurrent in-flight LLM calls per provider, across every agent (PLAN.md 7.4). claude-oauth gets 1:
+    # the subscription burst limit is tighter than the API's.
+    llm_provider_concurrency: int = 2
 
     # AI Assistant (chat agent)
     chat_max_turns: int = 20

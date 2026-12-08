@@ -1037,6 +1037,12 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-input:has(textarea:placeholder-shown) #chat-send{opacity:.45}
 .chat-note{margin-top:.5rem;font-size:.7rem;color:var(--muted)}
 .chat-attachments{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
+.chat-subagents{margin-top:.5rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.8rem}
+.chat-sub-title{font-weight:600;margin-bottom:.3rem}
+.ag-check{display:flex;gap:.5rem;align-items:flex-start;font-size:.8rem;color:var(--muted)}
+.ag-check input{margin-top:.15rem}
+.chat-sub-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.15rem 0}
+.chat-sub-task{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28rem}
 .chat-attach-chip{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .55rem;border:1px solid var(--border);border-radius:999px;font-size:.75rem;background:var(--surface)}
 .chat-attach-chip img.chat-attach-thumb{width:18px;height:18px;object-fit:cover;border-radius:3px}
 .chat-attach-chip button{border:none;background:none;cursor:pointer;color:var(--muted);font-size:.95rem;line-height:1;padding:0 0 0 .1rem}
@@ -1674,7 +1680,21 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-probe-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .dyn-probe-id{font-size:.76rem}
 .dyn-probe-rules{font-size:.78rem;color:var(--accent-h)}
+/* AI Assistant on dynamic analysis (D4a): the mode row, the safety floor and probe drafts. */
+.dyn-agent-head{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.5rem}
+.dyn-agent-head label{display:flex;align-items:center;gap:.4rem;font-size:.85rem}
+.dyn-agent-head select{height:30px;border:1px solid var(--border);border-radius:8px;background:var(--card);font:inherit;font-size:.82rem;padding:0 .5rem}
+.dyn-floor summary{cursor:pointer;font-size:.85rem;color:var(--muted)}
+.dyn-floor ol{margin:.4rem 0 0;padding-left:1.3rem;font-size:.82rem;color:var(--muted)}
+.dyn-floor li{margin:.15rem 0}
+.dyn-draft{border:1px solid var(--border);border-radius:10px;padding:.6rem .7rem;margin-bottom:.5rem}
+.dyn-draft-head{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.dyn-draft-src pre{margin:.5rem 0 0;max-height:320px;overflow:auto}
+/* The refusal reason is a sentence, not a value: let it wrap instead of widening the table. */
+#dyn-agent-card .dyn-table td:last-child{white-space:normal;max-width:30rem;min-width:12rem}
 .dyn-table-wrap{overflow-x:auto}
+#agents-table td:first-child{white-space:normal;min-width:15rem}
+#agents-table td:last-child{text-align:right}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
 .dyn-console-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem}
@@ -3807,8 +3827,173 @@ function renderConfigPage(data) {
         <button type="button" class="btn btn-primary" onclick="openCustomProvider()">${ico('plus')} Add LLM Provider</button>
       </div>
       <div class="cfgp-grid">${cards}</div>
+      ${renderAgentsSection()}
     </div>`;
 }
+
+/* ── AI agent definitions (PLAN.md 7.2, D4b) ──────────────────────────────────
+   A definition narrows the assistant: its role prompt, which tools it may call at all, how far the
+   session's permission mode may go for it, its own budget, and which provider (plus fallbacks) its
+   turns run on. It can never widen anything — the server applies the same cap and allowlist to every
+   call (dynamic/policy.py), so nothing here is a security boundary the browser owns. */
+let _agentsCache = null;      // last GET /agents
+let _agentOpenForm = null;    // id being edited, or '__new__'
+
+async function fetchAgents() {
+  try { _agentsCache = await api('/agents'); } catch (_) { _agentsCache = null; }
+  return _agentsCache;
+}
+
+function agentCapsOf(provider) {
+  return (_configCache?.providers || []).find(p => p.provider === provider)?.caps || null;
+}
+
+function agentToolWarning(provider) {
+  const c = provider ? agentCapsOf(provider) : null;
+  if (!c || c.tool_use !== 'experimental') return '';
+  return `<div class="cfgp-note warn">Tool calling on ${esc(providerLabel(provider))} is experimental: the endpoint accepts `
+       + `tool definitions, but this build has not verified that its models honor them. Give this agent a fallback provider.</div>`;
+}
+
+function renderAgentsSection() {
+  const d = _agentsCache;
+  if (!d) return '';
+  const rows = d.agents.map(a => {
+    const where = a.provider ? `${esc(providerLabel(a.provider))}${a.model ? ' \u00b7 ' + esc(a.model) : ''}` : 'Scan default';
+    const fb = (a.fallback || []).map(f => esc(providerLabel(f.provider))).join(', ');
+    const caps = a.provider ? agentCapsOf(a.provider) : null;
+    return `<tr>
+      <td><strong>${esc(a.name)}</strong>${a.builtin ? ' <span class="badge badge-info">built-in</span>' : ''}
+          <div class="muted small">${esc(a.description || a.id)}</div></td>
+      <td>${where}${caps && caps.tool_use === 'experimental' ? ' <span class="badge badge-medium">experimental tools</span>' : ''}
+          ${fb ? `<div class="muted small">fallback: ${fb}</div>` : ''}</td>
+      <td>${esc(a.permission_cap)}</td>
+      <td>${(a.tools_allowlist || []).length ? esc(a.tools_allowlist.length + ' tools') : 'all tools'}
+          ${a.data_policy === 'local_only' ? '<div class="muted small">local only</div>' : ''}
+          ${a.can_spawn ? '<div class="muted small">may delegate</div>' : ''}</td>
+      <td>
+        ${a.builtin ? '' : `<button class="btn btn-ghost btn-sm" onclick="editAgent('${escAttr(a.id)}')">Edit</button>`}
+        <button class="btn btn-ghost btn-sm" onclick="copyAgent('${escAttr(a.id)}')">Copy</button>
+        ${a.builtin ? '' : `<button class="btn btn-ghost btn-sm" onclick="deleteAgent('${escAttr(a.id)}')">Delete</button>`}
+      </td></tr>`;
+  }).join('');
+  return `
+    <div class="cfgp-head" id="agents-head">
+      <div>
+        <h2>AI Agents</h2>
+        <p>Role, tools, permission cap and provider for the AI Assistant. The server enforces the cap and the tool list; a role prompt cannot loosen either.</p>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="newAgent()">${ico('plus')} Add agent</button>
+    </div>
+    <div class="card">
+      <div class="dyn-table-wrap"><table class="dyn-table" id="agents-table">
+      <thead><tr><th>Agent</th><th>Provider</th><th>Permission cap</th><th>Scope</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    </div>
+    ${_agentOpenForm ? renderAgentForm() : ''}`;
+}
+
+function renderAgentForm() {
+  const d = _agentsCache;
+  const creating = _agentOpenForm === '__new__' || !d.agents.some(a => a.id === _agentOpenForm && !a.builtin);
+  const a = (creating ? _agentDraft : d.agents.find(x => x.id === _agentOpenForm)) || {};
+  const sel = (v, x) => v === x ? ' selected' : '';
+  const allow = new Set(a.tools_allowlist || []);
+  return `
+    <div class="card" id="agent-form">
+      <h3>${creating ? 'New agent' : 'Edit ' + esc(a.name || a.id)}</h3>
+      <div class="cfgp-form">
+        <div class="cfgp-row2">
+          <label>Id<input class="ctl" id="ag-id" value="${escAttr(a.id || '')}" ${creating ? '' : 'disabled'} placeholder="traffic-analyst"></label>
+          <label>Name<input class="ctl" id="ag-name" value="${escAttr(a.name || '')}" placeholder="Traffic Analyst"></label>
+        </div>
+        <label>Description<input class="ctl" id="ag-desc" value="${escAttr(a.description || '')}" placeholder="What this agent is for"></label>
+        <div class="cfgp-row2">
+          <label>Provider<select class="ctl" id="ag-provider" onchange="agentProviderChanged()">${providerDropdownOptionsHtml(_configCache, a.provider || '', 'Scan default')}</select></label>
+          <label>Model<input class="ctl" id="ag-model" value="${escAttr(a.model || '')}" placeholder="provider default"></label>
+        </div>
+        <div id="ag-caps">${agentToolWarning(a.provider || '')}</div>
+        <div class="cfgp-row2">
+          <label>Fallback provider<select class="ctl" id="ag-fb-provider">${providerDropdownOptionsHtml(_configCache, (a.fallback || [])[0]?.provider || '', 'None')}</select></label>
+          <label>Fallback model<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}" placeholder="optional"></label>
+        </div>
+        <div class="cfgp-row2">
+          <label>Permission cap<select class="ctl" id="ag-cap">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c)}</option>`).join('')}</select></label>
+          <label>Data policy<select class="ctl" id="ag-policy">${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
+        </div>
+        <div class="cfgp-row2">
+          <label>Max device actions<input class="ctl" id="ag-actions" type="number" min="1" value="${escAttr((a.budget || {}).max_actions || '')}" placeholder="server limit"></label>
+          <label>Max tool rounds<input class="ctl" id="ag-turns" type="number" min="1" value="${escAttr((a.budget || {}).max_turns || '')}" placeholder="server limit"></label>
+        </div>
+        <label>Role prompt (appended to the system prompt, max 4 KB)
+          <textarea class="ctl" id="ag-role" rows="4" style="height:auto;padding:.5rem .75rem" placeholder="Focus on network traffic; report pinning gaps.">${esc(a.role_prompt || '')}</textarea></label>
+        <label class="ag-check"><input type="checkbox" id="ag-spawn" ${a.can_spawn ? 'checked' : ''}>
+          May delegate to sub-agents (spawn_agent / await_agents). A sub-agent it starts can never delegate
+          further, and never gets more than this agent has.</label>
+        <label>Tools this agent may call (none selected = every tool)
+          <select class="ctl" id="ag-tools" multiple size="8" style="height:auto">${(d.tools || []).map(t => `<option value="${escAttr(t)}"${allow.has(t) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <div id="ag-note" class="cfgp-note"></div>
+        <div class="cfgp-actions">
+          <button class="btn btn-primary" onclick="saveAgent()">Save</button>
+          <button class="btn btn-ghost" onclick="closeAgentForm()">Cancel</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+let _agentDraft = {};
+
+function rerenderConfig() { if (_configCache) render(renderConfigPage(_configCache)); }
+
+window.newAgent = function() { _agentDraft = {permission_cap: 'ask', data_policy: 'redacted_only'}; _agentOpenForm = '__new__'; rerenderConfig(); document.getElementById('agent-form')?.scrollIntoView({block: 'nearest'}); };
+window.editAgent = function(id) { _agentOpenForm = id; rerenderConfig(); document.getElementById('agent-form')?.scrollIntoView({block: 'nearest'}); };
+window.closeAgentForm = function() { _agentOpenForm = null; _agentDraft = {}; rerenderConfig(); };
+window.copyAgent = function(id) {
+  const a = (_agentsCache?.agents || []).find(x => x.id === id);
+  if (!a) return;
+  _agentDraft = {...a, id: (a.id + '-copy').slice(0, 32), name: a.name + ' (copy)', builtin: false};
+  _agentOpenForm = '__new__';
+  rerenderConfig();
+};
+window.agentProviderChanged = function() {
+  const box = document.getElementById('ag-caps');
+  if (box) box.innerHTML = agentToolWarning(document.getElementById('ag-provider')?.value || '');
+};
+window.saveAgent = async function() {
+  const note = document.getElementById('ag-note');
+  const val = i => (document.getElementById(i)?.value || '').trim();
+  const num = i => { const v = val(i); return v ? Number(v) : undefined; };
+  const id = val('ag-id');
+  const budget = {};
+  if (num('ag-actions')) budget.max_actions = num('ag-actions');
+  if (num('ag-turns')) budget.max_turns = num('ag-turns');
+  const fbp = val('ag-fb-provider');
+  const body = {
+    name: val('ag-name'), description: val('ag-desc'), role_prompt: document.getElementById('ag-role')?.value || '',
+    tools_allowlist: [...(document.getElementById('ag-tools')?.selectedOptions || [])].map(o => o.value),
+    provider: val('ag-provider'), model: val('ag-model'),
+    fallback: fbp ? [{provider: fbp, model: val('ag-fb-model')}] : [],
+    permission_cap: val('ag-cap'), budget, data_policy: val('ag-policy'),
+    can_spawn: !!document.getElementById('ag-spawn')?.checked,
+  };
+  if (!id || !body.name) { if (note) { note.textContent = 'Id and name are required.'; note.className = 'cfgp-note err'; } return; }
+  try {
+    await api(`/agents/${encodeURIComponent(id)}`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                                                     body: JSON.stringify(body)});
+    _agentOpenForm = null; _agentDraft = {};
+    await fetchAgents();
+    rerenderConfig();
+  } catch (e) {
+    if (note) { note.textContent = e.message || String(e); note.className = 'cfgp-note err'; }
+  }
+};
+window.deleteAgent = async function(id) {
+  if (!confirm(`Delete the agent definition "${id}"? Chats that still name it fall back to the Orchestrator.`)) return;
+  try { await api(`/agents/${encodeURIComponent(id)}`, {method: 'DELETE'}); } catch (e) { alert(e.message); return; }
+  if (_agentOpenForm === id) _agentOpenForm = null;
+  await fetchAgents();
+  rerenderConfig();
+};
 
 window.toggleConfigForm = function(provider, open) {
   _configOpenForm = open ? provider : null;
@@ -4349,6 +4534,8 @@ route('config', async function() {
   try { data = await fetchConfigProviders(); }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
   _configOpenForm = null;
+  _agentOpenForm = null;
+  await fetchAgents();
   render(renderConfigPage(data));
   refreshOauthStatusCfg();
 });
@@ -4874,6 +5061,7 @@ async function tabDynamic(el, id, detail, nav = {}) {
     Object.assign(dynView, {sid: sessions[0].session_id, events: [], seen: new Set(), lastSeq: -1, wasLive: false, focusOff: false});
   }
   el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents, hist, launch);
+  dynAgentLoad(id);   // its own fetches; the rest of the tab does not wait for them
   if (launch) {
     const o = pre?.options || {};
     for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-reinstall', o.reinstall]]) {
@@ -5082,7 +5270,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
       </div>
       </div>`;
   // Without sessions the launcher is the tab's home, so the scan's Verdicts card (overrides) stays reachable below it.
-  if (launch) return `<div class="dyn-stack" id="dyn-stack">${launcher}${sessions.length ? '' : dynVerdictsCard(id, hist)}</div>`;
+  if (launch) return `<div class="dyn-stack" id="dyn-stack">${launcher}${sessions.length ? '' : dynVerdictsCard(id, hist) + dynAgentCard(id)}</div>`;
   // The results view (mockup screen 4). A session that never observed the app has no console: its card says why.
   const cur = sessions.find(s => s.session_id === dynView.sid);
   return `
@@ -5090,8 +5278,142 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
       ${dynResultsHtml(id, sessions)}
       ${cur && !dynNeverRan(cur) ? dynConsoleShell(id) : ''}
       ${dynVerdictsCard(id, hist)}
+      ${dynAgentCard(id)}
     </div>`;
 }
+
+/* ── AI Assistant on this scan's dynamic analysis (D4a) ──────────────────────────────────────
+   The assistant's dynamic tools are gated on the server (web/app/dynamic/policy.py). This card
+   shows what is in force: the permission mode of the newest session, what is left of the shared
+   budget, the append-only audit log, and the probe drafts the assistant wrote — which never run
+   until someone approves one here. */
+const DYN_AGENT_MODES = [
+  ['plan', 'Plan', 'Read and propose only. Every device action is refused; the assistant describes what it would run.'],
+  ['ask', 'Ask', 'Each device action pauses for your Approve in the chat. The default.'],
+  ['accept', 'Accept edits', 'A probe draft is stored without asking. Starting or stopping a session still pauses.'],
+];
+const DYN_AGENT_FLOOR = [
+  'Only you can accept a session\u2019s consent, in the launcher or on the chat\u2019s Approve card.',
+  'The device must be connected through a runner or a paired agent, and the scope is locked to this scan\u2019s package.',
+  'Stop agent and Stop & detach always cut in, whatever the mode.',
+  'A bypass probe (one that disables a security control) is armed by you in the launcher, never by the assistant.',
+  'Event and flow data reaching the model stays redacted.',
+  'No free shell or JavaScript: only probes from the hash-pinned catalog.',
+  'A per-chat budget of device actions and minutes; spending it drops the assistant back to reading.',
+  'Every call is appended to the audit log below \u2014 refusals included.',
+];
+
+function dynAgentCard(id) {
+  return `
+      <div class="card" id="dyn-agent-card">
+        <h3>AI Assistant</h3>
+        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">What the assistant may do with this scan\u2019s dynamic analysis, and what it has done. The mode is enforced on the server, so nothing said in the chat can widen it.</p>
+        <div id="dyn-agent-body"><div class="loading"><div class="spinner"></div></div></div>
+      </div>`;
+}
+
+async function dynAgentLoad(id) {
+  const box = document.getElementById('dyn-agent-body');
+  if (!box) return;
+  const [log, drafts] = await Promise.all([
+    api(`/scans/${id}/dynamic/agent/actions`).catch(e => ({error: e.message})),
+    api(`/scans/${id}/dynamic/probe-drafts`).catch(() => [])]);
+  if (!document.getElementById('dyn-agent-body') || dynView.scanId !== id) return;
+  if (log.error) { box.innerHTML = `<div class="alert alert-error">${esc(log.error)}</div>`; return; }
+  const b = log.budget || {};
+  box.innerHTML = `
+    <div class="dyn-agent-head">
+      <label>Mode
+        <select id="dyn-agent-mode" data-scan="${escAttr(id)}" data-sid="${escAttr(log.mode_from_session || '')}" ${log.mode_from_session ? '' : 'disabled'}>
+          ${DYN_AGENT_MODES.map(([k, label]) => `<option value="${k}" ${k === log.mode ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+        </select>
+      </label>
+      <span class="muted" style="font-size:.82rem">${log.mode_from_session
+        ? `In force for session ${esc(dynSessNo(log.mode_from_session) ? '#' + dynSessNo(log.mode_from_session) : log.mode_from_session)} and for the chat.`
+        : 'The default until this scan has a session to set it on.'}</span>
+      <span class="nav-spacer"></span>
+      <span class="muted" style="font-size:.82rem">Budget ${log.scope === 'chat' ? 'for this chat' : 'across this scan'}: ${esc(String(b.actions_used ?? 0))}/${esc(String(b.max_actions ?? 0))} device actions, ${esc(String(b.minutes_used ?? 0))}/${esc(String(b.max_minutes ?? 0))} min <span title="A chat that spends its own budget drops back to reading and proposing until you continue it.">\u24d8</span></span>
+    </div>
+    <div id="dyn-agent-msg"></div>
+    <details class="dyn-floor"><summary>Safety floor (applies in every mode)</summary>
+      <ol>${DYN_AGENT_FLOOR.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>
+    ${dynDraftsHtml(id, drafts)}
+    <h4 style="margin:1rem 0 .35rem;font-size:.9rem">Audit log</h4>
+    ${(log.actions || []).length ? `<div class="dyn-table-wrap"><table class="dyn-table">
+      <thead><tr><th>When</th><th>Tool</th><th>Tier</th><th>Mode</th><th>Decision</th><th>Approved by</th><th>Reason</th></tr></thead>
+      <tbody>${log.actions.map(a => `<tr>
+        <td>${esc(new Date(a.ts_ms).toLocaleString())}</td>
+        <td class="mono">${esc(a.tool)}</td><td>${esc(a.tier)}</td><td>${esc(a.mode)}</td>
+        <td><span class="badge ${a.decision === 'deny' ? 'badge-high' : a.decision === 'ask' ? 'badge-medium' : 'badge-done'}">${esc(a.decision)}</span></td>
+        <td>${esc(a.approver || '\u2014')}</td><td class="muted">${esc(a.reason || '')}</td></tr>`).join('')}</tbody></table></div>`
+      : '<p class="muted" style="font-size:.85rem;margin:0">The assistant has not called a dynamic tool for this scan yet.</p>'}`;
+}
+
+function dynDraftsHtml(id, drafts) {
+  const open = (drafts || []).filter(d => d.status === 'draft');
+  const decided = (drafts || []).filter(d => d.status !== 'draft');
+  if (!drafts || !drafts.length) return '';
+  return `
+    <h4 style="margin:1rem 0 .35rem;font-size:.9rem">Probe drafts</h4>
+    <p class="muted" style="margin:0 0 .5rem;font-size:.85rem">A draft is text: it cannot run until you approve it, which copies it into your own probe directory and pins it by hash. Read the script before approving \u2014 it runs inside the app under Frida.</p>
+    ${open.concat(decided).map(d => `
+      <div class="dyn-draft" data-draft="${escAttr(d.id)}">
+        <div class="dyn-draft-head">
+          <strong>${esc(d.title)}</strong> <span class="mono muted">${esc(d.probe_id)}</span>
+          <span class="badge ${d.status === 'approved' ? 'badge-done' : d.status === 'rejected' ? 'badge-high' : 'badge-medium'}">${esc(d.status)}</span>
+          <span class="nav-spacer"></span>
+          <button type="button" class="btn btn-ghost btn-sm dyn-draft-view" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}">View source</button>
+          ${d.status === 'draft' ? `
+          <button type="button" class="btn btn-outline btn-sm dyn-draft-act" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}" data-approve="0">Reject</button>
+          <button type="button" class="btn btn-primary btn-sm dyn-draft-act" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}" data-approve="1">Approve</button>` : ''}
+        </div>
+        ${d.rationale ? `<p class="muted" style="margin:.25rem 0 0;font-size:.85rem">${esc(d.rationale)}</p>` : ''}
+        <p class="muted mono" style="margin:.25rem 0 0;font-size:.75rem">sha256 ${esc(d.sha256)}${d.decided_by ? ' \u00b7 ' + esc(d.status) + ' by ' + esc(d.decided_by) : ''}</p>
+        <div class="dyn-draft-src" hidden></div>
+      </div>`).join('')}`;
+}
+
+async function dynDraftView(btn) {
+  const wrap = btn.closest('.dyn-draft'), box = wrap.querySelector('.dyn-draft-src');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  try {
+    const d = await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}`);
+    box.innerHTML = `<pre class="chat-code">${esc(d.manifest_yaml)}</pre><pre class="chat-code">${esc(d.script)}</pre>`;
+  } catch (e) { box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+async function dynDraftDecide(btn) {
+  const approve = btn.dataset.approve === '1';
+  if (approve && !confirm('Approve this probe into your probe directory? It will then be loadable in a session and run inside the app.')) return;
+  const msg = document.getElementById('dyn-agent-msg');
+  try {
+    await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}/decide`,
+              {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approve})});
+    await dynAgentLoad(btn.dataset.scan);
+  } catch (e) { if (msg) msg.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+async function dynAgentModeChange(sel) {
+  const msg = document.getElementById('dyn-agent-msg');
+  if (msg) msg.innerHTML = '';
+  try {
+    await api(`/scans/${sel.dataset.scan}/dynamic/sessions/${encodeURIComponent(sel.dataset.sid)}/agent/mode`,
+              {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mode: sel.value})});
+    const pill = document.getElementById('chat-agent-mode');
+    if (pill) pill.value = sel.value;
+  } catch (e) { if (msg) msg.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+document.addEventListener('click', e => {
+  const view = e.target.closest('.dyn-draft-view'), act = e.target.closest('.dyn-draft-act');
+  if (view) dynDraftView(view);
+  if (act) dynDraftDecide(act);
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'dyn-agent-mode') dynAgentModeChange(e.target);
+});
 
 // Session results (mockup screen 4): the scan's sessions on the left, the open session's verdicts on the right. The
 // numbers are the session's stored verdicts (finalize); a rule with a static finding and no verdict from this session
@@ -6965,6 +7287,10 @@ function chatSt(id) { return chatState[id] || (chatState[id] = {sid: null, fresh
   // paused waiting for the user's Approve/Decline click (see confirmPending) —
   // {toolUseIds: [...], decisions: {...}}. Cleared once confirmPending() sends the complete set.
   pendingConfirm: null,
+  // Provider-fallback notices for this scan's chats, {session_id: html}. They are not part of the
+  // transcript the server stores (the model never wrote them), so the re-render after a stream
+  // would drop them; kept here instead, for as long as the page lives.
+  notes: {},
   // Left by renderVulnCard's "Discuss with AI" button (same prefill pattern as decAskAi) so
   // the /triage slash command can reference the right finding without the user re-typing its id
   // — {id, rule_id, title}. Consumed (read, not cleared) by chooseSlashCommand(); stays set
@@ -6976,7 +7302,8 @@ function chatSt(id) { return chatState[id] || (chatState[id] = {sid: null, fresh
 // agent/loop.py's CONFIRM_REQUIRED (derived from tools.py's _spec(requires_confirmation=True)).
 // Used only to decide which already-rendered tool_use block gets Approve/Decline buttons instead
 // of the normal "running"/"done" status; the server is the actual gate either way.
-const CHAT_CONFIRM_TOOLS = new Set(['propose_finding', 'apply_triage']);
+const CHAT_CONFIRM_TOOLS = new Set(['propose_finding', 'apply_triage', 'dynamic_start_session',
+                                    'dynamic_stop_session', 'dynamic_propose_probe']);
 
 const CHAT_PROMPTS = [
   'Give me a security overview of this app',
@@ -7170,11 +7497,44 @@ function chatConfirmPreviewHtml(tu) {
       ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
     </div>`;
   }
+  if (tu.name === 'dynamic_start_session') {
+    const probes = Array.isArray(a.probes) ? a.probes : [];
+    const rows = [['Device', a.device_id], ['Mode', a.mode || 'manual'],
+                  ['Probes', probes.join(', ')], ['Capture traffic', a.capture_traffic ? 'yes' : 'no'],
+                  ['Why', a.reason]].filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+        ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+      </div>
+      <div class="chat-confirm-block"><div class="k">Consent</div>
+        <ul style="margin:.25rem 0 0;padding-left:1.2rem">${CHAT_CONSENT_LINES.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+        <p style="margin:.35rem 0 0">Approving records your consent for this session.</p></div>`;
+  }
+  if (tu.name === 'dynamic_stop_session') {
+    return `<div class="chat-confirm-fields"><div><span class="k">Session</span><span class="v mono">${esc(String(a.session_id || ''))}</span></div></div>`;
+  }
+  if (tu.name === 'dynamic_propose_probe') {
+    return `<div class="chat-confirm-fields"><div><span class="k">Stored as</span><span class="v">a draft \u2014 it cannot run until you approve it in the Dynamic tab</span></div></div>
+      ${a.rationale ? `<div class="chat-confirm-block"><div class="k">Why</div><p>${esc(a.rationale)}</p></div>` : ''}
+      <div class="chat-confirm-block"><div class="k">Manifest</div><pre class="chat-code">${esc(String(a.manifest_yaml || ''))}</pre></div>
+      <div class="chat-confirm-block"><div class="k">Script</div><pre class="chat-code">${esc(String(a.script || ''))}</pre></div>`;
+  }
   return `<pre class="chat-code">${esc(JSON.stringify(a, null, 1))}</pre>`;
 }
 
 const CHAT_CONFIRM_LABEL = {propose_finding: 'Add this finding to Vulnerabilities?',
-                            apply_triage: 'Apply this triage change?'};
+                            apply_triage: 'Apply this triage change?',
+                            dynamic_start_session: 'Start this dynamic session on the device?',
+                            dynamic_stop_session: 'Stop this dynamic session?',
+                            dynamic_propose_probe: 'Store this probe draft for review?'};
+/* The consent the launcher's gate shows, repeated here because Approve on a dynamic_start_session
+   card IS the consent: the assistant proposes the session, the analyst accepts it. Keep this in
+   step with the launcher's consent dialog and with CONSENT_VERSION in agent/dynamic_tools.py. */
+const CHAT_CONSENT_LINES = [
+  'The app is installed on the chosen device and traced with Frida while it runs.',
+  'Only this scan\u2019s package is touched; the probes are the hash-pinned ones listed above.',
+  'What the probes observe is recorded in this scan, redacted.',
+  'You are authorized to test this app on this device.',
+];
 
 function chatToolHtml(tu, result) {
   if (CHAT_CONFIRM_TOOLS.has(tu.name)) {
@@ -7342,6 +7702,98 @@ function chatShowPrompts() {
     '<button class="btn btn-ghost btn-sm" data-fill="Explain what class ">Explain class …</button></div>';
 }
 
+/* The permission mode pill in the composer (mockup screen 9). The mode is a property of the
+   dynamic session, not of the chat, so the pill reads and writes the newest session's — and stays
+   disabled, showing the default, until this scan has one. Bypass is not offered: PLAN.md 14 #6. */
+/* The agent-definition picker. Which definition a chat runs as is sticky server-side (the session
+   row), so this only has to show it and send a change; the cap and tool list it implies are applied
+   by the server on every call. */
+async function chatAgentDefInit() {
+  const sel = document.getElementById('chat-agent-def');
+  if (!sel) return;
+  const d = _agentsCache || await fetchAgents();
+  if (!d || !document.getElementById('chat-agent-def')) return;
+  sel.innerHTML = d.agents.map(a =>
+    `<option value="${escAttr(a.id)}" title="${escAttr(a.description || '')}">${esc(a.name)}</option>`).join('');
+  sel.hidden = d.agents.length < 2;   // nothing to choose from until the user defines one
+}
+
+/* The sub-agent runs of the open chat (PLAN.md 7.3, D4c). A run is a chat session of its own, so
+   "open" just loads that transcript — which is also where a parked sub-agent's Approve card is,
+   i.e. the unified approval queue is the session list, not a second widget. */
+const CHAT_RUN_STATE = {running: ['Running', 'badge badge-info'], parked: ['Needs your approval', 'badge badge-medium'],
+                        done: ['Done', 'badge'], error: ['Error', 'badge badge-high'], stopped: ['Stopped', 'badge']};
+
+function chatSubagentsHtml(runs) {
+  if (!runs || !runs.length) return '';
+  return '<div class="chat-sub-title">Sub-agents of this chat</div>' + runs.map(r => {
+    const [label, cls] = CHAT_RUN_STATE[r.state] || [r.state || '', ''];
+    const why = r.reason || r.summary || '';
+    return `<div class="chat-sub-row"><button type="button" class="btn btn-ghost btn-sm" data-sub-sid="${escAttr(r.child_session_id)}"
+      title="Open this sub-agent's transcript">${esc(r.agent_name || r.agent_id || 'agent')}</button>
+      <span class="${cls}">${esc(label)}</span>
+      <span class="muted">${esc(r.provider || '')}${r.model ? ' \u00b7 ' + esc(r.model) : ''}</span>
+      <span class="chat-sub-task" title="${escAttr(why)}">${esc((r.task || '').slice(0, 120))}</span></div>`;
+  }).join('');
+}
+
+/* "+ New chat", then every saved chat; a sub-agent's own transcript is listed under the chat that
+   spawned it rather than as a conversation of its own. */
+function chatSessionOptionsHtml(sessions, sid, when) {
+  const kids = {};
+  (sessions || []).forEach(s => { if (s.parent_id) (kids[s.parent_id] = kids[s.parent_id] || []).push(s); });
+  const opt = (s, child) => `<option value="${escAttr(s.id)}"${s.id === sid ? ' selected' : ''}>` +
+    `${child ? '\u21b3 ' : ''}${esc(s.title || 'Untitled')} \u00b7 ${esc(when(s.created))}</option>`;
+  let out = `<option value=""${sid ? '' : ' selected'}>\uff0b New chat</option>`;
+  (sessions || []).forEach(s => {
+    if (s.parent_id) return;   // drawn under its parent below
+    out += opt(s, false) + (kids[s.id] || []).map(k => opt(k, true)).join('');
+  });
+  // A child whose parent was deleted would otherwise disappear from the list entirely.
+  (sessions || []).filter(s => s.parent_id && !(sessions || []).some(p => p.id === s.parent_id))
+    .forEach(s => { out += opt(s, true); });
+  return out;
+}
+
+function chatApplyAgent(agentId) {
+  const sel = document.getElementById('chat-agent-def');
+  if (!sel) return;
+  const want = agentId || 'orchestrator';
+  if ([...sel.options].some(o => o.value === want)) sel.value = want;
+}
+
+async function chatAgentModeInit(id, detail) {
+  const sel = document.getElementById('chat-agent-mode');
+  if (!sel || !dynamicAvailable(detail)) return;
+  let log;
+  try { log = await api(`/scans/${id}/dynamic/agent/actions`); } catch (_) { return; }
+  if (!document.getElementById('chat-agent-mode')) return;
+  sel.innerHTML = DYN_AGENT_MODES.map(([k, label, desc]) =>
+    `<option value="${k}" title="${escAttr(desc)}" ${k === log.mode ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  sel.dataset.scan = id;
+  sel.dataset.sid = log.mode_from_session || '';
+  sel.disabled = !log.mode_from_session;
+  sel.title = log.mode_from_session
+    ? 'What the assistant may do with dynamic analysis (Alt+M)'
+    : 'Set once this scan has a dynamic session \u2014 until then the assistant asks before every device action.';
+  sel.hidden = false;
+  sel.onchange = async () => {
+    const err = document.getElementById('chat-err');
+    try {
+      await api(`/scans/${id}/dynamic/sessions/${encodeURIComponent(sel.dataset.sid)}/agent/mode`,
+                {method: 'PUT', headers: {'Content-Type': 'application/json'},
+                 body: JSON.stringify({mode: sel.value})});
+      if (err) err.innerHTML = '';
+    } catch (e) { if (err) err.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+  };
+}
+document.addEventListener('keydown', e => {
+  if (e.altKey && (e.key === 'm' || e.key === 'M')) {
+    const sel = document.getElementById('chat-agent-mode');
+    if (sel && !sel.hidden && !sel.disabled) { e.preventDefault(); sel.focus(); }
+  }
+});
+
 async function tabAssistant(el, id, detail) {
   if (detail.state !== 'done') { el.innerHTML = notReadyHtml(detail, 'The AI Assistant'); return; }
   const st = chatSt(id);
@@ -7358,6 +7810,7 @@ async function tabAssistant(el, id, detail) {
       </div>
       <div id="chat-msgs" class="chat-msgs"></div>
       <div id="chat-err"></div>
+      <div id="chat-subagents" class="chat-subagents" hidden></div>
       <div id="chat-attachment" class="chat-attachments" hidden></div>
       <div class="chat-input">
         <input type="file" id="chat-file" hidden multiple accept=".txt,.md,.markdown,.log,.csv,.json,.yaml,.yml,.xml,.toml,.ini,.cfg,.properties,.gradle,.py,.js,.jsx,.ts,.tsx,.java,.kt,.swift,.m,.mm,.c,.cpp,.h,.hpp,.go,.rs,.rb,.php,.sh,.sql,.png,.jpg,.jpeg,.webp,.gif"/>
@@ -7368,6 +7821,8 @@ async function tabAssistant(el, id, detail) {
             ${providerDropdownOptionsHtml(_configCache, dflt?.p || '', detail.llm_provider && detail.llm_provider !== 'none' ? 'Scan default (' + providerLabel(detail.llm_provider) + ')' : 'Scan default')}
           </select>
           <select id="chat-model-select" ${modelCatalog(dflt?.p || '') ? '' : 'hidden'} title="Model">${modelOptionsHtml(dflt?.p || '', dflt?.m)}</select>
+          <select id="chat-agent-def" hidden title="Agent definition (Config \u203a AI Agents)" aria-label="Agent definition"></select>
+          <select id="chat-agent-mode" hidden title="What the assistant may do with dynamic analysis (Alt+M)" aria-label="Dynamic analysis permission mode"></select>
           <span class="nav-spacer"></span>
           <button class="chat-send-btn" id="chat-send" type="button" title="Send" aria-label="Send">${ico('send')}</button>
           <button class="chat-send-btn stop" id="chat-stop" type="button" title="Stop" aria-label="Stop" style="display:none">${ico('stop')}</button>
@@ -7376,6 +7831,8 @@ async function tabAssistant(el, id, detail) {
       <div class="chat-note">AI output may be wrong. Decompiled code is untrusted input. Use only on software you are authorized to analyze.</div>
     </div>`;
 
+  chatAgentModeInit(id, detail);
+  chatAgentDefInit();
   const $in = document.getElementById('chat-in');
   // Prefill left by another tab (e.g. Decompiled › Functions' "Ask AI"), consumed once. Fills
   // only — never auto-sends, so a click there never spends LLM quota without the user pressing
@@ -7421,8 +7878,7 @@ async function tabAssistant(el, id, detail) {
   function renderSessions() {
     const sel = document.getElementById('chat-session');
     if (!sel) return;
-    sel.innerHTML = `<option value=""${st.sid ? '' : ' selected'}>＋ New chat</option>` +
-      st.sessions.map(s => `<option value="${escAttr(s.id)}"${s.id === st.sid ? ' selected' : ''}>${esc(s.title || 'Untitled')} · ${esc(when(s.created))}</option>`).join('');
+    sel.innerHTML = chatSessionOptionsHtml(st.sessions, st.sid, when);
     ['chat-del', 'chat-rename', 'chat-fork'].forEach(bid => {
       const b = document.getElementById(bid);
       if (b) b.disabled = !st.sid;
@@ -7447,6 +7903,7 @@ async function tabAssistant(el, id, detail) {
     if (want !== data.session_id) data = await api('/scans/' + id + '/chat?session_id=' + encodeURIComponent(want));
     st.sid = want; st.fresh = false; saveSid(want);
     applyLlm(llmMap()[want]);   // the model this conversation last used; unknown (older) sessions keep the current pick
+    chatApplyAgent(st.sessions.find(x => x.id === want)?.agent_id);
     renderSessions();
     // A generation can outlive the page that started it (refresh, another menu). Show what was saved
     // before it, then re-join it so the rest streams in instead of the chat looking dead.
@@ -7457,6 +7914,31 @@ async function tabAssistant(el, id, detail) {
       return;
     }
     chatRenderHistory(data.messages, st);
+    if (st.notes[st.sid]) chatAdd('chat-ai', st.notes[st.sid]);
+    refreshSubagents();
+  }
+
+  /* The strip above the composer: the sub-agent runs of this chat (or, inside a sub-agent's own
+     transcript, of the chat that spawned it) so a run waiting for an Approve is visible from
+     wherever the analyst is. Re-checked while one is still running; a run's own transcript is
+     where its confirmation card lives, which is what the buttons open. */
+  async function refreshSubagents() {
+    const box = document.getElementById('chat-subagents');
+    if (!box) return;
+    clearTimeout(st.subTimer);
+    if (!st.sid) { box.hidden = true; box.innerHTML = ''; return; }
+    const key = st.sessions.find(x => x.id === st.sid)?.parent_id || st.sid;
+    let d;
+    try { d = await api(`/scans/${id}/chat/${encodeURIComponent(key)}/agent-runs`); } catch (_) { return; }
+    if (document.querySelector('.chat-card')?.dataset.chatScan !== id) return;
+    const el2 = document.getElementById('chat-subagents');
+    if (!el2) return;
+    el2.innerHTML = chatSubagentsHtml(d.runs);
+    el2.hidden = !d.runs.length;
+    el2.querySelectorAll('[data-sub-sid]').forEach(b => {
+      b.onclick = () => loadSession(b.dataset.subSid).catch(() => {});
+    });
+    if (d.runs.some(r => r.state === 'running')) st.subTimer = setTimeout(refreshSubagents, 4000);
   }
 
   /** Re-joins the server's still-running generation for `sid` (see GET /chat's `active`). The server
@@ -7512,7 +7994,15 @@ async function tabAssistant(el, id, detail) {
     };
 
     const handle = ev => {
-      if (ev.type === 'session') { st.sid = ev.session_id; st.fresh = false; saveSid(st.sid); saveLlm(); }
+      if (ev.type === 'session') { st.sid = ev.session_id; st.fresh = false; saveSid(st.sid); saveLlm(); chatApplyAgent(ev.agent_id); }
+      else if (ev.type === 'fallback') {
+        // The agent's primary provider failed before this round produced anything, so the chain moved
+        // on. Shown, not hidden: the answer below came from a different vendor than the picker says.
+        bubble = null; buf = '';
+        const html = `<div class="cfgp-note warn">Provider fell back to <strong>${esc(providerLabel(ev.provider))}</strong>${ev.model ? ' \u00b7 ' + esc(ev.model) : ''} \u2014 ${esc(ev.message || '')}</div>`;
+        if (st.sid) st.notes[st.sid] = html;
+        chatAdd('chat-ai', html);
+      }
       else if (ev.type === 'token') {
         ensureBubble();
         progress.setPhase('writing');
@@ -7580,7 +8070,8 @@ async function tabAssistant(el, id, detail) {
           ? {kind: 'image', name: f.name, content: f.content, media_type: f.mediaType}
           : {kind: 'text', name: f.name, content: f.content}),
         provider: document.getElementById('chat-provider')?.value || null,
-        model: currentLlm().m || null};
+        model: currentLlm().m || null,
+        agent_id: document.getElementById('chat-agent-def')?.value || null};
       const fetchPromise = fetch('/api/v1/scans/' + id + '/chat', {method: 'POST', signal: st.ctrl.signal,
         headers: headers({'Content-Type': 'application/json'}), body: JSON.stringify(body)});
       // Only once the request is actually in flight — not necessarily accepted yet, but

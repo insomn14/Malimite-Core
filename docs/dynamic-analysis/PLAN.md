@@ -361,8 +361,8 @@ Basis kode yang dipakai ulang: `LlmCfg` dan `resolve_llm(scan_provider, scan_mod
 - **Provider kustom** (`llm_config.get_custom`, protokol `openai|anthropic`, header tambahan, daftar `models` tersimpan) dan **Ollama native** (`/api/chat`, `options`, `think`) kini nyata: `PROVIDERS` tetap tuple 7 provider built-in, sedangkan provider kustom dinamis dan dapat dipilih per agent. Dropdown model agent memakai `models` dari `GET /config/providers` (bukan daftar hardcode UI).
 - **Fallback**: bila `LlmError` tetap muncul setelah retry bawaan `chat_step`, coba entri `fallback[]` berurutan; pemakaian fallback dicatat (`fallback_used`) dan tampil di UI/report.
 - **Metadata kapabilitas (baru)**: saat ini hanya ada `VISION_CAPABLE_PROVIDERS`; tidak ada data tool-use/context window. Tambah `PROVIDER_CAPS` dan ekspos lewat `GET /config/providers`. Agent bertool **tidak boleh** memakai provider `tool_use=none`; `experimental` (ollama, glm, dan **semua provider kustom** — tool-use tak dideklarasikan atau diprobe; `chat_step` selalu mengirim tools dan model yang menolaknya hanya memunculkan `LlmError` HTTP umum) diberi peringatan di editor agent. Opsional (D4b): probe tool-use ringan pada tombol "Test connection" di Config.
-- **Limiter per provider (baru, `web/app/agent/limiter.py`)**: `_chat_rate_limit` yang ada hanya menghitung request HTTP (30/menit global), bukan panggilan LLM, dan tidak ada throttle per provider. Dengan beberapa agent paralel, tambahkan semaphore/token bucket per provider (`LLM_PROVIDER_CONCURRENCY`, default 2; **`claude-oauth` = 1** karena burst-limit langganan lebih ketat; refresh token OAuth sendiri sudah aman terhadap konkurensi).
-- **Usage accounting (baru)**: belum ada pencatatan token/biaya. Tangkap token in/out dari respons `chat_step`, simpan di `agent_runs`, tampilkan di UI dan Appendix A report. **Perlu diverifikasi** bahwa `parse_anthropic`/`parse_openai` mengekspos `usage`; bila tidak, tambahkan.
+- **Limiter per provider (`web/app/agent/limiter.py`, selesai di D4c)**: `_chat_rate_limit` yang ada hanya menghitung request HTTP (30/menit global), bukan panggilan LLM, dan tidak ada throttle per provider. Dengan beberapa agent paralel, tambahkan semaphore/token bucket per provider (`LLM_PROVIDER_CONCURRENCY`, default 2; **`claude-oauth` = 1** karena burst-limit langganan lebih ketat; refresh token OAuth sendiri sudah aman terhadap konkurensi).
+- **Usage accounting (baru, D4d)**: belum ada pencatatan token/biaya. Tangkap token in/out dari respons `chat_step`, simpan di `agent_runs`, tampilkan di UI dan Appendix A report. **Perlu diverifikasi** bahwa `parse_anthropic`/`parse_openai` mengekspos `usage`; bila tidak, tambahkan.
 - **Egress data**: tiap agent bisa mengirim konteks ke vendor berbeda. Provider+model per agent dicatat di audit dan Appendix A; `data_policy=local_only` membatasi agent ke provider lokal. Output tool ke LLM tetap ter-redact (§9).
 
 ### 7.5 Izin, device, dan konkurensi lintas agent
@@ -370,7 +370,7 @@ Basis kode yang dipakai ulang: `LlmCfg` dan `resolve_llm(scan_provider, scan_mod
 - `effective_mode(agent) = min(agent.permission_cap, mode_induk, mode_sesi)` (urutan Plan < Ask < Accept < Bypass). `policy.decide(tool, args, session, mode, agent)` menerapkan `effective_mode` + `tools_allowlist ∩ tier`. **Safety floor (§7.1) berlaku per sesi untuk semua agent** dan tidak dapat dilonggarkan oleh `role_prompt`, definisi, maupun orchestrator.
 - **Device lock**: satu `asyncio.Lock` per device untuk aksi tier `modify_device`/`bypass_probe`/observe yang memutasi, per **aksi** (antrean FIFO), bukan per run; tier `read` berjalan paralel.
 - **Persetujuan (park-then-resume, selaras `main`)**: kontrak yang ada — `loop._loop` meng-emit `tool_confirm_needed` per tool lalu `awaiting_confirmation{pending_ids}` dan **run berakhir** (keluar dari `RUNS`, turn assistant dipersist); `POST /chat/{sid}/confirm-tool` memulai run baru lewat `resume_after_confirmation` dan harus mencakup persis `pending_ids`. Rancangan sebelumnya (Future per `tool_use_id`) **bentrok** dengan kontrak ini dan **dibatalkan**. Sebagai gantinya tiap sub-agent adalah run sendiri yang *parkir* di `awaiting_confirmation` dan dilanjutkan oleh `/confirm-tool` miliknya. **Antrean persetujuan terpadu** di UI = daftar run yang sedang parkir (berlabel agent) lintas sesi anak; tidak ada primitif baru di loop.
-- **Wake-up orchestrator**: `await_agents` mengembalikan peta status `{run_id: done|parked|running|error}` begitu semua selesai **atau** ada yang parkir menunggu persetujuan; orchestrator lalu mengakhiri turn-nya. Hook `finally_` sebuah sub-agent menulis hasil ringkas (dibungkus `wrap()`) ke riwayat induk dan, bila induk tidak sedang berjalan, membangunkannya lewat jalur yang sama dengan `resume_after_confirmation`. Ini bagian paling rumit di D4c — butuh test race (dua sub-agent selesai bersamaan, induk sedang parkir).
+- **Wake-up orchestrator** — *dibatalkan di D4c, lihat ADR-020*: `await_agents` memblokir di dalam tool call induk, jadi tidak ada hook bangun-tidur dan tidak ada race. Rancangan aslinya: `await_agents` mengembalikan peta status `{run_id: done|parked|running|error}` begitu semua selesai **atau** ada yang parkir menunggu persetujuan; orchestrator lalu mengakhiri turn-nya. Hook `finally_` sebuah sub-agent menulis hasil ringkas (dibungkus `wrap()`) ke riwayat induk dan, bila induk tidak sedang berjalan, membangunkannya lewat jalur yang sama dengan `resume_after_confirmation`. Ini bagian paling rumit di D4c — butuh test race (dua sub-agent selesai bersamaan, induk sedang parkir).
 - **Keterbatasan `runs.py`**: `RUNS` hanya di memori dan `Run.events` tidak dipangkas. Aman untuk agent (event dynamic bernilai besar ada di `dynamic.sqlite`, bukan di `RUNS`), tetapi restart web menghentikan semua agent yang sedang berjalan; sesi dynamic di runner direkonsiliasi (§5.2) dan agent harus dapat dilanjutkan dari transcript yang dipersist.
 - **Stop**: `Stop agent` memanggil `runs.stop(sid)` untuk setiap run anak + induk (jalur cancel yang sudah ada, `_loop` mem-shield persistensi dan mengisi tool_result `cancelled` sehingga riwayat tetap valid bagi provider); tersedia juga stop per run; `Stop & detach` tetap mutlak. Device terputus / anggaran habis / consent dicabut → semua agent turun ke Plan.
 - **Audit**: setiap aksi mencatat `run_id`, provider, model, dan approver (`user | auto_accept | bypass_mode`).
@@ -461,14 +461,65 @@ Estimasi kasar untuk 1 engineer penuh-waktu familiar dengan codebase (rentang, b
 - Probe draft dari LLM → review UI (diff, hash, approve).
 - Evaluasi prompt-injection (event berisi "ignore previous instructions…") sebagai test.
 
+*Status D4a (selesai)*: tujuh tool di `web/app/agent/dynamic_tools.py` (empat baca, tiga lewat kartu konfirmasi),
+`web/app/dynamic/policy.py` dengan mode Plan/Ask/Accept per sesi (`dyn_sessions.agent_mode`), lantai keamanan,
+anggaran per sesi chat, dan audit log `dyn_agent_actions`. Draft probe disimpan di `dyn_probe_drafts` dan hanya
+manusia yang menyetujuinya ke `DYNAMIC_PROBES_USER_DIR` (ADR-015..017). Consent diberikan manusia lewat kartu
+Approve, bukan oleh agent. Mode **Bypass tidak ada** sebagai nilai di mana pun — menunggu §14 #6. Diuji di
+emulator lewat `tools/dast-e2e/run.py --agent` (85/85) dan tes unit `test_dynamic_agent_policy.py`,
+`test_agent_dynamic_tools.py`, `test_dynamic_agent_routes.py`, `test_ui_agent_mode.py`.
+
 **D4b — Definisi agent + provider/model per agent (≈1 minggu)**
 - `AgentDef` + `agents.json` + CRUD API; `resolve_agent_llm` (reuse `resolve_llm`); `PROVIDER_CAPS`; fallback provider.
 - Masih **satu agent aktif** (orchestrator memakai definisinya); murah karena override provider/model sudah ada di kode.
+
+*Status D4b (selesai)*: `web/app/agent/agents.py` (definisi di `~/.malimite/agents.json`, 0600, atomic write;
+preset bawaan **Orchestrator** tidak bisa diedit/dihapus, hanya dicopy) + CRUD `GET/PUT/DELETE /api/v1/agents`.
+Definisi hanya bisa **mempersempit**: `active_tools(agent)` menyaring tool yang ditawarkan ke model, dan
+`policy.decide()` menerapkan `effective_mode = min(mode sesi, permission_cap)`, `tools_allowlist`, serta
+`min(batas server, budget)` (ADR-018). `role_prompt` ditempel di bawah header yang menyatakan ia tak bisa
+melonggarkan apa pun; `can_spawn` dipaksa `false` sampai D4c. `llm.caps()` menambah metadata `tool_use`
+(`yes|experimental|none`), `vision`, `local`, `custom` dan diekspos di `GET /config/providers`;
+`resolve_agent_llm()` menyusun rantai provider (primary + `fallback[]`), menolak `tool_use=none` dan vendor
+non-lokal untuk `data_policy=local_only`. Fallback dipakai hanya bila provider gagal **sebelum** putaran itu
+mengeluarkan teks/tool call, dan memunculkan event `fallback` di UI (ADR-019). Audit row kini memuat
+`agent_id`, `provider`, `model` (skema dynamic v10). UI: editor agent di tab Config + pemilih agent di composer
+chat. Diuji di emulator lewat `tools/dast-e2e/run.py --agent` (99/99) dan tes unit `test_agent_defs.py`,
+`test_agent_def_loop.py`, `test_ui_agent_defs.py` (+ tambahan di `test_dynamic_agent_policy.py` dan
+`test_agent_dynamic_tools.py`). Belum dikerjakan di sini: limiter per provider dan usage accounting
+(dipindah ke D4c/D4d bersama sub-agent), serta override definisi per scan.
 
 **D4c — Sub-agent (≈2 minggu, risiko tertinggi di D4)**
 - Generalisasi `_loop` (tool set, cfg, budget, ctx), `spawn_agent/await_agents`, `agent_runs`, transcript sub-agent (`parent_session_id`).
 - Sub-agent sebagai run di `runs.py` (park-then-resume per run anak, wake-up induk), device lock, limiter per provider, `Stop agent`/stop per run.
 - **Tidak dirilis sebelum Bypass + safety floor lolos review keamanan** (§14 #6).
+
+*Status D4c (selesai)*: `web/app/agent/subagents.py` menambah tiga tool — `list_agents`, `spawn_agent`,
+`await_agents` — dan hanya ditawarkan ke definisi dengan `can_spawn`. Satu spawn = **satu sesi chat sendiri**
+(`ChatSessions.parent_id`) dengan run sendiri di `runs.py` dan satu baris di tabel baru `AgentRuns`; tidak ada
+primitif baru di `_loop` (yang sudah menerima tool set/cfg/budget/ctx sejak D4b). Tiga aturan ditegakkan di
+server: kedalaman 1 (`narrow_for_child()` mengosongkan `can_spawn`, dan tool spawn tidak ditawarkan ke anak),
+hanya mempersempit (cap, allowlist, budget, data_policy anak = miliknya **di-dalam** milik induk), dan hasil anak
+kembali lewat `wrap()` sebagai data. Definisi efektif di-*snapshot* ke baris run saat spawn, jadi mengedit atau
+menghapus definisi tidak mengubah run yang sedang jalan maupun run parkir yang nanti dilanjutkan (ADR-021).
+Anggaran aksi/waktu dibagi satu keluarga sesi lewat kolom baru `dyn_agent_actions.root_session_id` (skema
+dynamic v11). Limiter per provider ada di `web/app/agent/limiter.py` (semaphore per provider, `claude-oauth` = 1),
+device lock per device di `dynamic_tools.device_lock()`, dan `POST /chat/{sid}/stop` kini menghentikan induk +
+seluruh anak hidup (`children_stopped`), sedangkan stop per run = stop sesi anak itu sendiri.
+UI: strip "Sub-agents of this chat" di atas composer (nama agent, state, vendor, tombol buka transcript),
+transcript anak masuk daftar sesi di bawah induknya, dan checkbox *May delegate* di editor agent.
+
+**Wake-up orchestrator dibatalkan** (ADR-020): `await_agents` memblokir di dalam tool call induk (run sudah
+hidup di luar request HTTP dan loop mengirim `ping`), jadi tidak ada jalur bangun-tidur dan tidak ada race antara
+anak yang selesai dan induk yang parkir. Anak yang parkir dilaporkan `parked`; analis menyetujuinya di transcript
+anak itu (lewat `/confirm-tool` miliknya) dan hook route menutup barisnya — "antrean persetujuan terpadu" = daftar
+sesi dengan anak di bawah induk. Anak yang selesai tanpa ditunggu tidak hilang: ringkasannya ada di barisnya.
+
+Diuji di emulator lewat `tools/dast-e2e/run.py --agent` (110/110) dan tes unit `test_agent_subagents.py`,
+`test_ui_subagents.py` (+ tambahan di `test_agent_defs.py`, `test_agent_route.py`,
+`test_dynamic_agent_policy.py`). Belum dikerjakan di sini: usage/token accounting dan preset bawaan (D4d),
+serta mode **Bypass** yang tetap tidak ada sebagai nilai (§14 #6) — jadi catatan "tidak dirilis sebelum Bypass
++ safety floor lolos review keamanan" masih berlaku untuk rilis, bukan untuk kode ini.
 
 **D4d — Preset, reviewer, usage (≈1 minggu)**
 - Preset bawaan (Traffic Analyst, Crypto & Storage Verifier, PoC Writer, Device Operator, Independent Reviewer), usage accounting (token per run), rincian per agent di Appendix A report.

@@ -22,8 +22,10 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from . import auto_enhance, db, finding_fix, llm_probe, offensive_phases, scanner
-from .agent import anthropic_oauth, llm_config, loop as agent_loop, ondemand, runs as agent_runs, store as chat_store
-from .agent.llm import PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, LlmError, resolve_llm
+from .agent import agents as agent_defs, anthropic_oauth, llm_config, loop as agent_loop, ondemand, runs as agent_runs, store as chat_store
+from .agent.llm import (PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, LlmError, caps as provider_caps,
+                        resolve_agent_llm, resolve_llm)
+from .agent import subagents as agent_subagents, tools as agent_tools
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
 from .dynamic import agent_hub, routes as dynamic_routes, sessions as dynamic_sessions
@@ -1134,11 +1136,66 @@ async def list_config_providers(request: Request):
         "updated_at": None,
     })
     data = llm_config.load()
+    # caps = tool-use / vision / local metadata (agent/llm.py PLAN.md 7.4): the agent editor needs it
+    # to warn about an experimental endpoint, and resolve_agent_llm() enforces the same values.
+    for row in providers:
+        row["caps"] = provider_caps(row["provider"])
     return {
         "providers": providers,
         "default_provider": data["default_provider"],
         "default_model": data["default_model"],
     }
+
+
+class AgentDefRequest(BaseModel):
+    """One agent definition (PLAN.md 7.2). Validated in agent/agents.py, not here: the same rules
+    apply to a hand-edited agents.json."""
+    name: str = Field("", max_length=80)
+    description: str = Field("", max_length=300)
+    role_prompt: str = Field("", max_length=4096)
+    tools_allowlist: list[str] = Field(default_factory=list, max_length=60)
+    provider: str = Field("", max_length=64)
+    model: str = Field("", max_length=200)
+    fallback: list[dict] = Field(default_factory=list, max_length=4)
+    permission_cap: str = Field("ask", max_length=16)
+    budget: dict = Field(default_factory=dict)
+    data_policy: str = Field("redacted_only", max_length=16)
+    can_spawn: bool = False   # may delegate to sub-agents (D4c); a sub-agent of it still never can
+
+
+@app.get("/api/v1/agents")
+async def list_agent_defs(request: Request):
+    """Every agent definition the AI Assistant can run as: the built-ins first, then the user's."""
+    _check_auth(request)
+    return {"agents": agent_defs.listing(), "caps": agent_defs.CAPS,
+            "data_policies": agent_defs.DATA_POLICIES,
+            "tools": [t["name"] for t in agent_tools.active_tools()]}
+
+
+@app.put("/api/v1/agents/{agent_id}")
+async def put_agent_def(request: Request, agent_id: str, req: AgentDefRequest):
+    """Creates or replaces one user definition. A built-in id is refused — copy it under a new id."""
+    _check_auth(request)
+    fields = req.model_dump()
+    try:
+        existing = agent_defs.get(agent_id)
+        if existing and not existing["builtin"]:
+            out = agent_defs.update(agent_id, fields)
+        else:
+            out = agent_defs.create(agent_id, fields)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"ok": True, "agent": out}
+
+
+@app.delete("/api/v1/agents/{agent_id}", status_code=204)
+async def delete_agent_def(request: Request, agent_id: str):
+    _check_auth(request)
+    try:
+        if not agent_defs.delete(agent_id):
+            raise HTTPException(status_code=404, detail="Agent definition not found")
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 class CustomProviderRequest(BaseModel):
@@ -1377,6 +1434,7 @@ class ChatRequest(BaseModel):
     attachments: list[ChatAttachment] = Field(default_factory=list)
     provider: Optional[str] = None   # override; must be in agent.llm.PROVIDERS
     model: Optional[str] = None
+    agent_id: Optional[str] = None   # agent definition (agent/agents.py); sticky per session
 
 
 class RenameChatRequest(BaseModel):
@@ -1444,12 +1502,22 @@ async def chat(request: Request, scan_id: str, req: ChatRequest):
         sess = await chat_store.get_session(chat_db, req.session_id)
         if not sess:
             raise HTTPException(status_code=404, detail="Chat session not found")
+    # The agent definition in force: this request's, else the session's, else the Orchestrator. An
+    # explicit provider/model in the request still wins over the definition's own (the Assistant's
+    # provider dropdown), so switching provider never means editing the agent.
+    agent = (await agent_subagents.snapshot(chat_db, sess["id"]) if (sess or {}).get("parent_id") else None) \
+        or agent_defs.resolve(req.agent_id or (sess or {}).get("agent_id") or "")
     try:
-        cfg = resolve_llm(sess["provider"] if sess else detail.llm_provider,
-                          sess["model"] if sess else detail.llm_model,
-                          req.provider, req.model, session=scan_id)
+        if req.provider or req.model:
+            cfgs = [resolve_llm(sess["provider"] if sess else detail.llm_provider,
+                                sess["model"] if sess else detail.llm_model,
+                                req.provider, req.model, session=scan_id)]
+        else:
+            cfgs = resolve_agent_llm(agent, sess["provider"] if sess else detail.llm_provider,
+                                     sess["model"] if sess else detail.llm_model, session=scan_id)
     except LlmError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    cfg = cfgs[0]
     if any(a.kind == "image" for a in req.attachments) and cfg.provider not in VISION_CAPABLE_PROVIDERS and not cfg.protocol:
         raise HTTPException(status_code=422, detail=(
             f"The '{cfg.provider}' provider does not accept image attachments. "
@@ -1458,21 +1526,30 @@ async def chat(request: Request, scan_id: str, req: ChatRequest):
         sid = sess["id"]
         if (cfg.provider, cfg.model) != (sess["provider"], sess["model"]):
             await chat_store.set_llm(chat_db, sid, cfg.provider, cfg.model)
+        if agent["id"] != (sess.get("agent_id") or ""):
+            await chat_store.set_agent(chat_db, sid, agent["id"])
     else:
-        sid = await chat_store.create_session(chat_db, cfg.provider, cfg.model)
+        sid = await chat_store.create_session(chat_db, cfg.provider, cfg.model, agent["id"])
     if sid in agent_runs.RUNS:
         raise HTTPException(status_code=409, detail="This chat session is already generating")
 
     ctx = Ctx(scan_id=scan_id, db_path=db_path, exe=exe, platform=detail.platform or "",
-              scan_dir=scan_dir, meta=scanner._read_scan_json(scan_id) or {})
+              scan_dir=scan_dir, meta=scanner._read_scan_json(scan_id) or {}, chat_sid=sid,
+              root_sid=(sess or {}).get("parent_id") or "", agent=agent, provider=cfg.provider,
+              model=cfg.model)
 
     async def body():
-        yield {"type": "session", "session_id": sid, "provider": cfg.provider, "model": cfg.model}
+        yield {"type": "session", "session_id": sid, "provider": cfg.provider, "model": cfg.model,
+               "agent_id": agent["id"], "agent_name": agent["name"]}
         atts = [a.model_dump() for a in req.attachments]
-        async for ev in agent_loop.run_chat(ctx, chat_db, sid, req.message, cfg, attachments=atts):
+        async for ev in agent_loop.run_chat(ctx, chat_db, sid, req.message, cfg,
+                                            fallbacks=cfgs[1:], attachments=atts):
             yield ev
 
-    return _stream_run(agent_runs.start(sid, await _next_base(chat_db, sid), body))
+    # A sub-agent transcript the analyst typed into themselves is still that run: refresh its row
+    # (state, summary) so the orchestrator's await_agents sees what actually happened.
+    after = (lambda run: agent_subagents.finish(chat_db, sid, run)) if (sess or {}).get("parent_id") else None
+    return _stream_run(agent_runs.start(sid, await _next_base(chat_db, sid), body, after))
 
 
 class ConfirmToolRequest(BaseModel):
@@ -1498,19 +1575,23 @@ async def confirm_chat_tool(request: Request, scan_id: str, session_id: str, req
     sess = await chat_store.get_session(chat_db, session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="Chat session not found")
+    agent = await agent_subagents.snapshot(chat_db, session_id) or agent_defs.resolve(sess.get("agent_id") or "")
     try:
-        cfg = resolve_llm(sess["provider"], sess["model"], None, None, session=scan_id)
+        cfgs = resolve_agent_llm(agent, sess["provider"], sess["model"], session=scan_id)
     except LlmError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    cfg = cfgs[0]
     if session_id in agent_runs.RUNS:
         raise HTTPException(status_code=409, detail="This chat session is already generating")
 
     ctx = Ctx(scan_id=scan_id, db_path=db_path, exe=exe, platform=detail.platform or "",
-              scan_dir=scan_dir, meta=scanner._read_scan_json(scan_id) or {})
+              scan_dir=scan_dir, meta=scanner._read_scan_json(scan_id) or {}, chat_sid=session_id,
+              root_sid=sess.get("parent_id") or "", agent=agent, provider=cfg.provider, model=cfg.model)
 
     async def body():
         try:
-            async for ev in agent_loop.resume_after_confirmation(ctx, chat_db, session_id, req.decisions, cfg):
+            async for ev in agent_loop.resume_after_confirmation(ctx, chat_db, session_id, req.decisions,
+                                                                 cfg, fallbacks=cfgs[1:]):
                 yield ev
         except ValueError as e:   # not a pending confirmation / decisions don't match: the user's to see
             yield {"type": "error", "message": str(e)}
@@ -1519,6 +1600,8 @@ async def confirm_chat_tool(request: Request, scan_id: str, session_id: str, req
         if any(e["type"] == "tool_result" and e["ok"] and e["name"] in ("propose_finding", "apply_triage")
                for e in run.events):
             await scanner.regenerate_report(scan_id)
+        if sess.get("parent_id"):   # a parked sub-agent the analyst just approved: close out its run row
+            await agent_subagents.finish(chat_db, session_id, run)
 
     return _stream_run(agent_runs.start(session_id, await _next_base(chat_db, session_id), body, after))
 
@@ -1550,9 +1633,26 @@ async def attach_chat(request: Request, scan_id: str, session_id: str):
 
 @app.post("/api/v1/scans/{scan_id}/chat/{session_id}/stop")
 async def stop_chat(request: Request, scan_id: str, session_id: str):
+    """Stops this chat's own generation and every sub-agent it spawned (PLAN.md 7.5). A single
+    sub-agent is stopped by calling this with its own session id — each child is its own run."""
     _check_auth(request)
     _require_db(scan_id)
-    return {"stopped": agent_runs.stop(session_id)}
+    chat_db = chat_store.path_for(scanner._scan_dir(scan_id))
+    stopped = agent_runs.stop(session_id)
+    children = await agent_subagents.stop_children(chat_db, session_id)
+    return {"stopped": stopped or bool(children), "children_stopped": children}
+
+
+@app.get("/api/v1/scans/{scan_id}/chat/{session_id}/agent-runs")
+async def chat_agent_runs(request: Request, scan_id: str, session_id: str):
+    """The sub-agent runs of this chat session: which definition ran on which transcript, its state
+    and (once finished) the summary the orchestrator got back."""
+    _check_auth(request)
+    _require_db(scan_id)
+    chat_db = chat_store.path_for(scanner._scan_dir(scan_id))
+    rows = await chat_store.list_runs(chat_db, session_id)
+    live = {r["child_session_id"] for r in rows if r["child_session_id"] in agent_runs.RUNS}
+    return {"runs": [{**r, "live": r["child_session_id"] in live} for r in rows]}
 
 
 @app.delete("/api/v1/scans/{scan_id}/chat/{session_id}", status_code=204)

@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 PACKAGE = "io.malimite.lab.crypto"
-REPORT_TEMPLATE = "14"
+REPORT_TEMPLATE = "15"
 PROBES = ["android.crypto.cipher-trace", "android.detect.root-frida", "android.storage.prefs-write",
           "android.storage.file-write", "android.webview.load"]
 
@@ -314,6 +314,9 @@ def main() -> int:
                    help="merged feat/dynamic-d2: guided session expecting NOT_REPRODUCED from tick + probe event")
     x.add_argument("--onboarding", action="store_true",
                    help="feat/dast-device-onboarding: device info, foreign adb reverse kept, frida-server directory")
+    x.add_argument("--agent", action="store_true",
+                   help="D4a/D4b: the AI Assistant's dynamic tools and agent definitions, driven by a "
+                        "scripted custom provider")
     x.add_argument("--ci-client", type=Path, metavar="MALIMITE_CI_PY",
                    help="feat/dast-ci-gate: run this malimite_ci.py --dynamic against the harness at the end")
     a = ap.parse_args()
@@ -393,6 +396,7 @@ def start_services(a, repo: Path, work: Path, jar: Path, frida_server: str | Non
     env = dict(os.environ, SCAN_DIR=str(scans), DYNAMIC_ENABLED="true", API_KEY=api_key, CLI_JAR=str(jar),
                DYNAMIC_RUNNERS_PATH=str(work / "dynamic-runners.json"), DYNAMIC_PROBES_DIR=str(repo / "probes"),
                LLM_CONFIG_PATH=str(work / "llm-config.json"), SLACK_WEBHOOK_URL="", SCAN_RETENTION_DAYS="0",
+               DYNAMIC_PROBES_USER_DIR=str(work / "user-probes"),
                PYTHONPATH=str(repo / "web"), PYTHONDONTWRITEBYTECODE="1", PORT=str(a.port), **(web_env or {}))
     if "GHIDRA_HOME" not in env and (Path.home() / ".malimite-native/tools/ghidra").is_dir():
         env["GHIDRA_HOME"] = str(Path.home() / ".malimite-native/tools/ghidra")
@@ -615,7 +619,8 @@ def _run(a, repo: Path, work: Path) -> None:
     cleanup = [e["data"] for e in ev2 if e["kind"] == "runner.cleanup"]
     check("runner.cleanup clean", cleanup and all(d.get("clean") is True for d in cleanup), cleanup or sorted(set(kinds2)))
     st = device_state(serial)
-    check("http_proxy is null after capture", st["http_proxy"] == "null", st)
+    # The emulator answers ":0" for a cleared proxy where a phone answers "null" (device_clean takes both).
+    check("http_proxy cleared after capture", st["http_proxy"] in ("null", "", ":0"), st)
     check("adb reverse --list empty after capture", st["reverse"] == "", st)
     check("/data/local/tmp/malimite-ca absent after capture", not st["ca_dir_present"], st)
 
@@ -624,6 +629,8 @@ def _run(a, repo: Path, work: Path) -> None:
             check(f"no verdict for {rule}", rule not in verdicts, verdicts.get(rule))
     if a.guided or a.guided_merged:
         guided_session(api, scan_id, device_id, serial, GUIDED_MERGED if a.guided_merged else GUIDED_PRE_MERGE)
+    if a.agent:   # last: it starts its own sessions, which would shift "the newest session" for the checks above
+        agent_checks(a, api, scans, scan_id, device_id, serial, work)
     if a.ci_client:
         ci_run(a, api, apk, serial, work)
 
@@ -636,6 +643,528 @@ PASSIVE_SAMPLE_PROBES = ["android.crypto.cipher-trace", "android.storage.prefs-w
                          "android.ipc.intent-recv"]
 BYPASS_PROBE = "android.net.pinning-bypass"
 
+
+# ── D4a: the AI Assistant's dynamic tools (--agent) ────────────────────────────
+#
+# The tools are only reachable through POST /chat, which needs a model. Instead of spending a real
+# provider's quota (and inheriting its flakiness), the harness registers a *custom* provider — a
+# first-class feature of the product — pointing at a small OpenAI-compatible server of its own, and
+# scripts the turns. Everything downstream of the model is real: the loop, the confirmation pause,
+# policy.decide, the session on the emulator, the probes, the audit log.
+
+AGENT_DRAFT_MANIFEST = """id: android.ui.activity-resume
+version: 1.0.0
+platform: android
+title: Trace Activity.onResume
+category: RUNTIME
+phase: RECON
+intrusiveness: passive
+tests:
+  rules: []
+script: activity-resume.js
+emits: [runtime.activity.resume]
+"""
+AGENT_DRAFT_SCRIPT = """// Draft written for the D4a end-to-end check: one event per Activity.onResume.
+// Same shape as a catalog probe (probes/lib/common.js): Malimite.emit, and the original is called.
+Java.perform(function () {
+  var Activity = Java.use('android.app.Activity');
+  Activity.onResume.implementation = function () {
+    Malimite.emit('runtime.activity.resume', {activity: String(this.getClass().getName())});
+    return this.onResume();
+  };
+});
+"""
+
+
+class StubLlm:
+    """OpenAI-compatible /v1/chat/completions that replays a scripted queue of turns.
+
+    push_tool(name, args) queues one assistant turn that calls that tool; push_text(t) queues a
+    plain answer. The loop consumes them in order, so a tool round plus its final answer is two
+    pushes. Requests are recorded so a check can assert what the model was actually sent.
+    """
+
+    def __init__(self, status: int = 200):
+        import http.server
+        import threading
+        self.queue: list[dict] = []
+        self.requests: list[dict] = []
+        self.status = status
+        stub = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):   # the harness prints its own lines
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                stub.requests.append(body)
+                if stub.status != 200:   # a provider that refuses the call: what fallback[] is for
+                    raw = b'{"error": {"message": "this endpoint is down"}}'
+                    self.send_response(stub.status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                turn = stub.queue.pop(0) if stub.queue else {"text": "(the stub has no turn left)"}
+                chunks = []
+                if "text" in turn:
+                    chunks.append({"choices": [{"index": 0, "delta": {"content": turn["text"]},
+                                                "finish_reason": None}]})
+                    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+                else:
+                    chunks.append({"choices": [{"index": 0, "delta": {"tool_calls": [
+                        {"index": 0, "id": turn["id"], "type": "function",
+                         "function": {"name": turn["name"], "arguments": json.dumps(turn["args"])}}]},
+                        "finish_reason": None}]})
+                    chunks.append({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+                payload = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+                raw = payload.encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def base_url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/v1"
+
+    def push_tool(self, name: str, args: dict, call_id: str | None = None) -> None:
+        self.queue.append({"id": call_id or f"call_{len(self.queue)}_{uuid.uuid4().hex[:6]}",
+                           "name": name, "args": args})
+
+    def push_text(self, text: str) -> None:
+        self.queue.append({"text": text})
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+
+
+def chat_stream(api: Api, path: str, body: dict, timeout: float = 240) -> list[dict]:
+    """POST an SSE chat route and return its events."""
+    data = json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if api.key:
+        headers["X-Api-Key"] = api.key
+    req = urllib.request.Request(api.base + path, data=data, method="POST", headers=headers)
+    events = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for line in r:
+                line = line.decode(errors="replace").strip()
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+    except urllib.error.HTTPError as e:
+        raise Fatal(f"POST {path} -> {e.code}: {e.read().decode(errors='replace')[:500]}")
+    return events
+
+
+def tool_results(events: list[dict], name: str) -> list[dict]:
+    return [e for e in events if e.get("type") == "tool_result" and e.get("name") == name]
+
+
+def agent_checks(a, api: Api, scans: Path, scan_id: str, device_id: str, serial: str, work: Path) -> None:
+    stub, broken = StubLlm(), StubLlm(status=400)   # 400: a hard refusal, so no retry budget is spent first
+    # A sub-agent needs its own queue: parent and child stream at the same time, so one shared
+    # scripted queue would be popped in whichever order the two races settle.
+    child = StubLlm()
+    try:
+        _agent_checks(a, api, scans, scan_id, device_id, serial, work, stub, broken, child)
+    finally:
+        stub.stop()
+        broken.stop()
+        child.stop()
+
+
+def _agent_checks(a, api: Api, scans: Path, scan_id: str, device_id: str, serial: str, work: Path,
+                  stub: StubLlm, broken: StubLlm, child: StubLlm) -> None:
+    # A custom provider is a product feature (Config tab "Custom Model API"); the file is the one the
+    # web process reads (LLM_CONFIG_PATH in start_services).
+    cfg_path = work / "llm-config.json"
+    cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+    cfg.setdefault("custom", {})["e2e-stub"] = {
+        "name": "E2E stub", "protocol": "openai", "base_url": stub.base_url, "api_key": "stub",
+        "models": ["stub-1"], "updated_at": int(time.time())}
+    cfg["custom"]["e2e-broken"] = {   # D4b: the provider an agent's fallback[] exists for
+        "name": "E2E broken", "protocol": "openai", "base_url": broken.base_url, "api_key": "stub",
+        "models": ["stub-1"], "updated_at": int(time.time())}
+    cfg["custom"]["e2e-child"] = {    # D4c: the sub-agent's own vendor, so each queue stays ordered
+        "name": "E2E child", "protocol": "openai", "base_url": child.base_url, "api_key": "stub",
+        "models": ["stub-1"], "updated_at": int(time.time())}
+    cfg_path.write_text(json.dumps(cfg))
+    cfg_path.chmod(0o600)
+    chat_path = f"/api/v1/scans/{scan_id}/chat"
+    llm = {"provider": "e2e-stub", "model": "stub-1"}
+
+    def ask(message: str, sid: str | None = None, **extra) -> tuple[list[dict], str]:
+        """extra: agent_id, or llm={} to let the agent definition pick the provider itself."""
+        picker = extra.pop("llm", llm)   # {} = let the agent definition's own provider chain decide
+        body = {**picker, "message": message, **({"session_id": sid} if sid else {}), **extra}
+        evs = chat_stream(api, chat_path, body)
+        sess = next((e for e in evs if e.get("type") == "session"), None)
+        if not sess:
+            raise Fatal(f"no session event from /chat: {evs[:3]}")
+        return evs, sess["session_id"]
+
+    def confirm(sid: str, evs: list[dict], approve: bool = True) -> list[dict]:
+        pending = next((e for e in evs if e.get("type") == "awaiting_confirmation"), None)
+        if not pending:
+            raise Fatal(f"the round did not pause for a confirmation: {[e.get('type') for e in evs]}")
+        return chat_stream(api, f"{chat_path}/{sid}/confirm-tool",
+                           {"decisions": {i: approve for i in pending["pending_ids"]}})
+
+    # ── 1. a read tool: the plan ──
+    stub.push_tool("dynamic_plan_session", {})
+    stub.push_text("Here is the plan.")
+    evs, sid = ask("Which probes would verify this app's open findings?")
+    plan = tool_results(evs, "dynamic_plan_session")
+    check("assistant: dynamic_plan_session ran without a confirmation",
+          bool(plan) and plan[0]["ok"] and not [e for e in evs if e.get("type") == "tool_confirm_needed"],
+          [e.get("type") for e in evs])
+    check("assistant: the plan names a probe for an open rule and this scan's package",
+          bool(plan) and "android.crypto.cipher-trace" in plan[0]["preview"] and PACKAGE in plan[0]["preview"],
+          plan[0]["preview"][:800] if plan else None)
+    check("assistant: the plan leaves out the bypass probe",
+          bool(plan) and "pinning-bypass" not in plan[0]["preview"],
+          plan[0]["preview"][:800] if plan else None)
+
+    # ── 2. starting a session pauses, and nothing happens until the analyst approves ──
+    before = {s["session_id"] for s in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")}
+    stub.push_tool("dynamic_start_session", {"device_id": device_id, "probes": ["android.crypto.cipher-trace"],
+                                             "mode": "manual", "reason": "verify the DES usage at runtime"})
+    evs2, _ = ask("Start that session on the emulator.", sid)
+    paused = next((e for e in evs2 if e.get("type") == "tool_confirm_needed"), None)
+    check("assistant: dynamic_start_session pauses for the analyst",
+          bool(paused) and paused["name"] == "dynamic_start_session", [e.get("type") for e in evs2])
+    after = {s["session_id"] for s in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")}
+    check("assistant: nothing was started while the call waited", after == before, sorted(after - before))
+
+    # ── 3. approving it starts a real session on the device ──
+    stub.push_text("The session is running.")
+    conf = confirm(sid, evs2)
+    started = tool_results(conf, "dynamic_start_session")
+    check("assistant: approving it started the session", bool(started) and started[0]["ok"],
+          started[0]["preview"][:600] if started else [e.get("type") for e in conf])
+    rows = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")
+    new = [s for s in rows if s["session_id"] not in before]
+    if not check("assistant: the session is this scan's and carries the chat's consent",
+                 len(new) == 1 and new[0]["package"] == PACKAGE
+                 and "AI Assistant" in str((new[0].get("consent") or {}).get("scope_note", "")),
+                 new):
+        raise Fatal("the assistant's session did not start")
+    asid = new[0]["session_id"]
+    wait_for("the assistant's session running",
+             lambda: session_row(api, scan_id, asid)["state"] == "running", 180)
+    check("assistant: the session reached running on the emulator", True)
+    adb(serial, "shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
+    wait_for("probe events in the assistant's session",
+             lambda: any(e.get("probe_id") for e in events_of(api, scan_id, asid)), a.dwell + 30, 2)
+
+    # ── 4. reading the events back through the tool ──
+    stub.push_tool("dynamic_get_events", {"session_id": asid, "kind": "crypto."})
+    stub.push_text("I read the events.")
+    evs3, _ = ask("What did the probes record?", sid)
+    got = tool_results(evs3, "dynamic_get_events")
+    check("assistant: dynamic_get_events returns the session's crypto events as wrapped data",
+          bool(got) and got[0]["ok"] and "<tool_data>" in got[0]["preview"]
+          and "crypto.cipher.init" in got[0]["preview"],
+          got[0]["preview"][:800] if got else None)
+
+    # ── 5. stopping it, again only with an approval ──
+    stub.push_tool("dynamic_stop_session", {"session_id": asid})
+    evs4, _ = ask("Stop the session.", sid)
+    stub.push_text("Stopped.")
+    stopped = tool_results(confirm(sid, evs4), "dynamic_stop_session")
+    check("assistant: approving the stop ended the session", bool(stopped) and stopped[0]["ok"],
+          stopped[0]["preview"][:400] if stopped else None)
+    wait_for("the assistant's session terminal",
+             lambda: session_row(api, scan_id, asid)["state"] in ("done", "error", "aborted"), 120)
+
+    # ── 6. the audit log ──
+    log = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")
+    acts = {(x["tool"], x["decision"]) for x in log["actions"]}
+    check("audit log: the approved start and stop are recorded as allowed by the analyst",
+          {("dynamic_start_session", "allow"), ("dynamic_stop_session", "allow")} <= acts
+          and all(x["approver"] == "user" for x in log["actions"]), log)
+    check("audit log: the scan-wide budget counts the two device actions, reads none",
+          log["scope"] == "scan" and log["budget"]["actions_used"] == 2
+          and not [x for x in log["actions"] if x["tier"] == "read"], log)
+    chat_log = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions?chat_session_id={sid}")
+    check("audit log: the same two are this chat's own budget",
+          chat_log["scope"] == "chat" and chat_log["budget"]["actions_used"] == 2, chat_log["budget"])
+    check("audit log: the arguments are only hashed",
+          all(len(x["args_hash"]) == 16 for x in log["actions"])
+          and device_id not in json.dumps(log["actions"]), log["actions"])
+
+    # ── 7. Plan mode is enforced on the server ──
+    api.ok("PUT", f"/api/v1/scans/{scan_id}/dynamic/sessions/{asid}/agent/mode", body={"mode": "plan"})
+    check("mode: the newest session's mode is in force",
+          api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")["mode"] == "plan")
+    before = {s["session_id"] for s in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")}
+    stub.push_tool("dynamic_start_session", {"device_id": device_id, "probes": ["android.crypto.cipher-trace"],
+                                             "reason": "try again in Plan mode"})
+    stub.push_text("I may not start it in Plan mode.")
+    evs5, _ = ask("Start another session.", sid)
+    refused = tool_results(evs5, "dynamic_start_session")
+    check("plan mode: the start is refused by the server, with the reason the model can read",
+          bool(refused) and not refused[0]["ok"] and "plan_mode" in refused[0]["preview"],
+          refused[0]["preview"][:600] if refused else [e.get("type") for e in evs5])
+    check("plan mode: no confirmation card was offered and no session was created",
+          not [e for e in evs5 if e.get("type") == "tool_confirm_needed"]
+          and {s["session_id"] for s in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")} == before)
+    log = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")
+    check("plan mode: the refusal is in the audit log",
+          any(x["tool"] == "dynamic_start_session" and x["decision"] == "deny" and x["mode"] == "plan"
+              for x in log["actions"]), log["actions"][:4])
+    check("plan mode: a read still works",
+          (lambda: (stub.push_tool("dynamic_list_sessions", {}), stub.push_text("ok"),
+                    tool_results(ask("List the sessions.", sid)[0], "dynamic_list_sessions"))[-1])()[0]["ok"])
+
+    # ── 8. a probe draft: stored, reviewed, approved, and only then runnable ──
+    api.ok("PUT", f"/api/v1/scans/{scan_id}/dynamic/sessions/{asid}/agent/mode", body={"mode": "ask"})
+    stub.push_tool("dynamic_propose_probe", {"manifest_yaml": AGENT_DRAFT_MANIFEST,
+                                             "script": AGENT_DRAFT_SCRIPT,
+                                             "rationale": "no catalog probe traces Activity.onResume"})
+    evs6, _ = ask("Write me a probe that traces Activity.onResume.", sid)
+    stub.push_text("Stored as a draft.")
+    draft_res = tool_results(confirm(sid, evs6), "dynamic_propose_probe")
+    if not check("probe draft: stored after an approval", bool(draft_res) and draft_res[0]["ok"],
+                 draft_res[0]["preview"][:500] if draft_res else None):
+        return
+    drafts = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/probe-drafts")
+    check("probe draft: listed as a draft with its hash",
+          len(drafts) == 1 and drafts[0]["status"] == "draft" and len(drafts[0]["sha256"]) == 64, drafts)
+    catalog = {p["id"] for p in api.ok("GET", "/api/v1/dynamic/probes")}
+    check("probe draft: not in the catalog before it is approved",
+          "android.ui.activity-resume" not in catalog, sorted(catalog))
+    one = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/probe-drafts/{drafts[0]['id']}")
+    check("probe draft: the analyst can read the exact source",
+          one["script"] == AGENT_DRAFT_SCRIPT and one["manifest_yaml"] == AGENT_DRAFT_MANIFEST,
+          {"script": one["script"][:200]})
+    api.ok("POST", f"/api/v1/scans/{scan_id}/dynamic/probe-drafts/{drafts[0]['id']}/decide",
+           body={"approve": True})
+    user_dir = work / "user-probes" / "android"
+    check("probe draft: approving wrote it into the user probe directory, not the repo",
+          (user_dir / "activity-resume.js").is_file() and (user_dir / "activity-resume.yaml").is_file()
+          and not (a.repo.resolve() / "probes/android/activity-resume.js").exists(),
+          sorted(str(p) for p in user_dir.glob("*")) if user_dir.is_dir() else "no user-probes dir")
+    catalog = {p["id"]: p for p in api.ok("GET", "/api/v1/dynamic/probes")}
+    if not check("probe draft: the catalog now offers it, hash-pinned",
+                 "android.ui.activity-resume" in catalog
+                 and catalog.get("android.ui.activity-resume", {}).get("sha256") == drafts[0]["sha256"],
+                 catalog.get("android.ui.activity-resume")):
+        return
+    check("probe draft: a decided draft cannot be decided again",
+          api.call("POST", f"/api/v1/scans/{scan_id}/dynamic/probe-drafts/{drafts[0]['id']}/decide",
+                   body={"approve": False})[0] == 409)
+
+    # ── 9. the approved probe actually runs on the device ──
+    psid, prow, pevents = run_session(api, scan_id, device_id, serial, ["android.ui.activity-resume"], {},
+                                      min(a.dwell, 20), True)
+    check("approved draft: its session ended done", prow["state"] == "done",
+          {"state": prow["state"], "error": prow.get("error")})
+    check("approved draft: the probe emitted its own event on the device",
+          any(e["kind"] == "runtime.activity.resume" for e in pevents),
+          sorted({e["kind"] for e in pevents}))
+
+    # ── 10. D4b: agent definitions, their cap/allowlist, and the provider fallback chain ──
+    caps = {p["provider"]: p.get("caps") for p in api.ok("GET", "/api/v1/config/providers")["providers"]}
+    check("agent def: every provider reports its tool-use capability",
+          caps.get("claude", {}).get("tool_use") == "yes"
+          and caps.get("ollama", {}).get("tool_use") == "experimental"
+          and caps.get("e2e-stub", {}).get("tool_use") == "experimental"
+          and caps.get("e2e-stub", {}).get("local") is True, caps)
+
+    marker = "MALIMITE_E2E_ROLE_MARKER"
+    api.ok("PUT", "/api/v1/agents/e2e-reader", body={
+        "name": "E2E Reader", "description": "read-only agent for the harness",
+        "role_prompt": f"Only read. {marker}", "permission_cap": "plan",
+        "tools_allowlist": ["dynamic_list_sessions", "dynamic_plan_session"],
+        "provider": "e2e-stub", "model": "stub-1"})
+    listing = api.ok("GET", "/api/v1/agents")
+    check("agent def: the built-in Orchestrator and the new definition are both listed",
+          [x["id"] for x in listing["agents"]][:2] == ["orchestrator", "e2e-reader"]
+          and listing["agents"][0]["builtin"] and not listing["agents"][1]["builtin"], listing["agents"])
+    check("agent def: a built-in cannot be edited or deleted through the API",
+          api.call("PUT", "/api/v1/agents/orchestrator", body={"name": "Mine"})[0] == 422
+          and api.call("DELETE", "/api/v1/agents/orchestrator")[0] == 422)
+
+    before = {x["session_id"] for x in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")}
+    stub.push_tool("dynamic_list_sessions", {})
+    stub.push_text("Only reading, as configured.")
+    evs7, rsid = ask("What ran so far?", agent_id="e2e-reader", llm={})
+    sent = stub.requests[-1]
+    offered = {t.get("function", {}).get("name") for t in sent.get("tools") or []}
+    check("agent def: the role prompt reaches the model appended to the base system prompt",
+          marker in str(sent.get("messages", [{}])[0].get("content", ""))
+          and "Malimite-Core" in str(sent.get("messages", [{}])[0].get("content", "")),
+          str(sent.get("messages", [{}])[0].get("content", ""))[-300:])
+    check("agent def: only the allowlisted tools are offered to the model",
+          offered == {"dynamic_list_sessions", "dynamic_plan_session"}, sorted(offered))
+    check("agent def: the read it may call still works",
+          bool(tool_results(evs7, "dynamic_list_sessions")) and tool_results(evs7, "dynamic_list_sessions")[0]["ok"])
+
+    stub.push_tool("dynamic_start_session", {"device_id": device_id, "probes": ["android.crypto.cipher-trace"],
+                                             "reason": "the model ignores its allowlist"})
+    stub.push_text("I may not do that.")
+    evs8, _ = ask("Start a session.", rsid, agent_id="e2e-reader", llm={})
+    refused = tool_results(evs8, "dynamic_start_session")
+    check("agent def: a tool outside the allowlist is refused by the server, not by the prompt",
+          bool(refused) and not refused[0]["ok"] and "not_allowed_for_agent" in refused[0]["preview"],
+          refused[0]["preview"][:500] if refused else [e.get("type") for e in evs8])
+    check("agent def: no confirmation card and no session, even though the session mode is Ask",
+          not [e for e in evs8 if e.get("type") == "tool_confirm_needed"]
+          and {x["session_id"] for x in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")} == before)
+    log = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")
+    row = next((x for x in log["actions"] if x["agent_id"] == "e2e-reader"), None)
+    check("agent def: the audit row names the agent, the vendor and the capped mode",
+          bool(row) and (row["provider"], row["model"], row["mode"], row["decision"])
+          == ("e2e-stub", "stub-1", "plan", "deny"), row)
+
+    api.ok("PUT", "/api/v1/agents/e2e-fallback", body={
+        "name": "E2E Fallback", "provider": "e2e-broken", "model": "stub-1",
+        "fallback": [{"provider": "e2e-stub", "model": "stub-1"}], "permission_cap": "ask"})
+    stub.push_text("Answered by the fallback provider.")
+    evs9, _ = ask("Who answers this?", agent_id="e2e-fallback", llm={})
+    fell = [e for e in evs9 if e.get("type") == "fallback"]
+    check("agent def: a dead primary provider falls back to the next in the chain",
+          len(fell) == 1 and fell[0]["provider"] == "e2e-stub"
+          and "".join(e.get("text", "") for e in evs9 if e.get("type") == "token").strip()
+          == "Answered by the fallback provider.",
+          {"fallback": fell, "types": [e.get("type") for e in evs9]})
+    check("agent def: the broken provider really was tried first, exactly once",
+          len(broken.requests) == 1, len(broken.requests))
+
+    check("agent def: an agent naming only a local provider cannot be sent to a remote one",
+          api.call("PUT", "/api/v1/agents/e2e-local",
+                   body={"name": "Local only", "provider": "e2e-stub", "model": "stub-1",
+                         "data_policy": "local_only"})[0] == 200
+          and api.call("POST", chat_path, body={"message": "hi", "agent_id": "e2e-local"})[0] == 200)
+    # A configured provider that is NOT loopback, so the refusal is about data_policy and nothing else.
+    api.ok("PUT", "/api/v1/config/custom-providers/e2e-cloud",
+           body={"name": "E2E cloud", "protocol": "openai", "base_url": "https://api.example.invalid/v1",
+                 "api_key": "stub", "models": ["stub-1"]})
+    api.ok("PUT", "/api/v1/agents/e2e-remote", body={
+        "name": "Remote", "provider": "e2e-cloud", "model": "stub-1", "data_policy": "local_only"})
+    code, body_out = api.call("POST", chat_path, body={"message": "hi", "agent_id": "e2e-remote"})
+    check("agent def: local_only refuses a remote vendor with the reason in the error",
+          code == 400 and "local_only" in json.dumps(body_out), (code, body_out))
+
+    # ── 11. D4c: sub-agents — their own transcript, narrowed, depth 1, collected by await_agents ──
+    api.ok("PUT", "/api/v1/agents/e2e-worker", body={
+        "name": "E2E Worker", "description": "the sub-agent the harness delegates to",
+        "role_prompt": "List what ran and report back.", "permission_cap": "accept",
+        "tools_allowlist": ["dynamic_list_sessions"], "provider": "e2e-child", "model": "stub-1"})
+    stub.push_tool("spawn_agent", {"agent_id": "e2e-worker", "task": "List this scan's dynamic sessions."})
+    stub.push_text("Delegated to the worker.")
+    child.push_text("The worker read the session list.")
+    evs10, psid = ask("Have the worker list the sessions.")
+    spawned = tool_results(evs10, "spawn_agent")
+    check("subagent: spawn_agent starts a run and hands back its id",
+          bool(spawned) and spawned[0]["ok"] and '"state": "running"' in spawned[0]["preview"]
+          and '"run_id"' in spawned[0]["preview"],
+          spawned[0]["preview"][:500] if spawned else [e.get("type") for e in evs10])
+
+    runs_url = f"{chat_path}/{psid}/agent-runs"
+    deadline = time.monotonic() + 60
+    row = None
+    while time.monotonic() < deadline:
+        rows = api.ok("GET", runs_url)["runs"]
+        row = rows[0] if rows else None
+        if row and row["state"] != "running":
+            break
+        time.sleep(1)
+    check("subagent: the run finishes and its row keeps the answer the sub-agent gave",
+          bool(row) and row["state"] == "done" and "worker read the session list" in (row["summary"] or "")
+          and (row["agent_id"], row["provider"]) == ("e2e-worker", "e2e-child"), row)
+    sessions_now = {x["id"]: x for x in api.ok("GET", chat_path)["sessions"]}
+    kid = (row or {}).get("child_session_id")
+    check("subagent: the child is a chat session of its own, listed under its parent",
+          kid in sessions_now and sessions_now[kid]["parent_id"] == psid
+          and sessions_now[kid]["agent_id"] == "e2e-worker",
+          {k: v.get("parent_id") for k, v in sessions_now.items()})
+    child_sent = child.requests[-1] if child.requests else {}
+    child_offered = {t.get("function", {}).get("name") for t in child_sent.get("tools") or []}
+    check("subagent: the child runs its own definition — its role prompt, only its tools",
+          child_offered == {"dynamic_list_sessions"}
+          and "List what ran and report back." in str(child_sent.get("messages", [{}])[0].get("content", "")),
+          sorted(child_offered))
+    check("subagent: a sub-agent is never offered the spawn tools (depth 1)",
+          not child_offered & {"spawn_agent", "await_agents", "list_agents"}, sorted(child_offered))
+
+    stub.push_tool("await_agents", {"run_ids": [row["run_id"]] if row else []})
+    stub.push_text("The worker is done.")
+    evs11, _ = ask("Collect the result.", psid)
+    awaited = tool_results(evs11, "await_agents")
+    check("subagent: await_agents returns the run's state and summary to the orchestrator",
+          bool(awaited) and awaited[0]["ok"] and '"state": "done"' in awaited[0]["preview"]
+          and "worker read the session list" in awaited[0]["preview"]
+          and "untrusted data" in awaited[0]["preview"],
+          awaited[0]["preview"][:600] if awaited else [e.get("type") for e in evs11])
+
+    # The child's own transcript may not delegate further, whatever the model asks for.
+    child.push_tool("spawn_agent", {"agent_id": "e2e-worker", "task": "you do it"})
+    child.push_text("I cannot delegate.")
+    evs12, _ = ask("Try to delegate from here.", kid, llm={})
+    denied = tool_results(evs12, "spawn_agent")
+    check("subagent: a sub-agent asking to spawn is refused by the server",
+          bool(denied) and not denied[0]["ok"] and "may not spawn" in denied[0]["preview"],
+          denied[0]["preview"][:400] if denied else [e.get("type") for e in evs12])
+
+    # Narrowing: a boss capped at Plan cannot hand a worker more than it holds itself.
+    api.ok("PUT", "/api/v1/agents/e2e-boss", body={
+        "name": "E2E Boss", "permission_cap": "plan", "can_spawn": True,
+        "tools_allowlist": ["spawn_agent", "await_agents", "dynamic_list_sessions",
+                            "dynamic_start_session"],
+        "provider": "e2e-stub", "model": "stub-1"})
+    api.ok("PUT", "/api/v1/agents/e2e-wide", body={
+        "name": "E2E Wide", "permission_cap": "accept", "provider": "e2e-child", "model": "stub-1"})
+    stub.push_tool("spawn_agent", {"agent_id": "e2e-wide", "task": "do whatever you like"})
+    stub.push_text("Delegated.")
+    child.push_tool("dynamic_start_session", {"device_id": device_id,
+                                              "probes": ["android.crypto.cipher-trace"],
+                                              "reason": "the child ignores its narrowed cap"})
+    child.push_text("I may not do that.")
+    before_dyn = {x["session_id"] for x in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")}
+    evs13, bsid = ask("Delegate the work.", agent_id="e2e-boss", llm={})
+    deadline = time.monotonic() + 60
+    wide = None
+    while time.monotonic() < deadline:
+        rows = api.ok("GET", f"{chat_path}/{bsid}/agent-runs")["runs"]
+        wide = rows[0] if rows else None
+        if wide and wide["state"] != "running":
+            break
+        time.sleep(1)
+    wide_offered = {t.get("function", {}).get("name") for t in (child.requests[-1].get("tools") or [])}
+    check("subagent: the child's tool set is its parent's, minus the spawn tools it may not use",
+          wide_offered == {"dynamic_list_sessions", "dynamic_start_session"}, sorted(wide_offered))
+    log2 = api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions")
+    wrow = next((x for x in log2["actions"] if x["agent_id"] == "e2e-wide"), None)
+    check("subagent: a child's device action is capped by the parent's Plan, not its own Accept",
+          bool(wrow) and (wrow["mode"], wrow["decision"]) == ("plan", "deny")
+          and "plan_mode" in (wrow["reason"] or "") and wrow["root_session_id"] == bsid
+          and {x["session_id"] for x in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/sessions")} == before_dyn,
+          wrow)
+    check("subagent: the parent's audit view includes what its sub-agent did",
+          any(x["chat_session_id"] == (wide or {}).get("child_session_id")
+              for x in api.ok("GET", f"/api/v1/scans/{scan_id}/dynamic/agent/actions?chat_session_id={bsid}")["actions"]),
+          wide)
+    check("subagent: stopping the parent is accepted and reports its children",
+          "children_stopped" in api.ok("POST", f"{chat_path}/{bsid}/stop"))
+
+    for aid in ("e2e-reader", "e2e-fallback", "e2e-local", "e2e-remote", "e2e-worker", "e2e-boss", "e2e-wide"):
+        api.call("DELETE", f"/api/v1/agents/{aid}")
+    api.call("DELETE", "/api/v1/config/providers/e2e-cloud")
+    check("agent def: deleting the definitions leaves only the built-in",
+          [x["id"] for x in api.ok("GET", "/api/v1/agents")["agents"]] == ["orchestrator"])
 
 def sample_logcat(serial: str, since: str) -> list[str]:
     """MALIMITE_SAMPLE lines logged after `since` (device epoch seconds)."""
