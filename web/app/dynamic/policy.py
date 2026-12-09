@@ -34,10 +34,22 @@ ALLOW, ASK, DENY = "allow", "ask", "deny"
 TIERS: dict[str, str] = {
     "dynamic_list_sessions": "read",
     "dynamic_get_events": "read",
+    "dynamic_get_flows": "read",
+    "dynamic_get_flow_detail": "read",
     "dynamic_get_verdicts": "read",
+    "dynamic_triage_session": "read",
+    "dynamic_list_overrides": "read",
     "dynamic_plan_session": "read",
     "dynamic_propose_probe": "observe",
+    "dynamic_mark_evidence": "observe",
+    "dynamic_unmark_evidence": "observe",
+    "dynamic_set_override": "observe",
+    "dynamic_tick_checklist": "observe",
+    "dynamic_finalize_session": "observe",
     "dynamic_start_session": "modify_device",
+    "dynamic_pause_session": "modify_device",
+    "dynamic_resume_session": "modify_device",
+    "dynamic_reattach_session": "modify_device",
     "dynamic_stop_session": "modify_device",
 }
 

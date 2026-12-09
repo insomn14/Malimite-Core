@@ -327,5 +327,141 @@ class ProbeDraftTests(DynamicToolTestCase):
         self.assertFalse(Path(settings.dynamic_probes_user_dir).exists())
 
 
+class Phase1ControlAndFlowTests(DynamicToolTestCase):
+    async def test_flows_tools_list_and_return_strictly_redacted_details(self):
+        from web.app.dynamic import flows as flows_mod
+        await self._session()
+        path = await ensure_dynamic_store(self.scan_dir)
+        async with aiosqlite.connect(path) as db:
+            await flows_mod.insert_flow(db, "s-1", 0, 1000, {
+                "flow_id": "f-1", "method": "POST", "scheme": "http", "host": "api.example",
+                "path": "/login", "query": "token=***", "query_raw": "token=querysecret",
+                "status": 200, "cleartext": True,
+                "req_headers": {
+                    "Authorization": {"len": 18, "sha256_8": "1234abcd",
+                                      "preview_masked": "Bear***cret", "raw": "Bearer supersecret"},
+                    "X-Trace": "ok",
+                },
+                "resp_headers": {
+                    "Set-Cookie": {"len": 13, "sha256_8": "5678efgh",
+                                   "preview_masked": "sid=***cret", "raw": "sid=topsecret"},
+                },
+                "req_body": {"size": 15, "preview": "user=alice&pass=***", "raw_preview": "user=alice&pass=rawbodysecret"},
+                "resp_body": {"size": 13, "preview": "{\"ok\":true}", "raw_preview": "{\"token\":\"rawrespsecret\"}"},
+            })
+            await db.commit()
+        ok, out = await self.run_tool("dynamic_get_flows", {"session_id": "s-1", "cleartext": True})
+        self.assertTrue(ok, out)
+        self.assertIn("f-1", out)
+        ok, detail = await self.run_tool("dynamic_get_flow_detail", {"session_id": "s-1", "flow_id": "f-1"})
+        self.assertTrue(ok, detail)
+        for secret in ("Bearer supersecret", "sid=topsecret", "rawbodysecret", "rawrespsecret", "querysecret"):
+            self.assertNotIn(secret, detail)
+        self.assertIn("X-Trace", detail)
+        self.assertIn("Bear***cret", detail)
+
+    async def test_pause_resume_reattach_tick_checklist_and_finalize_tools(self):
+        await self._session(state="running", agent_mode="ask")
+        with patch("web.app.agent.dynamic_tools.dyn_sessions.control",
+                   side_effect=lambda sid, op: {"session_id": sid, "state": op}) as ctl:
+            for tool, op in (("dynamic_pause_session", "pause"),
+                             ("dynamic_resume_session", "resume"),
+                             ("dynamic_reattach_session", "reattach")):
+                ok, out = await self.run_tool(tool, {"session_id": "s-1"})
+                self.assertTrue(ok, out)
+                self.assertIn(op, out)
+            self.assertEqual([c.args for c in ctl.call_args_list],
+                             [("s-1", "pause"), ("s-1", "resume"), ("s-1", "reattach")])
+        with patch("web.app.agent.dynamic_tools.dyn_sessions.set_checklist",
+                   return_value={"session_id": "s-1", "rule_id": "MASTG-TEST-0221", "done": True}) as chk:
+            ok, out = await self.run_tool("dynamic_tick_checklist",
+                                          {"session_id": "s-1", "rule_id": "MASTG-TEST-0221", "done": True})
+            self.assertTrue(ok, out)
+            chk.assert_called_once_with(SCAN, "s-1", "MASTG-TEST-0221", True)
+        with patch("web.app.agent.dynamic_tools.finalize_mod.finalize",
+                   return_value={"session_id": "s-1", "verdicts": 1}) as fin:
+            ok, out = await self.run_tool("dynamic_finalize_session", {"session_id": "s-1"})
+            self.assertTrue(ok, out)
+            fin.assert_called_once_with(SCAN, "s-1")
+
+    async def test_start_session_forwards_traffic_mode_system_ca_and_logcat(self):
+        await self._session(state="done", agent_mode="ask")
+        with patch("web.app.agent.dynamic_tools.dyn_sessions.create_and_start",
+                   return_value={"session_id": "s-new", "state": "starting", "probes": []}) as start:
+            ok, out = await self.run_tool("dynamic_start_session", {
+                "device_id": "emu-5554", "probes": ["android.crypto.cipher-trace"],
+                "mode": "guided", "capture_traffic": True, "capture_logcat": True,
+                "system_ca": True, "traffic_mode": "tunnel", "reason": "full capture"})
+            self.assertTrue(ok, out)
+            body = start.call_args.args[1]
+            self.assertTrue(body.options.capture_traffic)
+            self.assertTrue(body.options.capture_logcat)
+            self.assertTrue(body.options.system_ca)
+            self.assertEqual(body.options.traffic_mode, "tunnel")
+
+
+class Phase2CopilotTriageTests(DynamicToolTestCase):
+    async def test_triage_session_combines_network_candidates_events_verdicts_and_open_rules(self):
+        from web.app.dynamic import flows as flows_mod
+        await self._session(state="running", events=[("crypto.cipher.init", {"algorithm": "DES"})])
+        path = await ensure_dynamic_store(self.scan_dir)
+        async with aiosqlite.connect(path) as db:
+            await flows_mod.insert_flow(db, "s-1", 0, 1000, {
+                "flow_id": "f-clear", "method": "GET", "scheme": "http", "host": "api.example",
+                "path": "/config", "status": 200, "cleartext": True,
+            })
+            await db.commit()
+        rows = [{"rule_id": "MASTG-TEST-0221", "status": "open"},
+                {"rule_id": "MASTG-TEST-0232", "status": "open"}]
+        prov = [{"rule_id": "MASTG-TEST-0221", "verdict": "CONFIRMED", "evidence": [0]}]
+        with patch("web.app.db.get_vulnerabilities_brief", return_value=rows), \
+             patch("web.app.agent.dynamic_tools.finalize_mod.provisional", return_value=prov), \
+             patch("web.app.agent.dynamic_tools.evidence.all_by_rule", return_value={"MASTG-TEST-0221": [{"flow_id": "f-clear"}]}):
+            ok, out = await self.run_tool("dynamic_triage_session", {"session_id": "s-1"})
+        self.assertTrue(ok, out)
+        data = json.loads(out.replace("<tool_data>", "").replace("</tool_data>", ""))
+        self.assertEqual(data["flow_count"], 1)
+        self.assertEqual(data["network_candidates"][0]["kind"], "cleartext_http")
+        self.assertTrue(data["verdicts_provisional"])
+        self.assertEqual(data["evidence_counts_by_rule"], {"MASTG-TEST-0221": 1})
+        self.assertEqual(data["event_counts_by_kind"], {"crypto.cipher.init": 1})
+        self.assertEqual(data["undecided_open_rules"], ["MASTG-TEST-0232"])
+
+    async def test_evidence_override_and_session_error_handling(self):
+        from web.app.dynamic.sessions import NotFound
+        await self._session(state="done", agent_mode="ask")
+        with patch("web.app.agent.dynamic_tools.evidence.mark",
+                   return_value={"rule_id": "MASTG-TEST-0221", "flow_id": "f-1", "evidence": []}) as mk:
+            ok, out = await self.run_tool("dynamic_mark_evidence", {
+                "session_id": "s-1", "flow_id": "f-1", "rule_id": "MASTG-TEST-0221",
+                "note": "Cleartext auth header"})
+            self.assertTrue(ok, out)
+            self.assertEqual(mk.call_args.kwargs["actor"], "agent:orchestrator")
+        with patch("web.app.agent.dynamic_tools.evidence.unmark",
+                   return_value={"rule_id": "MASTG-TEST-0221", "flow_id": "f-1", "removed": 1}) as um:
+            ok, out = await self.run_tool("dynamic_unmark_evidence", {
+                "rule_id": "MASTG-TEST-0221", "flow_id": "f-1"})
+            self.assertTrue(ok, out)
+            um.assert_called_once_with(SCAN, "MASTG-TEST-0221", "f-1")
+        with patch("web.app.agent.dynamic_tools.overrides.set_override",
+                   return_value={"override": {"rule_id": "MASTG-TEST-0221", "verdict": None}}) as ov:
+            ok, out = await self.run_tool("dynamic_set_override", {
+                "rule_id": "MASTG-TEST-0221", "verdict": "CLEAR",
+                "reason": "Revert back to the automated session verdict after review"})
+            self.assertTrue(ok, out)
+            self.assertIsNone(ov.call_args.args[2])
+        with patch("web.app.agent.dynamic_tools.overrides.list_current",
+                   return_value=[{"rule_id": "MASTG-TEST-0221", "verdict": "CONFIRMED"}]):
+            ok, out = await self.run_tool("dynamic_list_overrides", {})
+            self.assertTrue(ok, out)
+            self.assertIn("CONFIRMED", out)
+        # SessionError becomes a clean non-raising tool error string
+        with patch("web.app.agent.dynamic_tools.evidence.mark", side_effect=NotFound("No such flow")):
+            ok, out = await self.run_tool("dynamic_mark_evidence", {
+                "session_id": "s-1", "flow_id": "missing", "rule_id": "MASTG-TEST-0221", "note": "x"})
+            self.assertFalse(ok)
+            self.assertIn("No such flow", out)
+
+
 if __name__ == "__main__":
     unittest.main()

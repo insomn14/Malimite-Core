@@ -25,24 +25,43 @@ class DecideTests(unittest.TestCase):
 
     def test_reads_are_allowed_in_every_mode(self):
         for mode in policy.MODES:
-            for tool in ("dynamic_list_sessions", "dynamic_get_events", "dynamic_get_verdicts",
-                         "dynamic_plan_session"):
+            for tool in ("dynamic_list_sessions", "dynamic_get_events", "dynamic_get_flows",
+                         "dynamic_get_flow_detail", "dynamic_get_verdicts", "dynamic_triage_session",
+                         "dynamic_list_overrides", "dynamic_plan_session"):
                 d = policy.decide(tool, {}, mode=mode)
                 self.assertEqual((d.decision, d.tier), (policy.ALLOW, "read"), (mode, tool))
 
     def test_plan_mode_denies_every_device_action_and_says_why(self):
-        for tool in ("dynamic_start_session", "dynamic_stop_session", "dynamic_propose_probe"):
+        for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
+                     "dynamic_reattach_session", "dynamic_stop_session", "dynamic_tick_checklist",
+                     "dynamic_finalize_session", "dynamic_mark_evidence", "dynamic_unmark_evidence",
+                     "dynamic_set_override", "dynamic_propose_probe"):
             d = policy.decide(tool, {}, mode="plan")
             self.assertEqual(d.decision, policy.DENY, tool)
             self.assertIn("plan_mode", d.reason)
 
     def test_ask_mode_asks_for_both_tiers(self):
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_pause_session", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_reattach_session", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_mark_evidence", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_unmark_evidence", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_set_override", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_tick_checklist", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_finalize_session", {}, mode="ask").decision, policy.ASK)
 
     def test_accept_mode_lets_a_draft_through_but_still_asks_before_the_device(self):
         self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_mark_evidence", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_unmark_evidence", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_set_override", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_tick_checklist", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_finalize_session", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode="accept").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_pause_session", {}, mode="accept").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_resume_session", {}, mode="accept").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_reattach_session", {}, mode="accept").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_stop_session", {}, mode="accept").decision, policy.ASK)
 
     def test_bypass_runs_device_actions_without_asking_but_keeps_every_floor(self):

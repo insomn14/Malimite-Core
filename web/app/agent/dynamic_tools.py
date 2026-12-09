@@ -14,9 +14,11 @@ import logging
 from typing import Any
 
 from ..config import settings
-from ..dynamic import drafts, policy, probes as probe_catalog, routes as dyn_routes, sessions as dyn_sessions
-from ..dynamic.models import ConsentIn, ProbeRequest, SessionCreate, SessionOptions
+from ..dynamic import drafts, evidence, finalize as finalize_mod, flows, overrides, policy, probes as probe_catalog, routes as dyn_routes, sessions as dyn_sessions
+from ..dynamic.models import ConsentIn, EvidenceIn, ProbeRequest, SessionCreate, SessionOptions, VerdictOverrideIn, validate_rule_id
 from .toolspec import I as _I, S as _S, Ctx, j as _j, spec as _spec
+
+_B = {"type": "boolean"}
 
 log = logging.getLogger("malimite")
 
@@ -35,11 +37,28 @@ SPECS = [
           "notes), oldest first. Sensitive values are already redacted by the runner. Filter with `kind` "
           "(prefix match, e.g. 'crypto.') and page with `after_seq`.",
           {"session_id": _S, "kind": _S, "after_seq": _I, "limit": _I}, ["session_id"]),
+    _spec("dynamic_get_flows",
+          "Captured HTTP(S) traffic flows of a dynamic session, oldest first: method, scheme, host, path, "
+          "status, cleartext flag and timing. Filter by `host`, substring `q` or `cleartext` (boolean), "
+          "and page with `after_seq`. Use dynamic_get_flow_detail to inspect redacted headers and bodies.",
+          {"session_id": _S, "host": _S, "q": _S, "cleartext": _B, "after_seq": _I, "limit": _I},
+          ["session_id"]),
+    _spec("dynamic_get_flow_detail",
+          "Inspect one captured HTTP(S) flow's headers and request/response bodies. Always returns redacted "
+          "data (sensitive headers and credentials stay masked) so secrets never leave the scan store.",
+          {"session_id": _S, "flow_id": _S}, ["session_id", "flow_id"]),
     _spec("dynamic_get_verdicts",
           "The dynamic verdict per rule for one finalized session: CONFIRMED / REFUTED / NOT_REPRODUCED / "
           "INCONCLUSIVE with its reason, confidence and evidence refs. A session that was not finalized yet "
           "has none — say so rather than inferring a verdict from events yourself.",
           {"session_id": _S}, ["session_id"]),
+    _spec("dynamic_triage_session",
+          "Continuous guided triage snapshot for one dynamic session: combines network findings analysis "
+          "(cleartext, tokens in URL, sensitive headers, pinning), provisional/stored rule verdicts, "
+          "flagged evidence counts, event kind summary, and open static rules still awaiting runtime proof.",
+          {"session_id": _S}, ["session_id"]),
+    _spec("dynamic_list_overrides",
+          "Lists active reviewer verdict overrides on this scan along with actor and rationale.", {}),
     _spec("dynamic_plan_session",
           "Deterministic (no LLM call) proposal for a dynamic session on this scan: which connected device to "
           "use, which probes cover this scan's open findings and assessment controls, and which rules each "
@@ -55,14 +74,50 @@ SPECS = [
           "control): only the analyst can, in the session launcher.",
           {"device_id": _S, "probes": {"type": "array", "items": _S},
            "mode": {"type": "string", "enum": ["manual", "guided"]},
-           "capture_traffic": {"type": "boolean"},
+           "capture_traffic": _B,
+           "capture_logcat": _B,
+           "system_ca": _B,
+           "traffic_mode": {"type": "string", "enum": ["proxy", "tunnel"]},
            "reason": {"type": "string", "description":
                "One sentence for the analyst and the audit log: what this session is meant to verify."}},
           ["device_id", "probes", "reason"], requires_confirmation=True),
-    _spec("dynamic_stop_session",
-          "Stops a running dynamic session. Pauses for the analyst's approval. Stopping ends the recording; "
-          "the session is finalized separately by the analyst.",
+    _spec("dynamic_pause_session",
+          "Pauses event/traffic recording on a running dynamic session without detaching Frida probes.",
           {"session_id": _S}, ["session_id"], requires_confirmation=True),
+    _spec("dynamic_resume_session",
+          "Resumes recording on a paused dynamic session.",
+          {"session_id": _S}, ["session_id"], requires_confirmation=True),
+    _spec("dynamic_reattach_session",
+          "Reattaches the session's Frida probes if the target app exited or was restarted on the device.",
+          {"session_id": _S}, ["session_id"], requires_confirmation=True),
+    _spec("dynamic_stop_session",
+          "Stops a running or paused dynamic session. Pauses for the analyst's approval. Stopping ends the "
+          "recording; finalize afterwards with dynamic_finalize_session.",
+          {"session_id": _S}, ["session_id"], requires_confirmation=True),
+    _spec("dynamic_tick_checklist",
+          "In a guided dynamic session, marks a rule's checklist step done (true) or undone (false).",
+          {"session_id": _S, "rule_id": _S, "done": _B}, ["session_id", "rule_id"],
+          requires_confirmation=True),
+    _spec("dynamic_finalize_session",
+          "Correlates a finished session's events and traffic into rule verdicts, creates any DYN- network "
+          "findings, and refreshes the scan report. Repeating it on the same session is safe.",
+          {"session_id": _S}, ["session_id"], requires_confirmation=True),
+    _spec("dynamic_mark_evidence",
+          "Attaches one suspicious captured HTTP flow to a scan rule as evidence with an analyst note. "
+          "Marking never alters the verdict by itself.",
+          {"session_id": _S, "flow_id": _S, "rule_id": _S, "note": _S},
+          ["session_id", "flow_id", "rule_id"], requires_confirmation=True),
+    _spec("dynamic_unmark_evidence",
+          "Removes a previously attached HTTP flow evidence mark from a rule.",
+          {"rule_id": _S, "flow_id": _S}, ["rule_id", "flow_id"], requires_confirmation=True),
+    _spec("dynamic_set_override",
+          "Sets (CONFIRMED, REFUTED, NOT_REPRODUCED, INCONCLUSIVE) or clears ('CLEAR' or omit) a reviewer "
+          "verdict override for one rule, regenerating the scan summary/report. Reason must be at least 10 chars.",
+          {"rule_id": _S,
+           "verdict": {"type": "string",
+                       "enum": ["CONFIRMED", "REFUTED", "NOT_REPRODUCED", "INCONCLUSIVE", "CLEAR"]},
+           "reason": _S},
+          ["rule_id", "reason"], requires_confirmation=True),
     _spec("dynamic_propose_probe",
           "Stores a DRAFT Frida probe (manifest YAML + script) for the analyst to review in the Probe "
           "Library. The draft is NOT executed and never reaches a device: only an explicit human approval "
@@ -154,6 +209,33 @@ async def _get_events(ctx: Ctx, a: dict) -> str:
     return _j({"session_id": sid, "state": session.get("state"), "count": len(events), "events": events})
 
 
+async def _get_flows(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    sid = str(a.get("session_id") or "")
+    session = await dyn_sessions.get_session(ctx.scan_id, sid)
+    if session is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan (call dynamic_list_sessions)")
+    cleartext = bool(a["cleartext"]) if a.get("cleartext") is not None else None
+    rows = await flows.list_flows(
+        ctx.scan_dir, sid, after_seq=int(a.get("after_seq", -1)),
+        limit=int(a.get("limit", 100)), host=a.get("host") or None,
+        q=a.get("q") or None, cleartext=cleartext)
+    return _j({"session_id": sid, "state": session.get("state"), "count": len(rows), "flows": rows})
+
+
+async def _get_flow_detail(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    sid = str(a.get("session_id") or "")
+    fid = str(a.get("flow_id") or "")
+    if await dyn_sessions.get_session(ctx.scan_id, sid) is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan (call dynamic_list_sessions)")
+    # Floor 5: flow headers/bodies reaching the AI model stay strictly redacted (reveal=False).
+    row = await flows.get_flow(ctx.scan_dir, sid, fid, reveal=False)
+    if row is None:
+        raise ValueError(f"no flow {fid!r} in dynamic session {sid!r}")
+    return _j(row)
+
+
 async def _get_verdicts(ctx: Ctx, a: dict) -> str:
     _enabled()
     sid = str(a.get("session_id") or "")
@@ -164,6 +246,49 @@ async def _get_verdicts(ctx: Ctx, a: dict) -> str:
         return _j({"session_id": sid, "verdicts": [],
                    "note": "This session has no stored verdicts: it was not finalized."})
     return _j({"session_id": sid, "verdicts": rows})
+
+
+async def _triage_session(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    sid = str(a.get("session_id") or "")
+    session = await dyn_sessions.get_session(ctx.scan_id, sid)
+    if session is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan (call dynamic_list_sessions)")
+    all_flows = await flows.list_flows(ctx.scan_dir, sid, -1, flows.MAX_PAGE)
+    candidates = flows.analyze(all_flows, await flows.pin_events(ctx.scan_dir, sid))
+    stored = await dyn_routes.list_verdicts(ctx.scan_id, sid)
+    provisional = not stored
+    verdicts = stored if stored else await finalize_mod.provisional(ctx.scan_id, sid)
+    ev_rows = await dyn_sessions.list_events(ctx.scan_dir, sid, after_seq=-1, limit=200)
+    kind_counts: dict[str, int] = {}
+    for ev in ev_rows:
+        kind_counts[ev["kind"]] = kind_counts.get(ev["kind"], 0) + 1
+    highlights = [{"seq": ev["seq"], "kind": ev["kind"], "probe_id": ev.get("probe_id"),
+                   "severity_hint": ev.get("severity_hint")}
+                  for ev in ev_rows[-10:]]
+    from .. import db as scan_db
+    open_rules = sorted({r["rule_id"] for r in await scan_db.get_vulnerabilities_brief(ctx.db_path, ctx.exe)
+                         if r.get("rule_id") and (r.get("status") or "open") == "open"})
+    decided_rules = {v["rule_id"] for v in verdicts if v.get("verdict") in ("CONFIRMED", "REFUTED")}
+    ev_by_rule = await evidence.all_by_rule(ctx.scan_dir)
+    return _j({
+        "session_id": sid,
+        "state": session.get("state"),
+        "mode": session.get("mode"),
+        "flow_count": len(all_flows),
+        "network_candidates": candidates,
+        "verdicts_provisional": provisional,
+        "verdicts": verdicts,
+        "evidence_counts_by_rule": {k: len(v) for k, v in ev_by_rule.items()},
+        "event_counts_by_kind": kind_counts,
+        "recent_event_highlights": highlights,
+        "undecided_open_rules": [r for r in open_rules if r not in decided_rules],
+    })
+
+
+async def _list_overrides(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    return _j({"overrides": await overrides.list_current(ctx.scan_id)})
 
 
 async def _plan_session(ctx: Ctx, a: dict) -> str:
@@ -209,7 +334,12 @@ async def _start_session(ctx: Ctx, a: dict) -> str:
         mode=a.get("mode") or "manual",
         package=_package(ctx),
         probes=[ProbeRequest(id=i) for i in ids],
-        options=SessionOptions(capture_traffic=bool(a.get("capture_traffic"))),
+        options=SessionOptions(
+            capture_traffic=bool(a.get("capture_traffic")),
+            capture_logcat=bool(a.get("capture_logcat")),
+            system_ca=bool(a.get("system_ca")),
+            traffic_mode=a.get("traffic_mode") or None,
+        ),
         consent=ConsentIn(accepted=True, statement_version=CONSENT_VERSION,
                           scope_note=f"Approved in the AI Assistant chat: {str(a.get('reason') or '')[:400]}"),
     )
@@ -221,9 +351,16 @@ async def _start_session(ctx: Ctx, a: dict) -> str:
                        "what the probes recorded."})
 
 
-async def _stop_session(ctx: Ctx, a: dict) -> str:
+async def _call_dyn(coro) -> Any:
+    try:
+        return await coro
+    except dyn_sessions.SessionError as exc:
+        raise ValueError(str(exc)) from None
+
+
+async def _session_control(ctx: Ctx, tool: str, op: str, a: dict) -> str:
     _enabled()
-    decision = await _gate(ctx, "dynamic_stop_session", a)
+    decision = await _gate(ctx, tool, a)
     if decision.decision == policy.DENY:
         raise PermissionError(decision.reason)
     sid = str(a.get("session_id") or "")
@@ -231,8 +368,98 @@ async def _stop_session(ctx: Ctx, a: dict) -> str:
     if row is None:
         raise ValueError(f"no dynamic session {sid!r} in this scan")
     async with device_lock(str(row.get("device_id") or "")):
-        row = await dyn_sessions.control(sid, "stop")
-    return _j({"ok": True, "session_id": sid, "state": row.get("state")})
+        row = await _call_dyn(dyn_sessions.control(sid, op))
+    return _j({"ok": True, "session_id": sid, "action": op, "state": row.get("state")})
+
+
+async def _stop_session(ctx: Ctx, a: dict) -> str:
+    return await _session_control(ctx, "dynamic_stop_session", "stop", a)
+
+
+async def _pause_session(ctx: Ctx, a: dict) -> str:
+    return await _session_control(ctx, "dynamic_pause_session", "pause", a)
+
+
+async def _resume_session(ctx: Ctx, a: dict) -> str:
+    return await _session_control(ctx, "dynamic_resume_session", "resume", a)
+
+
+async def _reattach_session(ctx: Ctx, a: dict) -> str:
+    return await _session_control(ctx, "dynamic_reattach_session", "reattach", a)
+
+
+async def _tick_checklist(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_tick_checklist", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    sid = str(a.get("session_id") or "")
+    rule_id = str(a.get("rule_id") or "")
+    done = True if a.get("done") is None else bool(a.get("done"))
+    out = await _call_dyn(dyn_sessions.set_checklist(ctx.scan_id, sid, rule_id, done))
+    return _j({"ok": True, **out})
+
+
+async def _finalize_session(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_finalize_session", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    sid = str(a.get("session_id") or "")
+    if await dyn_sessions.get_session(ctx.scan_id, sid) is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan")
+    out = await _call_dyn(finalize_mod.finalize(ctx.scan_id, sid))
+    return _j({"ok": True, **out})
+
+
+def _agent_actor(ctx: Ctx) -> str:
+    aid = (ctx.agent or {}).get("id") or "orchestrator"
+    return f"agent:{aid}"
+
+
+async def _mark_evidence(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_mark_evidence", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    parsed = EvidenceIn(
+        rule_id=str(a.get("rule_id") or ""),
+        flow_id=str(a.get("flow_id") or ""),
+        session_id=str(a.get("session_id") or ""),
+        note=str(a.get("note") or ""),
+    )
+    out = await _call_dyn(evidence.mark(
+        ctx.scan_id, parsed.rule_id, parsed.flow_id, parsed.session_id,
+        parsed.note, actor=_agent_actor(ctx)))
+    return _j({"ok": True, **out})
+
+
+async def _unmark_evidence(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_unmark_evidence", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    rule_id = validate_rule_id(str(a.get("rule_id") or ""))
+    flow_id = str(a.get("flow_id") or "")
+    out = await _call_dyn(evidence.unmark(ctx.scan_id, rule_id, flow_id))
+    return _j({"ok": True, **out})
+
+
+async def _set_override(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_set_override", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    raw_v = a.get("verdict")
+    verdict = None if raw_v in (None, "", "CLEAR") else raw_v
+    parsed = VerdictOverrideIn(
+        rule_id=str(a.get("rule_id") or ""),
+        verdict=verdict,
+        reason=str(a.get("reason") or ""),
+    )
+    out = await _call_dyn(overrides.set_override(
+        ctx.scan_id, parsed.rule_id, parsed.verdict, parsed.reason, actor=_agent_actor(ctx)))
+    return _j({"ok": True, **out})
 
 
 async def _propose_probe(ctx: Ctx, a: dict) -> str:
@@ -248,10 +475,27 @@ async def _propose_probe(ctx: Ctx, a: dict) -> str:
                        "there; tell them to review the script."})
 
 
-RUN = {"dynamic_list_sessions": _list_sessions, "dynamic_get_events": _get_events,
-       "dynamic_get_verdicts": _get_verdicts, "dynamic_plan_session": _plan_session,
-       "dynamic_start_session": _start_session, "dynamic_stop_session": _stop_session,
-       "dynamic_propose_probe": _propose_probe}
+RUN = {
+    "dynamic_list_sessions": _list_sessions,
+    "dynamic_get_events": _get_events,
+    "dynamic_get_flows": _get_flows,
+    "dynamic_get_flow_detail": _get_flow_detail,
+    "dynamic_get_verdicts": _get_verdicts,
+    "dynamic_triage_session": _triage_session,
+    "dynamic_list_overrides": _list_overrides,
+    "dynamic_plan_session": _plan_session,
+    "dynamic_start_session": _start_session,
+    "dynamic_pause_session": _pause_session,
+    "dynamic_resume_session": _resume_session,
+    "dynamic_reattach_session": _reattach_session,
+    "dynamic_stop_session": _stop_session,
+    "dynamic_tick_checklist": _tick_checklist,
+    "dynamic_finalize_session": _finalize_session,
+    "dynamic_mark_evidence": _mark_evidence,
+    "dynamic_unmark_evidence": _unmark_evidence,
+    "dynamic_set_override": _set_override,
+    "dynamic_propose_probe": _propose_probe,
+}
 
 
 async def needs_confirmation(ctx: Ctx, tool: str, args: dict) -> bool:

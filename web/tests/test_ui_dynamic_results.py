@@ -99,7 +99,8 @@ class DynamicResultsTests(unittest.TestCase):
 
     def test_the_console_has_planned_items_and_no_toggles(self):
         self.assertRegex(self.dom, r'<button type="button" role="tab" class="dyn-tab" id="dyn-view-logs"[^>]*>Logs <span class="tab-n" id="dyn-n-logs">0</span></button>')
-        self.assertRegex(self.dom, r'disabled="" title="An AI agent[^"]*">.*?AI agent<span class="dyn-planned">Planned', )
+        self.assertRegex(self.dom, r'id="dyn-agent-open"[^>]*onclick="dynConsoleAgent\(')
+        self.assertNotIn('AI agent<span class="dyn-planned">', self.dom)
         probes = re.search(r'<div class="dynlc-body" id="dyn-side-probes">.*?</div></aside>', self.dom, re.S).group(0)
         self.assertNotIn('type="checkbox"', probes)
         self.assertIn("2 loaded · fixed", self.dom)
@@ -175,6 +176,7 @@ const box = {{ innerHTML: '' }};
 const document = {{ getElementById: (id) => (id === 'dyn-flow-detail' ? box : null) }};
 const dynView = {{ scanId: 'scan-1', sid: 's1', flowPane: 'split', flowFmt: 'pretty', flowDetail: null, flowReveal: false, revealedHdrs: new Set() }};
 const api = async () => ({{}});
+const ico = n => `<svg data-ico="${{n}}"></svg>`;
 {fns}
 {body_js}
 """
@@ -217,6 +219,7 @@ console.log(JSON.stringify({splitHtml, reqOnlyHtml, respRawHtml, bin, legacy}));
         self.assertIn("dyn-burp-grid is-split", split)
         self.assertIn("Split (Req | Resp)", split)
         self.assertIn("Copy cURL", split)
+        self.assertIn("Triage with AI", split)
         self.assertIn('"user": "alice"', split)
         self.assertIn('"ok": true', split)
         self.assertIn(">redacted<", split)

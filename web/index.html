@@ -6189,6 +6189,32 @@ function dynResFilter(k) {
   document.querySelector(`#dyn-res-detail .dynr-bar [data-k="${k}"]`)?.focus();
 }
 function dynReviewRule(rule) { vulnPendingQ = rule; vulnPendingFrom = 'Dynamic'; goTab(dynView.scanId, 'vulnerabilities'); }
+function dynConsoleAgent(id, customPrefill = null) {
+  const sid = dynView.sid;
+  chatSt(id).prefill = customPrefill || (sid
+    ? `[dynamic session ${sid}] Run continuous triage on this dynamic session (dynamic_triage_session), highlight suspicious flows or runtime findings, and suggest what to verify or mark as evidence next.\n\n`
+    : 'Help me plan and inspect dynamic analysis for this scan.\n\n');
+  goTab(id, 'assistant');
+}
+function dynFlowAskAi(id, flowId) {
+  const f = (dynView.flowDetail && dynView.flowDetail.flow_id === flowId ? dynView.flowDetail : null)
+    || (dynView.flows || []).find(x => x.flow_id === flowId);
+  const sid = dynView.sid;
+  if (!f) return dynConsoleAgent(id);
+  const flags = [];
+  if (f.cleartext) flags.push('cleartext HTTP');
+  if ((f.sensitive_req_headers || []).length) flags.push(`sensitive headers: ${f.sensitive_req_headers.join(', ')}`);
+  if ((f.token_in_url || []).length) flags.push(`URL token params: ${f.token_in_url.join(', ')}`);
+  const note = flags.length ? ` Flags: ${flags.join('; ')}.` : '';
+  dynConsoleAgent(id,
+    `[dynamic session ${sid} · flow ${flowId}] ${String(f.method || 'GET').toUpperCase()} ${f.scheme}://${f.host}${f.path || '/'} (HTTP ${f.status ?? '—'}).${note} Inspect this flow (dynamic_get_flow_detail), explain the risk, and let me know if we should mark it as evidence for a rule.\n\n`);
+}
+function dynEventAskAi(id) {
+  const e = dynView.sel, sid = dynView.sid;
+  if (!e || !sid) return dynConsoleAgent(id);
+  dynConsoleAgent(id,
+    `[dynamic session ${sid} · event #${e.seq}] ${e.kind}${e.probe_id ? ' (' + e.probe_id + ')' : ''}. Inspect this event and surrounding timeline context, and explain whether it confirms or refutes an open finding.\n\n`);
+}
 // "n events": the rule's first evidence event, selected in the Intercept & Logs sub-tab.
 function dynShowEvidence(rule) {
   dynSetSub('console');
@@ -6256,7 +6282,7 @@ function dynConsoleShell(id) {
           <span class="dyn-chip" id="dyn-frida" role="status" hidden></span>
         </div>
         <div class="dync-ctl" role="group" aria-label="Session controls">
-          <button type="button" class="btn btn-ghost" disabled title="An AI agent that drives the app during a session is planned">${ico('sparkles')} AI agent<span class="dyn-planned">Planned</span></button>
+          <button type="button" class="btn btn-ghost" id="dyn-agent-open" onclick="dynConsoleAgent('${id}')" title="Ask the AI Assistant about this dynamic session (prefills session context)">${ico('sparkles')} AI agent</button>
           <button type="button" class="btn btn-ghost" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause capture</button>
           <button type="button" class="btn btn-ghost" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume capture</button>
           <button type="button" class="btn btn-outline" id="dyn-reattach" onclick="dynControl('${id}','reattach')" title="Reattach Frida probes if the app was closed or restarted on the device">Reattach probes</button>
@@ -7836,6 +7862,7 @@ function dynRenderFlowDetail(id, f) {
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-url')">Copy URL</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-curl')">Copy cURL</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${escAttr(id)}','${escAttr(f.flow_id)}')">◎ Mark as evidence</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="dynFlowAskAi('${escAttr(id)}','${escAttr(f.flow_id)}')">${ico('sparkles')} Triage with AI</button>
           </div>
         </div>
         <div class="dyn-det-url mono small" id="dyn-flow-url">${esc(fullUrl)}</div>
@@ -8342,7 +8369,7 @@ function dynRenderDetail() {
   box.innerHTML = `
     <div class="dyn-det-head">
       <h4><span class="mono">${esc(e.kind)}</span> ${e.severity_hint ? sevBadge(e.severity_hint) : ''}</h4>
-      <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-ev-json')">Copy JSON</button></div>
+      <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-ev-json')">Copy JSON</button><button type="button" class="btn btn-ghost btn-sm" onclick="dynEventAskAi('${escAttr(dynView.scanId)}')">${ico('sparkles')} Ask AI</button></div>
     </div>
     <dl class="dyn-evd-dl">
       <dt>Time</dt><dd>${esc(dynTime(e.ts_ms))} <span class="muted">· seq ${esc(e.seq)}</span></dd>
@@ -8420,7 +8447,11 @@ function chatSt(id) { return chatState[id] || (chatState[id] = {sid: null, fresh
 // Used only to decide which already-rendered tool_use block gets Approve/Decline buttons instead
 // of the normal "running"/"done" status; the server is the actual gate either way.
 const CHAT_CONFIRM_TOOLS = new Set(['propose_finding', 'apply_triage', 'dynamic_start_session',
-                                    'dynamic_stop_session', 'dynamic_propose_probe']);
+                                    'dynamic_pause_session', 'dynamic_resume_session',
+                                    'dynamic_reattach_session', 'dynamic_stop_session',
+                                    'dynamic_tick_checklist', 'dynamic_finalize_session',
+                                    'dynamic_mark_evidence', 'dynamic_unmark_evidence',
+                                    'dynamic_set_override', 'dynamic_propose_probe']);
 
 const CHAT_PROMPTS = [
   'Give me a security overview of this app',
@@ -8618,6 +8649,9 @@ function chatConfirmPreviewHtml(tu) {
     const probes = Array.isArray(a.probes) ? a.probes : [];
     const rows = [['Device', a.device_id], ['Mode', a.mode || 'manual'],
                   ['Probes', probes.join(', ')], ['Capture traffic', a.capture_traffic ? 'yes' : 'no'],
+                  ['Traffic mode', a.traffic_mode || null],
+                  ['System CA', a.system_ca ? 'yes' : null],
+                  ['Capture logcat', a.capture_logcat ? 'yes' : null],
                   ['Why', a.reason]].filter(([, v]) => v != null && v !== '');
     return `<div class="chat-confirm-fields">
         ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
@@ -8626,8 +8660,39 @@ function chatConfirmPreviewHtml(tu) {
         <ul style="margin:.25rem 0 0;padding-left:1.2rem">${CHAT_CONSENT_LINES.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
         <p style="margin:.35rem 0 0">Approving records your consent for this session.</p></div>`;
   }
-  if (tu.name === 'dynamic_stop_session') {
+  if (tu.name === 'dynamic_stop_session' || tu.name === 'dynamic_pause_session'
+      || tu.name === 'dynamic_resume_session' || tu.name === 'dynamic_reattach_session'
+      || tu.name === 'dynamic_finalize_session') {
     return `<div class="chat-confirm-fields"><div><span class="k">Session</span><span class="v mono">${esc(String(a.session_id || ''))}</span></div></div>`;
+  }
+  if (tu.name === 'dynamic_tick_checklist') {
+    const rows = [['Session', a.session_id], ['Rule', a.rule_id],
+                  ['Mark done', a.done === false ? 'no' : 'yes']].filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+      ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+    </div>`;
+  }
+  if (tu.name === 'dynamic_mark_evidence') {
+    const rows = [['Session', a.session_id], ['Flow', a.flow_id], ['Rule', a.rule_id], ['Note', a.note]]
+      .filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+      ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+    </div>`;
+  }
+  if (tu.name === 'dynamic_unmark_evidence') {
+    const rows = [['Rule', a.rule_id], ['Flow', a.flow_id]].filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+      ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+    </div>`;
+  }
+  if (tu.name === 'dynamic_set_override') {
+    const vText = a.verdict == null || a.verdict === '' || a.verdict === 'CLEAR'
+      ? 'CLEAR (revert to session)' : String(a.verdict);
+    const rows = [['Rule', a.rule_id], ['Verdict', vText], ['Reason', a.reason]]
+      .filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+      ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+    </div>`;
   }
   if (tu.name === 'dynamic_propose_probe') {
     return `<div class="chat-confirm-fields"><div><span class="k">Stored as</span><span class="v">a draft \u2014 it cannot run until you approve it in the Dynamic tab</span></div></div>
@@ -8641,7 +8706,15 @@ function chatConfirmPreviewHtml(tu) {
 const CHAT_CONFIRM_LABEL = {propose_finding: 'Add this finding to Vulnerabilities?',
                             apply_triage: 'Apply this triage change?',
                             dynamic_start_session: 'Start this dynamic session on the device?',
+                            dynamic_pause_session: 'Pause this dynamic session?',
+                            dynamic_resume_session: 'Resume this dynamic session?',
+                            dynamic_reattach_session: 'Reattach Frida probes to the restarted app?',
                             dynamic_stop_session: 'Stop this dynamic session?',
+                            dynamic_tick_checklist: 'Update this guided checklist step?',
+                            dynamic_finalize_session: 'Finalize this session and correlate verdicts?',
+                            dynamic_mark_evidence: 'Attach this flow as evidence?',
+                            dynamic_unmark_evidence: 'Remove this flow evidence mark?',
+                            dynamic_set_override: 'Set reviewer verdict override?',
                             dynamic_propose_probe: 'Store this probe draft for review?'};
 /* The consent the launcher's gate shows, repeated here because Approve on a dynamic_start_session
    card IS the consent: the assistant proposes the session, the analyst accepts it. Keep this in

@@ -51,6 +51,35 @@ class ConfirmCardTests(unittest.TestCase):
     def test_the_stop_card_names_the_session(self):
         self.assertIn("s-42", self._preview({"name": "dynamic_stop_session", "args": {"session_id": "s-42"}}))
 
+    def test_the_lifecycle_and_checklist_cards_name_their_targets(self):
+        for tool in ("dynamic_pause_session", "dynamic_resume_session",
+                     "dynamic_reattach_session", "dynamic_finalize_session"):
+            self.assertIn("s-7", self._preview({"name": tool, "args": {"session_id": "s-7"}}), tool)
+        tick = self._preview({"name": "dynamic_tick_checklist",
+                              "args": {"session_id": "s-7", "rule_id": "MASTG-TEST-0221", "done": True}})
+        self.assertIn("s-7", tick)
+        self.assertIn("MASTG-TEST-0221", tick)
+        start = self._preview({"name": "dynamic_start_session",
+                               "args": {"device_id": "emu", "probes": ["p"], "capture_traffic": True,
+                                        "traffic_mode": "tunnel", "system_ca": True, "capture_logcat": True,
+                                        "reason": "check"}})
+        self.assertIn("tunnel", start)
+        self.assertIn("System CA", start)
+        self.assertIn("Capture logcat", start)
+        ev = self._preview({"name": "dynamic_mark_evidence",
+                            "args": {"session_id": "s-7", "flow_id": "f-9",
+                                     "rule_id": "MASTG-TEST-0232", "note": "Cleartext token"}})
+        self.assertIn("f-9", ev)
+        self.assertIn("MASTG-TEST-0232", ev)
+        un = self._preview({"name": "dynamic_unmark_evidence",
+                            "args": {"rule_id": "MASTG-TEST-0232", "flow_id": "f-9"}})
+        self.assertIn("f-9", un)
+        ov = self._preview({"name": "dynamic_set_override",
+                            "args": {"rule_id": "MASTG-TEST-0232", "verdict": "CLEAR",
+                                     "reason": "Revert override after checking flow"}})
+        self.assertIn("CLEAR", ov)
+        self.assertIn("MASTG-TEST-0232", ov)
+
 
 class ModeAndFloorTests(unittest.TestCase):
     """Read straight from the file: these are the words the analyst is given about what is enforced."""
@@ -76,7 +105,10 @@ class ModeAndFloorTests(unittest.TestCase):
 
     def test_every_confirmation_tool_has_a_label(self):
         labels = _const(self.src, "CHAT_CONFIRM_LABEL")
-        for tool in ("dynamic_start_session", "dynamic_stop_session", "dynamic_propose_probe"):
+        for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
+                     "dynamic_reattach_session", "dynamic_stop_session", "dynamic_tick_checklist",
+                     "dynamic_finalize_session", "dynamic_mark_evidence", "dynamic_unmark_evidence",
+                     "dynamic_set_override", "dynamic_propose_probe"):
             self.assertIn(tool, labels)
             self.assertIn(tool, _const(self.src, "CHAT_CONFIRM_TOOLS"))
 
