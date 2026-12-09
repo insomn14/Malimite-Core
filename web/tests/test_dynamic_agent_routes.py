@@ -101,6 +101,16 @@ class AgentRouteTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["status"], "approved")
         self.assertTrue((Path(settings.dynamic_probes_user_dir) / "android" / "sqlite-open.yaml").exists())
+        self.assertTrue((Path(settings.dynamic_probes_user_dir) / "android" / "sqlite-open.meta.json").exists())
+        ai_rows = self.client.get("/api/v1/dynamic/probes", params={"origin": "ai"}).json()
+        self.assertEqual([(p["id"], p["origin"], p["scan_id"], p["package"], p["app_name"]) for p in ai_rows],
+                         [("android.storage.sqlite-open", "ai", SCAN, PKG, "app.apk")])
+        builtin_rows = self.client.get("/api/v1/dynamic/probes", params={"origin": "builtin"}).json()
+        self.assertTrue(all(p["origin"] == "builtin" for p in builtin_rows))
+        self.assertNotIn("android.storage.sqlite-open", {p["id"] for p in builtin_rows})
+        self.assertEqual(self.client.delete("/api/v1/dynamic/probes/android.crypto.cipher-trace").status_code, 403)
+        self.assertEqual(self.client.delete("/api/v1/dynamic/probes/android.storage.sqlite-open").status_code, 204)
+        self.assertEqual(self.client.get("/api/v1/dynamic/probes", params={"origin": "ai"}).json(), [])
         self.assertEqual(self.client.post(url, json={"approve": False}).status_code, 409)
 
     def test_every_d4a_route_is_gone_while_dynamic_analysis_is_off(self):

@@ -6,6 +6,7 @@ and script into settings.dynamic_probes_user_dir, where load_catalog() picks it 
 hash like any built-in probe (PLAN.md 9, A7). The repo's own probes/ tree is never written to.
 """
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -121,8 +122,31 @@ async def decide(scan_dir: Path, draft_id: str, *, approve: bool, actor: str) ->
         manifest = validate(row["manifest_yaml"], row["script"])
         target = Path(settings.dynamic_probes_user_dir) / manifest.platform
         target.mkdir(parents=True, exist_ok=True)
+        stem = Path(manifest.script).stem
         (target / manifest.script).write_text(row["script"], encoding="utf-8")
-        (target / f"{Path(manifest.script).stem}.yaml").write_text(row["manifest_yaml"], encoding="utf-8")
+        (target / f"{stem}.yaml").write_text(row["manifest_yaml"], encoding="utf-8")
+        app_name = package = None
+        try:
+            meta_json = json.loads((scan_dir / "meta.json").read_text(encoding="utf-8"))
+            app_name = meta_json.get("filename") or None
+            package = meta_json.get("package") or meta_json.get("bundle_id") or None
+        except (OSError, ValueError):
+            pass
+        if not package:
+            try:
+                scan_json = json.loads((scan_dir / "scan.json").read_text(encoding="utf-8"))
+                package = scan_json.get("bundleIdentifier") or None
+            except (OSError, ValueError):
+                pass
+        (target / f"{stem}.meta.json").write_text(json.dumps({
+            "origin": "ai",
+            "draft_id": draft_id,
+            "scan_id": scan_dir.name,
+            "package": package,
+            "app_name": app_name,
+            "approved_by": actor,
+            "approved_at": int(time.time() * 1000),
+        }, indent=2), encoding="utf-8")
     path = dynamic_db_path(scan_dir)
     async with aiosqlite.connect(path) as db:
         await db.execute("UPDATE dyn_probe_drafts SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",

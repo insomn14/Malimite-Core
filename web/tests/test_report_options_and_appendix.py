@@ -143,6 +143,7 @@ class ReportOptionsRouteAndSessionLogcatTests(unittest.TestCase):
         conn = runners.attach("r1", _WS())
         conn.devices = [{"device_id": "r1:emu-1", "runner_id": "r1", "serial": "emu-1",
                          "label": "Emulator", "platform": "android", "frida_client_status": "available"}]
+        runners.set_device_allowed("emu-1", True, actor="test", label="Emulator", reason="test")
         self.addCleanup(runners.reset_live)
         self.addCleanup(sessions._active_device.clear)
         self.addCleanup(sessions._scan_of.clear)

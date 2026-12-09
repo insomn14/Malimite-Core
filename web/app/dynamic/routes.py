@@ -16,9 +16,10 @@ from ..config import settings
 from . import finalize as finalize_mod
 from . import (agent_hub, agents, drafts, evidence, flows, overrides, policy, probes, qr, ratelimit,
                runners, sessions)
-from .models import (AgentModeIn, AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut,
-                     DraftDecisionIn, DynamicStatus, EvidenceIn, FridaPromptIn, ProbeOut, RunnerTokenIn,
-                     RunnerTokenOut, SessionCreate, SessionProbesUpdate, VerdictOverrideIn, validate_rule_id)
+from .models import (AgentModeIn, AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick,
+                     DeviceAllowlistIn, DeviceAllowlistOut, DeviceOut, DraftDecisionIn, DynamicStatus,
+                     EvidenceIn, FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate,
+                     SessionProbesUpdate, VerdictOverrideIn, validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -88,11 +89,26 @@ def _device_list() -> list[dict[str, Any]]:
     for conn in runners.all_live():
         for d in conn.devices:
             busy = next((sid for sid, did in sessions._active_device.items() if did == d["device_id"]), None)
+            serial = d.get("serial") or ""
             out.append(DeviceOut(device_id=d["device_id"], runner_id=conn.runner_id, runner_label=conn.label,
                                  platform=d.get("platform") or "android", label=d.get("label") or "device",
-                                 serial=d.get("serial") or "", busy_session_id=busy,
-                                 **_device_info(d)).model_dump())
+                                 serial=serial,
+                                 allowlist=runners.is_device_allowed(serial=serial, device_id=d["device_id"]),
+                                 busy_session_id=busy, **_device_info(d)).model_dump())
     return out
+
+
+def _find_live_device(device_id: str) -> dict[str, Any] | None:
+    """Locate a connected device by full `device_id` (`runner_id:serial`) or bare allowlist key/serial."""
+    for conn in runners.all_live():
+        for d in conn.devices:
+            if d.get("device_id") == device_id:
+                return d
+    for conn in runners.all_live():
+        for d in conn.devices:
+            if runners.device_allowlist_key(d.get("serial"), d.get("device_id")) == device_id:
+                return d
+    return None
 
 
 def _runner_frida(conn: runners.RunnerConn | None) -> dict[str, Any]:
@@ -148,22 +164,56 @@ async def list_devices() -> list[dict[str, Any]]:
     return _device_list()
 
 
+@router.put("/devices/{device_id}/allowlist", response_model=DeviceAllowlistOut)
+async def set_device_allowlist(device_id: str, body: DeviceAllowlistIn) -> DeviceAllowlistOut:
+    _gate()
+    dev = _find_live_device(device_id)
+    if dev is None:
+        raise HTTPException(status_code=404, detail="Device not found on any connected runner")
+    serial = str(dev.get("serial") or "")
+    rec = runners.set_device_allowed(
+        serial,
+        body.allowed,
+        actor=request_actor(),
+        device_id=str(dev.get("device_id") or device_id),
+        label=str(dev.get("label") or ""),
+        reason=body.reason,
+    )
+    return DeviceAllowlistOut(
+        device_id=str(dev.get("device_id") or device_id),
+        serial=serial or rec["device_key"],
+        allowed=bool(rec["allowed"]),
+        updated_at=rec.get("updated_at"),
+        actor=rec.get("actor"),
+    )
+
+
+@router.get("/devices/allowlist/audit")
+async def list_device_allowlist_audit(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+    _gate()
+    return {"entries": runners.list_allowlist_audit(limit=limit)}
+
+
 def _probe_out(defn: probes.ProbeDef) -> ProbeOut:
     m = defn.manifest
     return ProbeOut(id=m.id, version=m.version, platform=m.platform, title=m.title, category=m.category,
                     phase=m.phase, intrusiveness=m.intrusiveness, rules=m.tests.rules,
                     assessment_controls=m.tests.assessment_controls, emits=m.emits, params=m.params,
-                    sha256=defn.sha256)
+                    sha256=defn.sha256, origin=defn.origin, scan_id=defn.scan_id,
+                    package=defn.package, app_name=defn.app_name)
 
 
 @router.get("/probes", response_model=list[ProbeOut])
-async def list_probes(platform: str | None = None, intrusiveness: str | None = None) -> list[ProbeOut]:
+async def list_probes(platform: str | None = None, intrusiveness: str | None = None,
+                      origin: str | None = None) -> list[ProbeOut]:
     _gate()
     out = [_probe_out(d) for d in probes.load_catalog().values()]
     if platform:
         out = [p for p in out if p.platform == platform]
     if intrusiveness:
         out = [p for p in out if p.intrusiveness == intrusiveness]
+    if origin:
+        out = [p for p in out if p.origin == origin]
     return out
 
 
@@ -174,6 +224,16 @@ async def get_probe(probe_id: str) -> ProbeOut:
     if defn is None:
         raise HTTPException(status_code=404, detail="probe not found")
     return _probe_out(defn)
+
+
+@router.delete("/probes/{probe_id}", status_code=204)
+async def delete_probe(probe_id: str) -> None:
+    _gate()
+    try:
+        if not probes.delete_user_probe(probe_id):
+            raise HTTPException(status_code=404, detail="probe not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from None
 
 
 @router.get("/apk/{token}")

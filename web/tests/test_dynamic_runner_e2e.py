@@ -129,6 +129,10 @@ class EndToEndTests(unittest.TestCase):
 
         devices = self._wait(lambda: [d for d in _http("GET", f"{self.base}/api/v1/dynamic/devices")[1]] or None)
         self.assertEqual(devices[0]["device_id"], f"{runner_id}:fake-0")
+        self.assertFalse(devices[0]["allowlist"])
+        _, toggled = _http("PUT", f"{self.base}/api/v1/dynamic/devices/{devices[0]['device_id']}/allowlist",
+                           {"allowed": True})
+        self.assertTrue(toggled["allowed"])
 
         body = {"device_id": devices[0]["device_id"], "probes": [{"id": "android.crypto.cipher-trace"}],
                 "consent": {"accepted": True, "statement_version": "2026-11", "scope_note": "e2e"}}

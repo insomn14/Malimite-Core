@@ -61,6 +61,20 @@ class LauncherTests(unittest.TestCase):
         for k in ("findings", "passive", "storage", "network", "all"):
             self.assertNotIn("pin-bypass", out[k])
 
+    def test_presets_keep_other_scans_ai_probes_separate(self):
+        extra = json.dumps(PROBES + [
+            {"id": "ai-this-scan", "category": "CRYPTO", "intrusiveness": "passive", "rules": ["R1"], "origin": "ai", "scan_id": "s-here", "package": "com.here"},
+            {"id": "ai-other-scan", "category": "CRYPTO", "intrusiveness": "passive", "rules": ["R1"], "origin": "ai", "scan_id": "s-other", "package": "com.other"},
+            {"id": "ai-unscoped", "category": "CRYPTO", "intrusiveness": "passive", "rules": ["R1"], "origin": "ai"},
+        ])
+        out = self._run(f"{{f: dynPresetProbes('findings', {extra}, 's-here', 'com.here'), a: dynPresetProbes('all', {extra}, 's-here', 'com.here')}}")
+        self.assertIn("ai-this-scan", out["f"])
+        self.assertIn("ai-this-scan", out["a"])
+        self.assertNotIn("ai-other-scan", out["f"])
+        self.assertNotIn("ai-other-scan", out["a"])
+        self.assertNotIn("ai-unscoped", out["f"])
+        self.assertNotIn("ai-unscoped", out["a"])
+
 
 if __name__ == "__main__":
     unittest.main()

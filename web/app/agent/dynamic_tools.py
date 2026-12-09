@@ -356,7 +356,8 @@ async def _plan_session(ctx: Ctx, a: dict) -> str:
                      "covers_open_rules": covered,
                      "assessment_controls": list(m.tests.assessment_controls), "emits": list(m.emits)})
     devices = [{"device_id": d.get("device_id"), "label": d.get("label"), "state": d.get("state"),
-                "busy": d.get("busy"), "frida": (d.get("frida") or {}).get("status")}
+                "allowlist": d.get("allowlist"), "busy": bool(d.get("busy_session_id")),
+                "frida": (d.get("frida") or {}).get("status")}
                for d in dyn_routes._device_list()]
     return _j({"package": _package(ctx), "open_rules": sorted(rules), "devices": devices, "probes": plan,
                "note": ("No probe in the catalog covers these rules." if not plan else
@@ -391,7 +392,7 @@ async def _start_session(ctx: Ctx, a: dict) -> str:
                           scope_note=f"Approved in the AI Assistant chat: {str(a.get('reason') or '')[:400]}"),
     )
     async with device_lock(body.device_id):
-        row = await dyn_sessions.create_and_start(ctx.scan_id, body, dyn_routes.request_actor())
+        row = await _call_dyn(dyn_sessions.create_and_start(ctx.scan_id, body, dyn_routes.request_actor()))
     return _j({"ok": True, "session_id": row.get("session_id"), "state": row.get("state"),
                "device_label": row.get("device_label"), "probes": row.get("probes"),
                "note": "The session is starting. The analyst drives the app; call dynamic_get_events to see "

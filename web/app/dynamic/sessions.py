@@ -59,6 +59,10 @@ class NotFound(SessionError):
     status = 404
 
 
+class Forbidden(SessionError):
+    status = 403
+
+
 class Conflict(SessionError):
     status = 409
 
@@ -415,6 +419,8 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
     device = next((d for d in conn.devices if d.get("device_id") == body.device_id), None)
     if device is None:
         raise NotFound("device not found on that runner")
+    if not runners.is_device_allowed(serial=device.get("serial") or serial, device_id=body.device_id):
+        raise Forbidden("This device is not on the allowlist. Allow it in Dynamic -> Devices before starting a session.")
     if body.device_id in _active_device.values():
         raise Conflict("This device already has an active session. Stop it first.")
     # The runner picks a Frida client per session, so a version mismatch no longer blocks; only these two do.

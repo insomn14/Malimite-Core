@@ -60,7 +60,8 @@ class DynamicPageTests(unittest.TestCase):
         cls.devices = _render(port, root / "chrome-devices", "dynamic/devices")
         cls.launcher = _render(port, root / "chrome-launcher", f"scan/{SCAN}/dynamic")
         cls.verdicts = render(port, root / "chrome-verdicts", f"scan/{SCAN}/dynamic", "verdicts-history")
-        # A connected runner with a healthy device (the fake backend's values) and one with problems.
+        # A connected runner with a healthy allowlisted device and an un-allowlisted/troubled one.
+        runners.set_device_allowed("fake-0", True, actor="test", label="Fake device", reason="test")
         conn = runners.RunnerConn(runner_id="r-ui", label="bench", ws=None)
         conn.devices = [dict(HEALTHY, device_id="r-ui:fake-0", runner_id="r-ui"),
                         dict(TROUBLED, device_id="r-ui:R5CT", runner_id="r-ui"),
@@ -119,12 +120,16 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIn("android.storage.prefs-write", rows)
         self.assertIn("MASTG-TEST-0287", self.probes)
         self.assertNotIn("Java.perform", self.probes)  # script bodies are never shown here
-        # Headless Chrome is 800px wide: the detail is a floating overlay there, closed until a row is picked.
-        self.assertRegex(self.probes, r'<aside class="card dyng-detail" id="dyng-detail"')
+        self.assertNotIn('class="dyng-split"', self.probes)
+        self.assertRegex(self.probes, r'<div class="ae-overlay" id="dyng-detail-ov" hidden(?:="")?>')
+        self.assertRegex(self.probes, r'<aside class="card dyng-detail dyng-detail-modal" id="dyng-detail"')
         self.assertIn('class="btn btn-ghost btn-sm dyng-detail-x"', self.probes)
+        html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("right:16px;bottom:16px", html)
         self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-platform"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*aria-haspopup="listbox"[^>]*><span class="ui-sel-btn-lbl">All platforms</span>')
         self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-phase"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*><span class="ui-sel-btn-lbl">All phases</span>')
         self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-intr"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*><span class="ui-sel-btn-lbl">Any intrusiveness</span>')
+        self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-origin"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*><span class="ui-sel-btn-lbl">All sources</span>')
 
     def test_devices_view_without_a_runner_says_how_to_connect_one(self):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
@@ -141,14 +146,18 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_devices_table_shows_reported_preflight_columns(self):
         table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.live, re.S).group(0)
-        for header in ("Device", "Type", "Root / JB", "frida-server", "State"):
+        for header in ("Device", "Type", "Root / JB", "frida-server", "Allowlist", "State"):
             self.assertIn(f"<th>{header}</th>", table)
         healthy = re.search(r'<tr [^>]*data-device="r-ui:fake-0".*?</tr>', table, re.S).group(0)
-        for text in ("USB device", "Android 13 · SDK 33", "adbd as root", "16.5.1", "(matches)", "Ready"):
+        for text in ("USB device", "Android 13 · SDK 33", "adbd as root", "16.5.1", "(matches)", "Allowed", "Ready"):
             self.assertIn(text, healthy)
+        self.assertIn('class="dyng-allow-sw"', healthy)
         troubled = re.search(r'<tr [^>]*data-device="r-ui:R5CT".*?</tr>', table, re.S).group(0)
         self.assertIn("Not rooted", troubled)
+        self.assertIn("Not allowed", troubled)
+        self.assertIn("Not allowlisted", troubled)
         self.assertIn("unknown", troubled)   # the running server could not be read: shown as such, not guessed
+        self.assertNotIn('id="dyng-allow-audit"', self.live)
         emu = re.search(r'<tr [^>]*data-device="r-ui:emu-9".*?</tr>', table, re.S).group(0)
         self.assertIn("adb root available", emu)
         odd = re.search(r'<tr [^>]*data-device="r-ui:odd".*?</tr>', table, re.S).group(0)
@@ -161,11 +170,13 @@ class DynamicPageTests(unittest.TestCase):
         self.assertIsNotNone(re.search(r'<button type="button" role="tab" id="dyng-tab-probes"[^>]*>Probes<span class="n">\d+</span></button>', tabs))
         self.assertIsNone(re.search(r'id="dyng-tab-agents"', tabs))
         self.assertIn("Devices &amp; Runner", self.live)
-        stats = re.search(r'<div class="dyng-stats">.*?<div class="dyng-split">', self.live, re.S).group(0)
+        stats = re.search(r'<div class="dyng-stats">.*?<div class="dyng-col">', self.live, re.S).group(0)
         self.assertIn("Connected", stats)
         self.assertIn("bench", stats)
         self.assertIn("Idle", stats)   # no session captures traffic
         self.assertNotIn("Corellium", self.live)
+        self.assertNotIn('class="dyng-split"', self.live)
+        self.assertRegex(self.live, r'<div class="ae-overlay" id="dyng-preflight-ov" hidden(?:="")?>')
 
     def test_devices_table_omits_start_session_action_button(self):
         table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.pool_devices, re.S).group(0)

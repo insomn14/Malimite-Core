@@ -82,7 +82,13 @@ class DynamicSessionTestCase(unittest.TestCase):
                 return row
             time.sleep(0.02)
 
-    def _connect(self, token, devices=(DEVICE,), active_sessions=()):
+    def _connect(self, token, devices=(DEVICE,), active_sessions=(), allow=True):
+        if allow:
+            from web.app.dynamic import runners
+            for d in devices:
+                key = str(d.get("serial") or d.get("device_id") or "")
+                if key:
+                    runners.set_device_allowed(key, True, actor="test", label=str(d.get("label") or ""), reason="test")
         ws_cm = self.client.websocket_connect("/api/v1/dynamic/runners/connect",
                                               headers={"Authorization": f"Bearer {token}"})
         ws = ws_cm.__enter__()
@@ -90,6 +96,56 @@ class DynamicSessionTestCase(unittest.TestCase):
                       "devices": list(devices), "active_sessions": list(active_sessions)})
         self.assertEqual(ws.receive_json()["type"], "hello_ack")
         return ws_cm, ws
+
+
+class DeviceAllowlistTests(DynamicSessionTestCase):
+    def test_adb_device_requires_allowlist_and_logs_audit_on_toggle(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token, allow=False)
+        try:
+            dev_id = f"{runner_id}:emu-5554"
+            devices = self.client.get("/api/v1/dynamic/devices").json()
+            self.assertFalse(devices[0]["allowlist"])
+
+            denied = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(dev_id))
+            self.assertEqual(denied.status_code, 403)
+            self.assertIn("allowlist", denied.json()["detail"].lower())
+
+            enabled = self.client.put(f"/api/v1/dynamic/devices/{dev_id}/allowlist", json={"allowed": True})
+            self.assertEqual(enabled.status_code, 200, enabled.text)
+            self.assertTrue(enabled.json()["allowed"])
+            self.assertEqual(enabled.json()["serial"], "emu-5554")
+            self.assertTrue(self.client.get("/api/v1/dynamic/devices").json()[0]["allowlist"])
+
+            disabled = self.client.put(f"/api/v1/dynamic/devices/{dev_id}/allowlist", json={"allowed": False})
+            self.assertEqual(disabled.status_code, 200)
+            self.assertFalse(disabled.json()["allowed"])
+            self.assertEqual(self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(dev_id)).status_code, 403)
+
+            audit = self.client.get("/api/v1/dynamic/devices/allowlist/audit").json()["entries"]
+            self.assertEqual([e["allowed"] for e in audit[:2]], [False, True])
+            self.assertEqual(audit[0]["device_key"], "emu-5554")
+
+            missing = self.client.put("/api/v1/dynamic/devices/r-none:missing/allowlist", json={"allowed": True})
+            self.assertEqual(missing.status_code, 404)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_paired_agent_defaults_to_allowed_until_toggled_off(self):
+        from web.app.dynamic import agents
+        runner_id, token = self._runner()
+        agent_id, _ = agents.redeem(agents.create_pairing(["http://x"])["code"], {"model": "Pixel 7"})
+        serial = f"agent:{agent_id}"
+        cm, ws = self._connect(token, devices=({"serial": serial, "label": "Pixel 7", "platform": "android"},), allow=False)
+        try:
+            devs = self.client.get("/api/v1/dynamic/devices").json()
+            self.assertTrue(devs[0]["allowlist"])
+            dev_id = f"{runner_id}:{serial}"
+            self.client.put(f"/api/v1/dynamic/devices/{dev_id}/allowlist", json={"allowed": False})
+            self.assertEqual(self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(dev_id)).status_code, 403)
+        finally:
+            cm.__exit__(None, None, None)
+            agents.reset()
 
 
 class RunnerTokenAndSocketTests(DynamicSessionTestCase):

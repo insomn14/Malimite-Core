@@ -93,6 +93,94 @@ def label_for(runner_id: str) -> str:
     return runner_id
 
 
+def device_allowlist_key(serial: str | None = None, device_id: str | None = None) -> str:
+    """Stable identifier for a device across runner reconnects (serial when present, else device_id suffix)."""
+    s = (serial or "").strip()
+    if s:
+        return s
+    did = (device_id or "").strip()
+    if ":" in did:
+        _, _, rest = did.partition(":")
+        return rest or did
+    return did
+
+
+def is_device_allowed(serial: str | None = None, device_id: str | None = None) -> bool:
+    """True when the device may host dynamic sessions.
+
+    Paired Malimite Agents (`agent:*`) default to allowed unless explicitly switched off, because
+    pairing already required physical confirmation on the phone. Attached USB/emulator/network ADB
+    devices default to not allowed until toggled on in Devices & Runner.
+    """
+    key = device_allowlist_key(serial, device_id)
+    if not key:
+        return False
+    entry = (_read_tokens().get("device_allowlist") or {}).get(key)
+    if isinstance(entry, dict) and "allowed" in entry:
+        return bool(entry["allowed"])
+    return key.startswith("agent:")
+
+
+def get_device_allowlist_entry(serial: str | None = None, device_id: str | None = None) -> dict[str, Any] | None:
+    key = device_allowlist_key(serial, device_id)
+    if not key:
+        return None
+    entry = (_read_tokens().get("device_allowlist") or {}).get(key)
+    return dict(entry, device_key=key) if isinstance(entry, dict) else None
+
+
+def set_device_allowed(
+    key_or_serial: str,
+    allowed: bool,
+    *,
+    actor: str = "ui",
+    device_id: str | None = None,
+    label: str = "",
+    reason: str = "manual",
+) -> dict[str, Any]:
+    """Persist an allowlist decision for a device key and append an audit log entry."""
+    key = device_allowlist_key(key_or_serial, device_id)
+    if not key:
+        raise ValueError("device key is required")
+    now = int(time.time())
+    clean_label = (label or "")[:120]
+    clean_reason = (reason or "manual")[:120]
+    clean_actor = (actor or "ui")[:64]
+    with _lock:
+        data = _read_tokens()
+        allow_map = data.setdefault("device_allowlist", {})
+        record = {
+            "allowed": bool(allowed),
+            "updated_at": now,
+            "actor": clean_actor,
+            "label": clean_label,
+            "reason": clean_reason,
+        }
+        allow_map[key] = record
+        audit = data.setdefault("device_allowlist_audit", [])
+        audit.append({
+            "ts": now,
+            "device_key": key,
+            "device_id": (device_id or "")[:120],
+            "serial": key[:120],
+            "label": clean_label,
+            "allowed": bool(allowed),
+            "actor": clean_actor,
+            "reason": clean_reason,
+        })
+        if len(audit) > 500:
+            data["device_allowlist_audit"] = audit[-500:]
+        _write_tokens(data)
+    return {"device_key": key, **record}
+
+
+def list_allowlist_audit(limit: int = 100) -> list[dict[str, Any]]:
+    """Most recent allowlist changes first."""
+    rows = list(_read_tokens().get("device_allowlist_audit") or [])
+    rows.reverse()
+    return rows[: max(1, min(limit, 500))]
+
+
 @dataclass
 class RunnerConn:
     runner_id: str

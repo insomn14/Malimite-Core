@@ -442,6 +442,7 @@ class DeviceOut(BaseModel):
     platform: Literal["android", "ios"]
     label: str
     serial: str
+    allowlist: bool = False
     busy_session_id: str | None = None
     # Preflight info from the runner's hello (PROTOCOL.md section 4). None when the runner did not report it
     # (an older runner); a string field may also be "unknown" when the runner could not find out.
@@ -464,6 +465,19 @@ class DeviceOut(BaseModel):
     frida_guard_reason: str | None = None
 
 
+class DeviceAllowlistIn(BaseModel):
+    allowed: bool
+    reason: str = Field(default="manual", max_length=120)
+
+
+class DeviceAllowlistOut(BaseModel):
+    device_id: str
+    serial: str
+    allowed: bool
+    updated_at: int | None = None
+    actor: str | None = None
+
+
 class ProbeOut(BaseModel):
     id: str
     version: str
@@ -477,6 +491,10 @@ class ProbeOut(BaseModel):
     emits: list[str]
     params: dict[str, ProbeParam]
     sha256: str
+    origin: Literal["builtin", "ai"] = "builtin"
+    scan_id: str | None = None
+    package: str | None = None
+    app_name: str | None = None
 
 
 class SessionOut(BaseModel):

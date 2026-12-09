@@ -50,6 +50,13 @@ def redeem(code: str, device: dict[str, Any]) -> tuple[str, str] | None:
         data.setdefault("agents", []).append({"agent_id": agent_id, "token_sha256": runners._digest(token),
                                               "device": device, "paired_at": int(time.time())})
         runners._write_tokens(data)
+    runners.set_device_allowed(
+        f"agent:{agent_id}",
+        True,
+        actor="pairing",
+        label=str((device or {}).get("model") or f"Agent {agent_id}"),
+        reason="agent_paired",
+    )
     return agent_id, token
 
 
@@ -83,6 +90,9 @@ def remove(agent_id: str) -> bool:
         data["agents"] = [a for a in data.get("agents", []) if a["agent_id"] != agent_id]
         if len(data["agents"]) == before:
             return False
+        allow_map = data.get("device_allowlist")
+        if isinstance(allow_map, dict):
+            allow_map.pop(f"agent:{agent_id}", None)
         runners._write_tokens(data)
     _beats.pop(agent_id, None)
     return True

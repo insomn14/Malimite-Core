@@ -388,6 +388,7 @@ select.ctl{appearance:none;-webkit-appearance:none;padding-right:2.1rem;cursor:p
 .btn-ae{background:#eef0ff;color:var(--accent);border:1px solid #c7d0ff}.btn-ae:hover{background:#e0e5ff}
 .ae-banner{display:flex;align-items:center;gap:.6rem;background:#f5f3ff;border:1px solid #ddd6fe;color:#5b21b6;border-radius:var(--radius);padding:.5rem .8rem;font-size:.8rem;margin-bottom:.9rem}
 .ae-overlay{position:fixed;inset:0;background:rgba(17,24,39,.45);z-index:300;display:flex;align-items:center;justify-content:center;padding:1.25rem}
+.ae-overlay[hidden]{display:none}
 .ae-modal{background:var(--surface);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.28);width:min(820px,100%);max-height:calc(100vh - 2.5rem);display:flex;flex-direction:column;overflow:hidden}
 .ae-head{display:flex;gap:.8rem;align-items:flex-start;padding:1.2rem 1.4rem .3rem}
 .ae-icon{width:40px;height:40px;border-radius:50%;background:#eef0ff;color:var(--accent);display:flex;align-items:center;justify-content:center;flex:none}
@@ -2155,12 +2156,8 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
 .dyng-code{background:#111;color:#e2e8f0;border-radius:6px;padding:.5rem .7rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .dyng-chips{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
 .dyng-detail-x{display:none;margin:-.3rem -.4rem 0 auto}
-@media(max-width:900px){
-  /* Narrow screens: the detail floats over the table instead of stacking under it, and only after a row is picked. */
-  .dyng-detail{display:none;position:fixed;right:16px;bottom:16px;z-index:90;width:min(380px,calc(100vw - 32px));max-height:min(70vh,calc(100vh - 84px));overflow:auto;margin:0;box-shadow:0 12px 32px rgba(0,0,0,.22)}
-  .dyng-detail.open{display:block}
-  .dyng-detail-x{display:inline-flex}
-}
+.dyng-detail-modal{width:min(620px,calc(100vw - 2rem));max-height:86vh;overflow:auto;margin:0;box-shadow:0 20px 50px rgba(15,23,42,.24)}
+.dyng-detail-modal .dyng-detail-x{display:inline-flex}
 @media(max-width:640px){#dyng-page .head-actions{margin-left:0;width:100%}.dyng-stats{grid-template-columns:1fr 1fr}}
 #dyng-page .search-ctl{flex:0 1 260px}
 #dyng-page .toolbar select.ctl{width:auto;flex:0 0 auto}
@@ -5848,10 +5845,18 @@ const DYN_MODES = [
   ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. A rule can be reported as not reproduced only when its step is ticked, its probe recorded an event and the session ran long enough. That is still not proof of safety.'],
   ['automated', 'Automated', 'Starts the session and stages an autonomous AI navigation brief so the AI Assistant (Device Operator) can inspect UI screens and exercise flows inside your scan package.'],
 ];
-function dynPresetProbes(key, probes) {
+function dynProbeMatchesScan(p, scanId, bundleId) {
+  if (p?.origin !== 'ai') return true;
+  if (scanId && p.scan_id === scanId) return true;
+  if (bundleId && p.package === bundleId) return true;
+  return false;
+}
+
+function dynPresetProbes(key, probes, scanId = '', bundleId = '') {
   // A bypass probe disables a security control, so it is never auto-selected: the tester ticks it by hand and
-  // confirms it at Review. Neither preset includes it.
-  const auto = probes.filter(p => p.intrusiveness !== 'bypass');
+  // confirms it at Review. Neither preset includes it. Unrelated AI probes from other scans are also left manual.
+  const auto = probes.filter(p => p.intrusiveness !== 'bypass'
+    && (p.origin !== 'ai' || (!!scanId && p.scan_id === scanId) || (!!bundleId && p.package === bundleId)));
   if (key === 'findings') return auto.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
   if (key === 'all') return auto.map(p => p.id);
   if (key === 'passive') return auto.filter(p => p.intrusiveness === 'passive').map(p => p.id);
@@ -5865,6 +5870,7 @@ function dynPresetProbes(key, probes) {
 // "busy" does not steal the choice from the one the tester picked.
 function dynDevState(d) {
   if (d.busy_session_id) return {off: true, badge: 'Busy', why: `in use by session ${d.busy_session_id.slice(0, 8)}`};
+  if (d.allowlist === false) return {off: true, badge: 'Not allowlisted', why: 'not on the device allowlist'};
   if (d.adb_ok === false) return {off: true, badge: 'Not reachable', why: 'adb gets no answer from it'};
   if (d.frida_client_status === 'no_server') return {badge: 'No frida-server', block: true};
   if (d.frida_client_status === 'missing') return {badge: 'No Frida client', block: true};
@@ -5922,14 +5928,15 @@ async function dynRefreshDevices(id, endedSid, retries = 8) {
 function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [], hist = null, launch = false) {
   dynLaunch.devices = new Map(devices.map(d => [d.device_id, d]));
   const deviceCards = dynDeviceCardsHtml(id, devices, pre?.device);
-  const preset = pre ? 'custom' : (dynPresetProbes('findings', probes).length ? 'findings' : 'all');
-  const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes));
+  const pkgId = detail?.bundle_id || '';
+  const preset = pre ? 'custom' : (dynPresetProbes('findings', probes, id, pkgId).length ? 'findings' : 'all');
+  const ticked = new Set(pre ? pre.probes : dynPresetProbes(preset, probes, id, pkgId));
   // A preset card says what it would load: how many probes, and the strongest intrusiveness among them. No preset
   // includes the bypass probe (see dynPresetProbes), so only Custom can reach High.
   const rankI = {passive: 0, active: 1, bypass: 2};
   const maxIntrOf = list => list.reduce((m, p) => (rankI[p.intrusiveness] > rankI[m] ? p.intrusiveness : m), 'passive');
   const presetCards = DYN_PRESETS.map(([k, label, desc]) => {
-    const ids = dynPresetProbes(k, probes);   // null for Custom
+    const ids = dynPresetProbes(k, probes, id, pkgId);   // null for Custom
     const chosen = ids ? probes.filter(p => ids.includes(p.id)) : [];
     const none = !!ids && !ids.length;
     const n = dynLaunch.openRules.size;
@@ -5944,18 +5951,29 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
         <span class="dynl-sub">${esc(text)} ${esc(count)}</span></span>
     </label>`;
   }).join('');
-  const probeRows = probes.map(p => {
+  const renderProbeRow = p => {
     const open = p.rules.filter(r => dynLaunch.openRules.has(r)).length;
+    const aiBadge = p.origin === 'ai'
+      ? `<span class="badge badge-info">${dynProbeMatchesScan(p, id, pkgId) ? 'AI · this app' : esc('AI · ' + (p.package || p.app_name || 'previous scan'))}</span>`
+      : '';
     return `
     <label class="dyn-probe">
       <input type="checkbox" name="dyn-probe" value="${escAttr(p.id)}" ${ticked.has(p.id) ? 'checked' : ''} onchange="dynProbeToggled('${id}')">
       <span class="dyn-probe-body">
-        <span class="dyn-probe-top"><strong>${esc(p.title)}</strong>${dynIntrBadge(p.intrusiveness)}<span class="dyn-phase">${esc(p.phase)}</span></span>
+        <span class="dyn-probe-top"><strong>${esc(p.title)}</strong>${aiBadge}${dynIntrBadge(p.intrusiveness)}<span class="dyn-phase">${esc(p.phase)}</span></span>
         <span class="dyn-probe-id muted mono">${esc(p.id)}@${esc(p.version)}</span>
         ${open ? `<span class="dyn-probe-rules">Verifies ${open} open finding rule${open === 1 ? '' : 's'}</span>` : ''}
       </span>
     </label>`;
-  }).join('');
+  };
+  const builtinProbes = probes.filter(p => p.origin !== 'ai');
+  const thisScanAi = probes.filter(p => p.origin === 'ai' && dynProbeMatchesScan(p, id, pkgId));
+  const otherAi = probes.filter(p => p.origin === 'ai' && !dynProbeMatchesScan(p, id, pkgId));
+  const probeRows = [
+    builtinProbes.length ? `<div class="dynlc-grp" style="margin:.15rem 0">Built-in probes (${builtinProbes.length})</div>` + builtinProbes.map(renderProbeRow).join('') : '',
+    thisScanAi.length ? `<div class="dynlc-grp" style="margin:.55rem 0 .15rem">AI probes for this app (${thisScanAi.length})</div>` + thisScanAi.map(renderProbeRow).join('') : '',
+    otherAi.length ? `<div class="dynlc-grp" style="margin:.55rem 0 .15rem">AI probes from other scans (${otherAi.length})</div>` + otherAi.map(renderProbeRow).join('') : '',
+  ].filter(Boolean).join('');
   const bridged = agents.filter(a => a.bridge);
   const noRunner = !devices.length && agents.length ? `
     <div class="alert alert-info">
@@ -7479,12 +7497,22 @@ function dynRenderSide() {
     }
     const phases = ['ENVIRONMENT', 'TRANSPORT', 'SECRETS', 'SESSION'];
     const by = new Map();
-    for (const p of allList) { const k = String(p.phase || '').toUpperCase(); (by.get(k) || by.set(k, []).get(k)).push(p); }
+    const otherAi = [];
+    for (const p of allList) {
+      const on = activeIds.has(p.id);
+      if (!on && p.origin === 'ai' && !dynProbeMatchesScan(p, dynView.scanId, s.package)) {
+        otherAi.push(p);
+        continue;
+      }
+      const k = String(p.phase || '').toUpperCase();
+      (by.get(k) || by.set(k, []).get(k)).push(p);
+    }
     const order = [...phases.filter(k => by.has(k)), ...[...by.keys()].filter(k => !phases.includes(k))];
-    pBox.innerHTML = order.map(k => `<div class="dynlc-grp">${esc(k || 'OTHER')}</div>` + by.get(k).map(p => {
+    const renderSideRow = p => {
       const on = activeIds.has(p.id);
       const filtered = dynView.probeFilter === p.id;
       const hit = count.get(p.id) || 0;
+      const aiChip = p.origin === 'ai' ? ' <span class="badge badge-info" style="font-size:.62rem;padding:.02rem .3rem">AI</span>' : '';
       const sub = !on ? (canToggle ? 'Click to enable & reload Frida' : 'Not loaded in this session')
         : (p.rules && p.rules.length ? `${p.rules.length} rule${p.rules.length === 1 ? '' : 's'} · click to filter` : 'Observer');
       const swDisabled = !canToggle || busy;
@@ -7493,9 +7521,11 @@ function dynRenderSide() {
         : (canToggle && !busy ? `onclick="dynToggleProbe('${escAttr(p.id)}')" title="Enable ${escAttr(p.title)} in this live session"` : 'disabled title="Not loaded when this session started"');
       return `<span class="dynlc-probe${on ? '' : ' is-off'}${filtered ? ' is-filtered' : ''}">
         <button type="button" role="switch" aria-checked="${on}" class="dynp-sw-btn" ${swDisabled ? 'disabled title="Start or resume session to toggle probes"' : `onclick="dynToggleProbe('${escAttr(p.id)}')" title="${on ? 'Disable probe & reload Frida' : 'Enable probe & reload Frida'}"`}><span class="dynp-sw ${on ? 'is-on' : 'is-off'}" aria-hidden="true"></span></button>
-        <button type="button" class="dynp-main" ${mainAction}><span class="dynp-info"><span class="dynp-t">${esc(p.title)}</span><span class="dynp-meta"><span class="dynp-sub">${esc(sub)}</span><span class="dynp-r">${dynIntrBadge(p.intrusiveness)}<span class="n" title="${on ? 'Events from this probe' : 'Inactive'}">${on ? hit : '—'}</span></span></span></span></button>
+        <button type="button" class="dynp-main" ${mainAction}><span class="dynp-info"><span class="dynp-t">${esc(p.title)}${aiChip}</span><span class="dynp-meta"><span class="dynp-sub">${esc(sub)}</span><span class="dynp-r">${dynIntrBadge(p.intrusiveness)}<span class="n" title="${on ? 'Events from this probe' : 'Inactive'}">${on ? hit : '—'}</span></span></span></span></button>
       </span>`;
-    }).join('')).join('')
+    };
+    pBox.innerHTML = order.map(k => `<div class="dynlc-grp">${esc(k || 'OTHER')}</div>` + by.get(k).map(renderSideRow).join('')).join('')
+      + (otherAi.length ? `<div class="dynlc-grp" style="margin-top:.55rem">AI probes (other scans)</div>` + otherAi.map(renderSideRow).join('') : '')
       + (allList.length ? `<p class="dynlc-sub" style="margin-top:.6rem">${canToggle ? 'Flip a switch to enable/disable probes mid-session (reloads Frida).' : 'Locked at launch · click an active probe to filter timeline.'}</p>` : '')
       || '<p class="muted">No probe.</p>';
   }
@@ -7597,7 +7627,7 @@ function dynChosen() {
 }
 
 function dynPreset(id, key) {
-  const want = dynPresetProbes(key, dynView.probes || []);
+  const want = dynPresetProbes(key, dynView.probes || [], dynLaunch.scanId || id, dynLaunch.pkg || '');
   if (want) document.querySelectorAll('input[name="dyn-probe"]').forEach(i => { i.checked = want.includes(i.value); });
   // Custom is the one choice made in the list, so the list opens for it.
   const box = document.getElementById('dyn-probe-box');
@@ -7873,8 +7903,7 @@ async function dynNewToken() {
 const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
 const DYNG_SUB_LS = 'malimite.dynSub';
 const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
-const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
-const DYNG_PLANNED = '<span class="chip">Planned</span>';
+const dyngProbeView = {q: '', platform: '', phase: '', intr: '', origin: '', sel: null, open: false};
 
 route('dynamic', async function(sub) {
   render(`<div class="page-wrap" id="dyng-page"><div class="state-panel" role="status"><span class="big">${ico('loader', 'ico-spin')}</span>
@@ -7919,7 +7948,7 @@ route('dynamic', async function(sub) {
     requestAnimationFrame(() => document.getElementById('dyng-tab-' + keys[j])?.focus());
   });
   const view = page.querySelector('#dyng-view');
-  if (want === 'devices') dyngDevices(view, status);
+  if (want === 'devices') { dyngDevView.open = false; dyngDevices(view, status); }
   else dyngProbes(view, probes);
 });
 
@@ -8094,6 +8123,8 @@ function dyngPreflightHtml(d, runners = [], agents = []) {
     </div>`;
   })() : '';
   return `<h3 class="card-title">Preflight · ${esc(d.label)}<button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button></h3>
+    ${d.allowlist === false ? `<div class="alert alert-info" role="alert" style="margin:0 0 .7rem;font-size:.84rem">
+      <strong>Device not allowlisted.</strong> Only allow-listed devices can be targeted. Toggle <strong>Allowlist</strong> to <strong>Allowed</strong> in the Devices table to approve this device.</div>` : ''}
     ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:0 0 .7rem;font-size:.84rem">
       <strong>Sessions cannot start on this device: it has no frida-server.</strong> Install one with Malimite Agent: its Frida
       server screen downloads the right build for this phone and starts it. Without the agent, start frida-server on the device yourself.
@@ -8191,6 +8222,7 @@ function dyngType(d) {
 // [badge class, icon, label, title] of a device's state. Only a busy device or a Frida block keeps Start off.
 function dyngState(d, runners) {
   if (d.busy_session_id) return ['badge-confirm', 'clock', `Busy · ${d.busy_session_id.slice(0, 8)}`, `Session ${d.busy_session_id}`];
+  if (d.allowlist === false) return ['badge-muted', 'shield', 'Not allowlisted', 'Turn on Allowlist in Devices to run sessions on this device.'];
   const block = dynFridaBlock(d, runners);
   if (block) return ['badge-medium', 'alert', 'Needs attention', block];
   if (d.adb_ok === false) return ['badge-medium', 'alert', 'Needs attention', 'adb did not answer when the runner connected.'];
@@ -8206,7 +8238,7 @@ function dyngDevices(view, status) {
       <div class="head-actions">
         <button type="button" class="btn btn-outline" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
       </div>
-      <p class="sub">Where dynamic sessions run. Paired Android devices connect through the built-in Malimite Agent bridge; sessions start from a scan.</p></div>`;
+      <p class="sub">Where dynamic sessions run. A device must be on the allowlist before anyone can start a session on it; paired Malimite Agents are allowed on pairing.</p></div>`;
   if (!live.length && !recs.length) {
     view.innerHTML = `${head}
       <div class="state-panel"><span class="big">${ico('plug')}</span><div><strong>No device or runner connected</strong>
@@ -8239,11 +8271,12 @@ function dyngDevices(view, status) {
       const vpnTxt = vpn.active ? 'VPN on' : 'VPN ready';
       return `<div class="muted" style="font-size:.75rem">Agent ${esc(stA.agent_version || d.agent_version || '?')} · ${esc(caTxt)} · ${esc(vpnTxt)} · seen ${esc(dyngAgo(pa.last_seen))}</div>`;
     })() : '';
-    return `<tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
+    return `<tr class="dyng-row${st.open && d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${!!(st.open && d.device_id === st.sel)}">
       <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}${manyRunners ? ' · ' + esc(d.runner_label || '') : ''}</div>${paMeta}</td>
       <td class="dyng-nw">${esc(dyngType(d))}<div class="muted">${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)} · SDK ${dyngVal(d.sdk)}` : 'Android ' + dyngVal(null)}</div></td>
       <td class="dyng-nw">${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
       <td class="dyng-frida">${dyngFridaCell(d, live, status.agents)}${dyngFridaGuard(d)}</td>
+      <td class="dyng-nw"><label class="dynl-sw" style="gap:.45rem"><span class="switch"><input type="checkbox" class="dyng-allow-sw" role="switch" aria-label="Allowlist ${escAttr(d.label)}" data-device="${escAttr(d.device_id)}"${d.allowlist ? ' checked' : ''}${d.busy_session_id ? ' disabled' : ''}><span class="switch-track"></span></span><span class="${d.allowlist ? '' : 'muted'}" style="font-size:.78rem">${d.allowlist ? 'Allowed' : 'Not allowed'}</span></label></td>
       <td class="dyng-nw">${dyngBadge(state)}</td>
     </tr>`;
   }).join('');
@@ -8269,20 +8302,20 @@ function dyngDevices(view, status) {
         <div class="stat-val">${capturing.length ? dyngBadge(['badge-done', 'check', 'Capturing', '']) : dyngBadge(['badge-muted', 'clock', 'Idle', ''])}</div>
         <div class="stat-sub">${capturing.length ? `mitmproxy on the runner · ${capturing.length} session${capturing.length === 1 ? '' : 's'}` : 'mitmproxy starts with a session that captures traffic'}</div></div>
     </div>
-    <div class="${sel ? 'dyng-split' : 'dyng-col'}">
-      <div class="dyng-col">
-        <div class="card">
-          <h3 class="card-title">Devices <span class="sp">${offline ? 'no runner connected' : `updated ${esc(new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}`} ·
-            <button type="button" class="btn-link" onclick="router()">${ico('refresh')} Refresh</button></span></h3>
-          <div class="tbl-wrap"><table class="dyng-table" id="dyng-devices"><caption class="sr-only">Devices known to the connected runners</caption>
-            <thead><tr><th>Device</th><th>Type</th><th>Root / JB</th><th>frida-server</th><th>State</th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="5" class="muted">No device is connected.${offline ? '' : ' The runner sees no adb device: check adb devices on its machine.'}</td></tr>`}</tbody></table></div>
-          <p class="dyng-foot">A runner lists every adb device it sees, or only those named in its MALIMITE_SERIALS. Sessions start from a finished .apk or .xapk scan's Dynamic tab.</p>
-        </div>
-        ${dyngAgentsHtml(status.agents || [], status.devices || [])}
+    <div class="dyng-col">
+      <div class="card">
+        <h3 class="card-title">Devices <span class="sp">${offline ? 'no runner connected' : `updated ${esc(new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}`} ·
+          <button type="button" class="btn-link" onclick="router()">${ico('refresh')} Refresh</button></span></h3>
+        <div class="tbl-wrap"><table class="dyng-table" id="dyng-devices"><caption class="sr-only">Devices known to the connected runners</caption>
+          <thead><tr><th>Device</th><th>Type</th><th>Root / JB</th><th>frida-server</th><th>Allowlist</th><th>State</th></tr></thead>
+          <tbody>${rows || `<tr><td colspan="6" class="muted">No device is connected.${offline ? '' : ' The runner sees no adb device: check adb devices on its machine.'}</td></tr>`}</tbody></table></div>
+        <p class="dyng-foot">Only allow-listed devices can be targeted. Allowlist changes are written to the audit log. Sessions start from a finished .apk or .xapk scan's Dynamic tab.</p>
       </div>
-      ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite">${dyngPreflightHtml(sel, live, status.agents || [])}</aside>` : ''}
-    </div>`;
+      ${dyngAgentsHtml(status.agents || [], status.devices || [])}
+    </div>
+    ${sel ? `<div class="ae-overlay" id="dyng-preflight-ov"${st.open ? '' : ' hidden'}>
+      <aside class="card dyng-detail dyng-detail-modal${st.open ? ' open' : ''}" id="dyng-preflight" role="dialog" aria-modal="true" aria-live="polite" aria-label="Device preflight">${dyngPreflightHtml(sel, live, status.agents || [])}</aside>
+    </div>` : ''}`;
   dynFridaQrFill(view);
   const table = view.querySelector('#dyng-devices');
   if (!sel) return;
@@ -8291,18 +8324,41 @@ function dyngDevices(view, status) {
     st.sel = tr.dataset.device;
     st.open = true;
     dyngDevices(view, status);
-    if (matchMedia('(max-width:900px)').matches) view.querySelector('#dyng-preflight .dyng-detail-x')?.focus();
-    else view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
+    view.querySelector('#dyng-preflight .dyng-detail-x')?.focus();
   };
+  const ov = view.querySelector('#dyng-preflight-ov');
   const panel = view.querySelector('#dyng-preflight');
   const close = () => {
     st.open = false;
+    if (ov) ov.hidden = true;
     panel.classList.remove('open');
     view.querySelector(`tr[data-device="${CSS.escape(st.sel)}"]`)?.focus();
   };
+  ov?.addEventListener('mousedown', ev => { if (ev.target === ov) close(); });
   panel.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
-  panel.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
-  table.addEventListener('click', ev => { if (!ev.target.closest('button')) pick(ev.target.closest('tr[data-device]')); });
+  panel.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); close(); } });
+  table.addEventListener('change', async ev => {
+    const sw = ev.target.closest('input.dyng-allow-sw');
+    if (!sw) return;
+    const did = sw.dataset.device;
+    const dev = status.devices.find(x => x.device_id === did);
+    const nextVal = sw.checked;
+    sw.disabled = true;
+    try {
+      const res = await api(`/dynamic/devices/${encodeURIComponent(did)}/allowlist`, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({allowed: nextVal}),
+      });
+      if (dev) dev.allowlist = !!res.allowed;
+      dyngDevices(view, status);
+    } catch (e) {
+      sw.checked = !nextVal;
+      sw.disabled = false;
+      uiAlert(e.message || String(e), 'Allowlist update failed');
+    }
+  });
+  table.addEventListener('click', ev => { if (!ev.target.closest('button, label, input')) pick(ev.target.closest('tr[data-device]')); });
   table.addEventListener('keydown', ev => {
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('tr[data-device]')) { ev.preventDefault(); pick(ev.target); }
   });
@@ -8313,50 +8369,51 @@ function dyngProbes(view, probes) {
     .map(v => `<option value="${escAttr(v)}">${esc(v)}</option>`).join('');
   view.innerHTML = `
     <div class="dy-head"><h2>Probe library</h2>
-      <div class="head-actions">
-        <button type="button" class="btn btn-outline" onclick="dyngProposeWithAi()" title="Open AI Assistant on an Android scan to write a custom Frida probe">${ico('sparkles')} Propose probe with AI</button>
-        <button type="button" class="btn btn-ghost" disabled title="Not built yet">New custom probe</button>${DYNG_PLANNED}
-      </div>
       <p class="sub">Catalog of Frida probes. A probe is reviewed once, then reusable by every session. Script bodies are never shown here.</p></div>
-    <div class="dyng-split">
+    <div class="dyng-col">
       <div class="card">
         <div class="toolbar">
           <div class="search-ctl">${ico('search')}<input class="ctl" id="dyng-q" type="search" placeholder="Search name, id or rule id" aria-label="Search probes"></div>
           <select class="ctl" id="dyng-platform" aria-label="Platform"><option value="">All platforms</option>${opts('platform')}</select>
           <select class="ctl" id="dyng-phase" aria-label="Phase"><option value="">All phases</option>${opts('phase')}</select>
           <select class="ctl" id="dyng-intr" aria-label="Intrusiveness"><option value="">Any intrusiveness</option>${[...new Set(probes.map(p => p.intrusiveness))].sort().map(v => `<option value="${escAttr(v)}">${esc(DYNG_INTR[v] || v)}</option>`).join('')}</select>
+          <select class="ctl" id="dyng-origin" aria-label="Source"><option value="">All sources</option><option value="builtin">Built-in</option><option value="ai">AI-generated</option></select>
           <span class="muted" id="dyng-count" role="status" aria-live="polite"></span>
         </div>
         <div class="tbl-wrap" style="margin-top:.75rem"><table class="dyng-table"><caption class="sr-only">Probe catalog</caption>
           <thead><tr><th>Probe</th><th>Phase</th><th>Platform</th><th>Intrusiveness</th><th>Rules</th><th>Source</th></tr></thead>
           <tbody id="dyng-rows"></tbody></table></div>
       </div>
-      <aside class="card dyng-detail" id="dyng-detail" aria-live="polite" aria-label="Probe details"></aside>
+    </div>
+    <div class="ae-overlay" id="dyng-detail-ov" hidden>
+      <aside class="card dyng-detail dyng-detail-modal" id="dyng-detail" role="dialog" aria-modal="true" aria-live="polite" aria-label="Probe details"></aside>
     </div>`;
   const st = dyngProbeView;
-  for (const [id, key] of [['dyng-q', 'q'], ['dyng-platform', 'platform'], ['dyng-phase', 'phase'], ['dyng-intr', 'intr']]) {
+  st.open = false;
+  for (const [id, key] of [['dyng-q', 'q'], ['dyng-platform', 'platform'], ['dyng-phase', 'phase'], ['dyng-intr', 'intr'], ['dyng-origin', 'origin']]) {
     const el = document.getElementById(id);
     el.value = st[key];
     el.addEventListener(el.tagName === 'INPUT' ? 'input' : 'change', () => { st[key] = el.value; dyngProbeRows(probes); });
   }
   const tbody = document.getElementById('dyng-rows');
-  const overlay = () => matchMedia('(max-width:900px)').matches;
+  const detailOv = document.getElementById('dyng-detail-ov');
+  const detail = document.getElementById('dyng-detail');
   const pick = tr => {
     if (!tr) return;
     st.sel = tr.dataset.probe;
     st.open = true;
     dyngProbeRows(probes);
-    if (overlay()) document.querySelector('#dyng-detail .dyng-detail-x')?.focus();
-    else document.querySelector(`#dyng-rows tr[data-probe="${CSS.escape(st.sel)}"]`)?.focus();
+    document.querySelector('#dyng-detail .dyng-detail-x')?.focus();
   };
-  const detail = document.getElementById('dyng-detail');
   const close = () => {
     st.open = false;
+    if (detailOv) detailOv.hidden = true;
     detail.classList.remove('open');
     document.querySelector(`#dyng-rows tr[data-probe="${CSS.escape(st.sel || '')}"]`)?.focus();
   };
+  detailOv.addEventListener('mousedown', ev => { if (ev.target === detailOv) close(); });
   detail.addEventListener('click', ev => { if (ev.target.closest('.dyng-detail-x')) close(); });
-  detail.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  detail.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); close(); } });
   tbody.addEventListener('click', ev => pick(ev.target.closest('tr[data-probe]')));
   tbody.addEventListener('keydown', ev => {
     if (ev.key === 'Enter' || ev.key === ' ') { const tr = ev.target.closest('tr[data-probe]'); if (tr) { ev.preventDefault(); pick(tr); } }
@@ -8372,16 +8429,22 @@ const DYNG_EFFECT = {
   bypass: 'Changes the app\'s behavior: it disables a protection so traffic can be inspected. It is never picked by a preset and needs its own confirmation when you start a session. It can trigger backend alerts.',
 };
 
-async function dyngProposeWithAi() {
-  let list = [];
-  try { list = (await api('/scans')).filter(s => s.state === 'done' && /\.(apk|xapk)$/i.test(String(s.filename || ''))); } catch (_) {}
-  if (!list.length) {
-    await uiDialog({alert: true, icon: 'alert', title: 'No finished Android scan', message: 'Upload and finish an Android (.apk or .xapk) scan first, then ask the AI Assistant there to write a Frida probe.'});
-    return;
+function dyngOriginBadge(p) {
+  return p?.origin === 'ai'
+    ? '<span class="badge badge-info">AI generated</span>'
+    : '<span class="badge">Built-in</span>';
+}
+
+async function dyngDeleteProbe(id, title) {
+  if (!await uiConfirm(`Removes the AI-generated probe "${title || id}" from your probe directory so it will no longer appear in the catalog or new sessions.`, {title: 'Delete AI-generated probe?', confirmLabel: 'Delete', danger: true})) return;
+  try {
+    await api(`/dynamic/probes/${encodeURIComponent(id)}`, {method: 'DELETE'});
+    dyngProbeView.open = false;
+    dyngProbeView.sel = null;
+    router();
+  } catch (e) {
+    uiAlert('Delete failed: ' + (e.message || e));
   }
-  const target = list[0];
-  chatSt(target.id).prefill = 'Write a custom Frida probe for this app (use dynamic_propose_probe with Java.perform and Malimite.emit) to hook ';
-  location.hash = `#/scan/${target.id}/assistant`;
 }
 
 function dyngProbeRows(probes) {
@@ -8389,27 +8452,33 @@ function dyngProbeRows(probes) {
   const verifies = p => [...p.rules, ...p.assessment_controls];
   const shown = probes.filter(p => (!st.platform || p.platform === st.platform) && (!st.phase || p.phase === st.phase)
     && (!st.intr || p.intrusiveness === st.intr)
-    && (!q || [p.title, p.id, ...verifies(p)].some(s => String(s).toLowerCase().includes(q))));
+    && (!st.origin || (p.origin || 'builtin') === st.origin)
+    && (!q || [p.title, p.id, p.package || '', p.app_name || '', ...verifies(p)].some(s => String(s).toLowerCase().includes(q))));
   if (!shown.some(p => p.id === st.sel)) st.sel = shown[0]?.id || null;
   document.getElementById('dyng-count').textContent = `${shown.length} of ${probes.length} probes`;
   document.getElementById('dyng-rows').innerHTML = shown.length ? shown.map(p => `
-    <tr class="dyng-row${p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${p.id === st.sel}">
+    <tr class="dyng-row${st.open && p.id === st.sel ? ' sel' : ''}" data-probe="${escAttr(p.id)}" tabindex="0" aria-selected="${st.open && p.id === st.sel}">
       <td><strong>${esc(p.title)}</strong><div class="muted mono">${esc(p.id)} · v${esc(p.version)}</div></td>
       <td>${esc(p.phase)}</td>
       <td>${dyngPlatform(p.platform)}</td>
       <td>${dynIntrBadge(p.intrusiveness)}</td>
       <td class="dyng-rules">${verifies(p).length ? verifies(p).map(esc).join('<br>') : '<span class="muted">none</span>'}</td>
-      <td>Built-in</td>
+      <td>${dyngOriginBadge(p)}${p.origin === 'ai' ? `<div class="muted" style="font-size:.72rem;margin-top:.2rem">${esc(p.package || p.app_name || 'Saved user draft')}</div>` : ''}</td>
     </tr>`).join('') : '<tr><td colspan="6" class="muted">No probe matches these filters.</td></tr>';
   const p = probes.find(x => x.id === st.sel);
+  const detailOv = document.getElementById('dyng-detail-ov');
   const detail = document.getElementById('dyng-detail');
-  detail.classList.toggle('open', !!(p && st.open));
+  const openNow = !!(p && st.open);
+  if (detailOv) detailOv.hidden = !openNow;
+  detail.classList.toggle('open', openNow);
   const params = Object.entries(p?.params || {});
   detail.innerHTML = p ? `
     <h3 class="card-title">${esc(p.title)}<button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close probe details">${ico('x')}</button></h3>
-    <div class="dyng-chips">${dynIntrBadge(p.intrusiveness)}<span class="chip">${esc(p.phase)}</span>${dyngPlatform(p.platform)}</div>
+    <div class="dyng-chips">${dyngOriginBadge(p)}${dynIntrBadge(p.intrusiveness)}<span class="chip">${esc(p.phase)}</span>${dyngPlatform(p.platform)}</div>
     <dl>
       <dt>ID</dt><dd class="mono">${esc(p.id)}</dd>
+      <dt>Source</dt><dd>${p.origin === 'ai' ? `AI-generated probe${p.package || p.app_name ? ' · ' + esc(p.package || p.app_name) : ''}` : 'Built-in catalog'}</dd>
+      ${p.scan_id ? `<dt>Scan</dt><dd><a class="mono" href="#/scan/${escAttr(p.scan_id)}/dynamic">${esc(p.scan_id.slice(0, 8))}</a></dd>` : ''}
       <dt>Version</dt><dd>${esc(p.version)}</dd>
       <dt>Verifies</dt><dd class="dyng-rules">${verifies(p).length ? verifies(p).map(esc).join(', ') : '<span class="muted">No rule: its events are observations only</span>'}</dd>
       <dt>Side effects</dt><dd class="plain">${esc(DYNG_EFFECT[p.intrusiveness] || '')}</dd>
@@ -8421,7 +8490,8 @@ function dyngProbeRows(probes) {
     <h4 class="vuln-section-title">Script</h4>
     <div class="dyng-code" title="${escAttr(p.sha256)}">/* script body not shown here.
    pinned by SHA-256 ${esc(p.sha256.slice(0, 16))}…
-   the runner refuses a script that does not match. */</div>`
+   the runner refuses a script that does not match. */</div>
+    ${p.origin === 'ai' ? `<div style="margin-top:.75rem;display:flex;justify-content:flex-end"><button type="button" class="btn btn-outline btn-sm" onclick="dyngDeleteProbe('${escAttr(p.id)}', '${escAttr(p.title)}')">${ico('trash')} Delete AI probe</button></div>` : ''}`
     : '<p class="muted">No probe selected.</p>';
 }
 
