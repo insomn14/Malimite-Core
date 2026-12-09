@@ -18,8 +18,9 @@ from . import (agent_hub, agents, drafts, evidence, flows, overrides, policy, pr
                runners, sessions)
 from .models import (AgentModeIn, AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick,
                      DeviceAllowlistIn, DeviceAllowlistOut, DeviceOut, DraftDecisionIn, DynamicStatus,
-                     EvidenceIn, FridaPromptIn, ProbeOut, RunnerTokenIn, RunnerTokenOut, SessionCreate,
-                     SessionProbesUpdate, VerdictOverrideIn, validate_rule_id)
+                     EvidenceIn, FridaPromptIn, ProbeOut, RepeaterRequestIn, RepeaterResponseOut,
+                     RunnerTokenIn, RunnerTokenOut, SessionCreate, SessionProbesUpdate, VerdictOverrideIn,
+                     validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -505,6 +506,23 @@ async def get_flow(scan_id: str, session_id: str, flow_id: str, reveal: bool = F
     if flow is None:
         raise HTTPException(status_code=404, detail="flow not found")
     return flow
+
+
+@scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/repeater", response_model=RepeaterResponseOut)
+async def repeat_flow_request(scan_id: str, session_id: str, body: RepeaterRequestIn) -> dict[str, Any]:
+    scan_dir = await _session_dir(scan_id, session_id)
+    try:
+        return await flows.replay_request(
+            scan_dir,
+            method=body.method,
+            url=body.url,
+            headers=body.headers,
+            body=body.body,
+            follow_redirects=body.follow_redirects,
+            timeout_s=body.timeout_s,
+        )
+    except flows.RepeaterError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/net-candidates")

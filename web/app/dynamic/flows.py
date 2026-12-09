@@ -8,12 +8,32 @@ analyze() turns flows into *candidate* findings (cleartext HTTP, credentials ove
 URLs, pinning observed). Candidates are data only. D3 decides which of them become DYN- rows in the
 scan's Vulnerabilities table.
 """
+import ipaddress
 import json
+import socket
+import time
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import aiosqlite
+import httpx
 
 MAX_PAGE = 500
+MAX_REPEATER_BODY = 128_000
+_HOP_HEADERS = frozenset({
+    "host", "content-length", "transfer-encoding", "connection",
+    "keep-alive", "proxy-connection", "upgrade", "accept-encoding",
+})
+_BINARY_PREFIXES = (
+    "image/", "audio/", "video/", "font/",
+    "application/octet-stream", "application/pdf", "application/zip",
+)
+
+
+class RepeaterError(Exception):
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _strip_headers_raw(headers: dict[str, Any]) -> dict[str, Any]:
@@ -189,3 +209,151 @@ def analyze(flows: list[dict[str, Any]], pins: list[dict[str, Any]] | None = Non
                                + ". Traffic to these hosts was not captured, so absence of findings there is "
                                "not evidence of safety."})
     return out
+
+
+# ── traffic repeater (manual replay within observed scan scope) ───────────────
+
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_private_literal: bool = False) -> bool:
+    if ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+        return True
+    if not allow_private_literal and ip_obj.is_private:
+        return True
+    return False
+
+
+def _resolve_ips(host: str, port: int) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    ips = []
+    for _fam, _kind, _proto, _canon, sockaddr in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+        ips.append(ipaddress.ip_address(sockaddr[0]))
+    return ips
+
+
+def _validate_repeater_url(raw_url: str, observed_hosts: set[str]) -> str:
+    parsed = urlsplit((raw_url or "").strip())
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise RepeaterError("Only http:// and https:// URLs are supported.", status=422)
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise RepeaterError("Target URL must include a host name.", status=422)
+    if host == "localhost" or host.endswith(".localhost"):
+        raise RepeaterError("Loopback hosts cannot be targeted from Repeater.", status=403)
+    if host not in observed_hosts:
+        raise RepeaterError(
+            f"Repeater scope lock: host '{host}' was not observed in this scan's captured traffic.",
+            status=403,
+        )
+    port = parsed.port or (443 if scheme == "https" else 80)
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if _is_forbidden_ip(literal, allow_private_literal=True):
+            raise RepeaterError("Loopback, link-local, or reserved IP addresses cannot be targeted.", status=403)
+    else:
+        try:
+            resolved = _resolve_ips(host, port)
+        except OSError as exc:
+            raise RepeaterError(f"Could not resolve '{host}': {exc}", status=400) from exc
+        if any(_is_forbidden_ip(ip_obj, allow_private_literal=False) for ip_obj in resolved):
+            raise RepeaterError(f"Target host '{host}' resolved to a restricted internal/loopback IP.", status=403)
+    return parsed.geturl()
+
+
+def _clean_repeater_headers(headers: dict[str, str] | None) -> dict[str, str]:
+    clean: dict[str, str] = {}
+    for k, v in (headers or {}).items():
+        name = str(k or "").strip()
+        val = "" if v is None else str(v)
+        if not name or "\r" in name or "\n" in name or "\r" in val or "\n" in val:
+            continue
+        if name.lower() in _HOP_HEADERS:
+            continue
+        clean[name] = val[:4096]
+    return clean
+
+
+def _decode_repeater_body(raw: bytes, ctype: str) -> tuple[str | None, bool, bool]:
+    ct = (ctype or "").lower()
+    if any(ct.startswith(p) for p in _BINARY_PREFIXES) or b"\x00" in raw[:4096]:
+        return None, True, False
+    truncated = len(raw) > MAX_REPEATER_BODY
+    chunk = raw[:MAX_REPEATER_BODY]
+    try:
+        text = chunk.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, True, False
+    ctrl = sum(1 for ch in text[:1024] if ord(ch) < 32 and ch not in "\t\r\n")
+    if text and ctrl / min(len(text), 1024) > 0.05:
+        return None, True, False
+    return text, False, truncated
+
+
+async def replay_request(
+    scan_dir,
+    *,
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    body: str | None = None,
+    follow_redirects: bool = False,
+    timeout_s: float = 15.0,
+) -> dict[str, Any]:
+    """Replay an edited HTTP(S) request restricted to hosts observed in this scan's dyn_flows."""
+    from .sessions import _connect
+    async with _connect(scan_dir) as db:
+        async with db.execute(
+            "SELECT DISTINCT LOWER(host) FROM dyn_flows WHERE host IS NOT NULL AND host != ''"
+        ) as cur:
+            observed = {str(r[0]).lower() for r in await cur.fetchall() if r[0]}
+    target_url = _validate_repeater_url(url, observed)
+    req_headers = _clean_repeater_headers(headers)
+    req_body = body.encode("utf-8") if (body is not None and method.upper() not in ("GET", "HEAD")) else None
+    t0 = time.monotonic()
+    try:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=float(timeout_s), verify=True) as client:
+            cur_url = target_url
+            cur_method = method.upper()
+            cur_body = req_body
+            resp = None
+            for _ in range(6):
+                resp = await client.request(cur_method, cur_url, headers=req_headers, content=cur_body)
+                if not follow_redirects or resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                loc = resp.headers.get("location")
+                if not loc:
+                    break
+                nxt = urljoin(cur_url, loc)
+                cur_url = _validate_repeater_url(nxt, observed)
+                if resp.status_code in (301, 302, 303) and cur_method != "HEAD":
+                    cur_method = "GET"
+                    cur_body = None
+            assert resp is not None
+    except RepeaterError:
+        raise
+    except httpx.HTTPError as exc:
+        return {
+            "ok": False,
+            "method": method.upper(),
+            "url": target_url,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            "error": str(exc) or exc.__class__.__name__,
+        }
+    elapsed = int((time.monotonic() - t0) * 1000)
+    resp_headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+    raw_bytes = resp.content or b""
+    text, binary, truncated = _decode_repeater_body(raw_bytes, resp_headers.get("content-type", ""))
+    return {
+        "ok": True,
+        "method": cur_method,
+        "url": str(resp.url),
+        "status": resp.status_code,
+        "reason": resp.reason_phrase,
+        "elapsed_ms": elapsed,
+        "headers": resp_headers,
+        "body": text,
+        "binary": binary,
+        "size": len(raw_bytes),
+        "truncated": truncated,
+    }

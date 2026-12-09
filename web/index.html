@@ -1741,6 +1741,13 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-mask-pill{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .dyn-secret-val{color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;padding:.05rem .35rem;border-radius:4px;word-break:break-all}
 .dyn-reveal-btn{margin-left:.35rem;font-size:.72rem;font-weight:600}
+.dyn-rep-bar{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin-bottom:.65rem}
+.dyn-rep-url{flex:1 1 240px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.78rem;height:34px}
+textarea.ctl.dyn-rep-ta{width:100%;height:auto;min-height:115px;padding:.5rem .6rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.75rem;line-height:1.45;resize:vertical}
+textarea.ctl.dyn-rep-ta-body{min-height:170px}
+.dyn-rep-hist{display:flex;align-items:center;gap:.3rem;flex-wrap:wrap;margin-bottom:.5rem}
+.dyn-rep-hist button{border:1px solid var(--border);background:#fff;border-radius:6px;padding:.18rem .48rem;font:inherit;font-size:.72rem;font-weight:600;color:#4b5563;cursor:pointer}
+.dyn-rep-hist button.active{border-color:var(--accent);background:#eef0ff;color:var(--accent)}
 @container (max-width:780px){.dyn-pane-split,.dyn-pane-split.is-traffic{grid-template-columns:minmax(0,1fr)}.dyn-pane-det{height:auto;max-height:520px;border-left:0;border-top:1px solid var(--border)}.dynlc-main .dyn-events,.dynlc-main .dyn-flows,.dynlc-main .dyn-logs{height:auto;max-height:360px}.dyn-evd-empty-box{min-height:120px}}
 .dyn-evcount{margin-left:auto;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .dyn-ev.is-match{background:#fff5f7}
@@ -5430,9 +5437,9 @@ const dynView = { scanId: null, detail: null, sid: null, events: [], seen: new S
                   aiOpen: false, probeFilter: null,
                   error: null, filter: '', ctl: null, probes: null,
                   src: 'all', only: false, follow: true, sel: null, evr: null, cnt: null, progAt: 0, panelsHidden: false, evSort: 'time', evDir: 'asc',   // the event list
-                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowFilter: 'all', flowSort: 'time', flowDir: 'asc', flowPane: 'split', flowFmt: 'pretty', flowDetail: null, flowReveal: false, revealedHdrs: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowFilter: 'all', flowSort: 'time', flowDir: 'asc', flowPane: 'split', flowFmt: 'pretty', flowDetail: null, flowReveal: false, revealedHdrs: null, repDrafts: {}, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
                   sessPage: 1, sessSize: 6, sessQ: '', resPage: 1, resSize: 15, resQ: '', verdPage: 1, verdSize: 15, verdF: 'all', verdQ: '',
-                  logLvl: 'all', logQ: '', logSel: null,
+                  logLvl: 'all', logQ: '', logSel: null, logDir: 'asc',
                   tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
@@ -7296,6 +7303,9 @@ function dynConsoleShell(id) {
                   `<button type="button" class="dyn-srcchip" data-lvl="${k}" aria-pressed="${(dynView.logLvl || 'all') === k}" onclick="dynSetLogLvl('${k}')">${l}</button>`).join('')}
               </div>
               <div class="dyn-filter"><input class="ctl" type="search" id="dyn-log-q" aria-label="Filter logs by tag or message" placeholder="Filter by tag, message or pid…" value="${escAttr(dynView.logQ || '')}" oninput="dynLogFilter(this.value)"></div>
+              <div class="dyn-sort">
+                <button type="button" class="btn btn-ghost btn-sm dyn-sort-dir" id="dyn-log-dir" onclick="dynFlipLogDir()" title="Reverse logs order" aria-label="Reverse logs order">${dynSortDirLabel('time', dynView.logDir || 'asc')}</button>
+              </div>
               <span class="dyn-evcount" id="dyn-log-count">0 lines</span>
             </div>
             <div class="dyn-pane-split${dynView.logSel ? ' has-det' : ''}">
@@ -7815,7 +7825,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
     // A session started from here counts as having run here even when it fails before the console is drawn (a missing
     // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
-    Object.assign(dynView, {sid: s.session_id, session: s, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
+    Object.assign(dynView, {sid: s.session_id, session: s, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, repDrafts: {}, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
       wasLive: true, focusOff: false});
     if (c.mode === 'automated') {
       chatSt(id).prefill = `[dynamic session ${s.session_id} · Automated driver] Inspect the active screen with dynamic_ui_dump, exercise the key flows inside ${dynLaunch.package || 'the target app'} via dynamic_ui_act, and run dynamic_triage_session when finished.\n\n`;
@@ -8762,6 +8772,10 @@ function dynRenderFlows(id) {
 }
 
 function dynSetFlowPane(pane) {
+  if (pane === 'repeater') {
+    dynOpenRepeater(dynView.scanId);
+    return;
+  }
   dynView.flowPane = pane || 'split';
   if (dynView.flowDetail) dynRenderFlowDetail(dynView.scanId, dynView.flowDetail);
 }
@@ -8941,6 +8955,242 @@ function dynRenderFlowPane(kind, f, fmt) {
     </div>`;
 }
 
+function dynRepBuildDraft(f) {
+  const stdPort = (f.scheme === 'http' && Number(f.port) === 80) || (f.scheme === 'https' && Number(f.port) === 443);
+  const q = f.query_raw || f.query || '';
+  const url = `${f.scheme || 'https'}://${f.host || ''}${f.port && !stdPort ? ':' + f.port : ''}${f.path || '/'}${q ? '?' + q : ''}`;
+  let hasMaskedPlaceholders = false;
+  const hdrLines = [];
+  for (const [k, v] of Object.entries(f.req_headers || {})) {
+    const lk = String(k).toLowerCase();
+    if (lk === 'content-length') continue;
+    if (typeof v === 'object' && v) {
+      if (v.raw != null) hdrLines.push(`${k}: ${v.raw}`);
+      else {
+        hasMaskedPlaceholders = true;
+        hdrLines.push(`${k}: <REPLACE_WITH_SECRET>`);
+      }
+    } else {
+      hdrLines.push(`${k}: ${v}`);
+    }
+  }
+  let body = '';
+  if (f.req_body && !f.req_body.binary) {
+    const rawOrRed = f.req_body.raw_preview ?? f.req_body.preview;
+    if (rawOrRed != null) {
+      body = String(rawOrRed);
+      const t = body.trim();
+      if ((t.startsWith('{') || t.startsWith('[')) && !f.req_body.truncated) {
+        try { body = JSON.stringify(JSON.parse(t), null, 2); } catch (_) {}
+      }
+    }
+  }
+  return {
+    method: String(f.method || 'GET').toUpperCase(),
+    url,
+    headersText: hdrLines.join('\n'),
+    body,
+    followRedirects: false,
+    sending: false,
+    history: [],
+    activeIdx: 0,
+    error: null,
+    hasMaskedPlaceholders,
+    dirty: false,
+  };
+}
+
+function dynRepEnsureDraft(f) {
+  if (!dynView.repDrafts) dynView.repDrafts = {};
+  const id = f.flow_id;
+  if (!dynView.repDrafts[id]) dynView.repDrafts[id] = dynRepBuildDraft(f);
+  return dynView.repDrafts[id];
+}
+
+function dynRepParseHeaders(txt) {
+  const out = {};
+  for (const line of String(txt || '').split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const k = line.slice(0, idx).trim();
+    const v = line.slice(idx + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function dynRepSyncField(flowId, field, value) {
+  const d = (dynView.repDrafts || {})[flowId];
+  if (!d) return;
+  d[field] = value;
+  d.dirty = true;
+}
+
+function dynRepCurl(draft) {
+  const sq = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const parts = ['curl', '-X', String(draft.method || 'GET').toUpperCase(), sq(draft.url || '')];
+  for (const [k, v] of Object.entries(dynRepParseHeaders(draft.headersText))) {
+    parts.push('-H', sq(`${k}: ${v}`));
+  }
+  if (draft.body && !['GET', 'HEAD'].includes(String(draft.method || 'GET').toUpperCase())) {
+    parts.push('--data-raw', sq(draft.body));
+  }
+  return parts.join(' ');
+}
+
+async function dynOpenRepeater(id) {
+  let f = dynView.flowDetail;
+  if (!f) return;
+  if (f.can_reveal && !dynHasRawLoaded(f)) {
+    f = await dynEnsureFlowSecrets();
+    if (dynView.repDrafts && dynView.repDrafts[f.flow_id] && !dynView.repDrafts[f.flow_id].dirty) {
+      const prevHist = dynView.repDrafts[f.flow_id].history || [];
+      dynView.repDrafts[f.flow_id] = {...dynRepBuildDraft(f), history: prevHist};
+    }
+  }
+  dynRepEnsureDraft(f);
+  dynView.flowPane = 'repeater';
+  dynRenderFlowDetail(id, f);
+}
+
+function dynRepeaterReset(id, flowId) {
+  const f = dynView.flowDetail;
+  if (!f || f.flow_id !== flowId) return;
+  const prevHist = (dynView.repDrafts?.[flowId]?.history) || [];
+  dynView.repDrafts[flowId] = {...dynRepBuildDraft(f), history: prevHist};
+  dynRenderFlowDetail(id, f);
+}
+
+function dynRepeaterSelectAttempt(id, flowId, idx) {
+  const d = (dynView.repDrafts || {})[flowId];
+  if (!d) return;
+  d.activeIdx = Number(idx) || 0;
+  if (dynView.flowDetail) dynRenderFlowDetail(id, dynView.flowDetail);
+}
+
+function dynRepeaterKey(ev, id, flowId) {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+    ev.preventDefault();
+    dynRepeaterSend(id, flowId);
+  }
+}
+
+async function dynRepeaterSend(id, flowId) {
+  const d = (dynView.repDrafts || {})[flowId];
+  if (!d || d.sending || !dynView.sid) return;
+  const mEl = document.getElementById('dyn-rep-method');
+  const uEl = document.getElementById('dyn-rep-url');
+  const hEl = document.getElementById('dyn-rep-headers');
+  const bEl = document.getElementById('dyn-rep-body');
+  const rEl = document.getElementById('dyn-rep-redir');
+  if (mEl) d.method = mEl.value;
+  if (uEl) d.url = uEl.value.trim();
+  if (hEl) d.headersText = hEl.value;
+  if (bEl) d.body = bEl.value;
+  if (rEl) d.followRedirects = !!rEl.checked;
+  d.sending = true;
+  d.error = null;
+  if (dynView.flowDetail) dynRenderFlowDetail(id, dynView.flowDetail);
+  try {
+    const resp = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/repeater`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        method: d.method,
+        url: d.url,
+        headers: dynRepParseHeaders(d.headersText),
+        body: ['GET', 'HEAD'].includes(d.method) ? null : d.body,
+        follow_redirects: !!d.followRedirects,
+      }),
+    });
+    d.history.unshift({ts: Date.now(), req: {method: d.method, url: d.url}, resp});
+    if (d.history.length > 20) d.history.length = 20;
+    d.activeIdx = 0;
+  } catch (e) {
+    d.error = e.message || String(e);
+  } finally {
+    d.sending = false;
+    if (dynView.flowDetail) dynRenderFlowDetail(id, dynView.flowDetail);
+  }
+}
+
+function dynRenderRepeaterPane(id, f, fmt) {
+  const d = dynRepEnsureDraft(f);
+  const fid = f.flow_id;
+  const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+  const attempt = d.history[d.activeIdx] || null;
+  const resp = attempt?.resp || null;
+  const respBody = (() => {
+    if (!resp || !resp.ok) return '';
+    if (resp.binary) return `Binary payload (${resp.size || 0} B)`;
+    let txt = String(resp.body || '');
+    if (fmt === 'pretty') {
+      const t = txt.trim();
+      if ((t.startsWith('{') || t.startsWith('[')) && !resp.truncated) {
+        try { txt = JSON.stringify(JSON.parse(t), null, 2); } catch (_) {}
+      }
+    }
+    return txt;
+  })();
+  const respRawFull = resp && resp.ok
+    ? `HTTP/1.1 ${resp.status} ${resp.reason || ''}\n${Object.entries(resp.headers || {}).map(([k, v]) => `${k}: ${v}`).join('\n')}${respBody ? '\n\n' + respBody : ''}`
+    : '';
+  const stCls = resp?.status == null ? '' : resp.status >= 400 ? 's4' : resp.status >= 300 ? 's3' : resp.status >= 200 ? 's2' : '';
+  const rightHtml = d.sending
+    ? `<div class="dyn-evd-empty-box"><div class="spinner"></div><span>Sending ${esc(d.method)} request…</span></div>`
+    : d.error
+    ? `<div class="alert alert-error">${esc(d.error)}</div>`
+    : !resp
+    ? `<div class="dyn-evd-empty-box">${ico('send')}<span>Edit method, URL, headers, or body on the left and press <strong>Send</strong> (<span class="mono">Ctrl+Enter</span>) to replay within this scan's observed hosts.</span></div>`
+    : !resp.ok
+    ? `<div class="alert alert-error"><strong>Request failed:</strong> ${esc(resp.error || 'Unknown network error')}</div>`
+    : fmt === 'raw'
+    ? `<pre class="dyn-burp-pre dyn-burp-raw" id="dyn-rep-resp-raw">${esc(respRawFull)}</pre>`
+    : `<div class="dyn-burp-line">HTTP/1.1 ${esc(resp.status)} ${esc(resp.reason || '')}</div>
+       <div class="dyn-burp-subh"><span>Headers (${Object.keys(resp.headers || {}).length})</span></div>
+       ${dynBurpHeadersTable(resp.headers || {}, 'rep')}
+       <div class="dyn-burp-subh"><span>Body ${resp.truncated ? '<span class="chip">truncated</span>' : ''}</span>${!resp.binary ? `<button type="button" class="btn-link" onclick="dynCopyText(this,'dyn-rep-resp-body')">Copy body</button>` : ''}</div>
+       ${resp.binary ? `<div class="dyn-burp-empty">${esc(respBody)}</div>` : respBody ? `<pre class="dyn-burp-pre" id="dyn-rep-resp-body">${esc(respBody)}</pre>` : `<div class="dyn-burp-empty">(empty body)</div>`}`;
+
+  const histHtml = d.history.length ? `<div class="dyn-rep-hist">${d.history.map((h, i) => {
+    const label = h.resp?.ok ? `HTTP ${h.resp.status} · ${h.resp.elapsed_ms} ms` : 'Error';
+    return `<button type="button" class="${i === d.activeIdx ? 'active' : ''}" onclick="dynRepeaterSelectAttempt('${escAttr(id)}','${escAttr(fid)}',${i})">#${d.history.length - i} ${esc(label)}</button>`;
+  }).join('')}</div>` : '';
+
+  return `
+    <div class="dyn-burp-pane">
+      <div class="dyn-burp-ph">
+        <span>Repeater Request</span>
+        <span class="dyn-burp-ph-meta">
+          <button type="button" class="btn-link" onclick="dynCopyValue(this, dynRepCurl(dynView.repDrafts['${escAttr(fid)}'] || {}))">Copy cURL</button> ·
+          <button type="button" class="btn-link" onclick="dynRepeaterReset('${escAttr(id)}','${escAttr(fid)}')">Reset</button>
+        </span>
+      </div>
+      <div class="dyn-burp-body" onkeydown="dynRepeaterKey(event,'${escAttr(id)}','${escAttr(fid)}')">
+        ${d.hasMaskedPlaceholders ? `<div class="alert alert-info" style="margin:0;padding:.4rem .6rem;font-size:.76rem">Masked headers from a session without raw secrets were replaced with placeholders—paste a real value if auth is needed.</div>` : ''}
+        <div class="dyn-rep-bar">
+          <select class="ctl" id="dyn-rep-method" aria-label="HTTP method" style="width:auto" onchange="dynRepSyncField('${escAttr(fid)}','method',this.value)">
+            ${methods.map(m => `<option value="${m}"${d.method === m ? ' selected' : ''}>${m}</option>`).join('')}
+          </select>
+          <input class="ctl dyn-rep-url" id="dyn-rep-url" type="text" aria-label="Target URL" value="${escAttr(d.url)}" oninput="dynRepSyncField('${escAttr(fid)}','url',this.value)">
+          <button type="button" class="btn btn-primary btn-sm" id="dyn-rep-send" ${d.sending ? 'disabled' : ''} onclick="dynRepeaterSend('${escAttr(id)}','${escAttr(fid)}')">${ico('send')} ${d.sending ? 'Sending…' : 'Send'}</button>
+        </div>
+        <label class="dynl-sw" style="font-size:.76rem"><span class="switch"><input type="checkbox" id="dyn-rep-redir" ${d.followRedirects ? 'checked' : ''} onchange="dynRepSyncField('${escAttr(fid)}','followRedirects',this.checked)"><span class="switch-track"></span></span>Follow redirects (max 5, same scope)</label>
+        <div class="dyn-burp-subh"><span>Headers (Name: Value)</span></div>
+        <textarea class="ctl dyn-rep-ta" id="dyn-rep-headers" aria-label="Request headers" spellcheck="false" oninput="dynRepSyncField('${escAttr(fid)}','headersText',this.value)">${esc(d.headersText)}</textarea>
+        <div class="dyn-burp-subh"><span>Body</span></div>
+        <textarea class="ctl dyn-rep-ta dyn-rep-ta-body" id="dyn-rep-body" aria-label="Request body" spellcheck="false" oninput="dynRepSyncField('${escAttr(fid)}','body',this.value)">${esc(d.body)}</textarea>
+      </div>
+    </div>
+    <div class="dyn-burp-pane">
+      <div class="dyn-burp-ph">
+        <span>Live Response ${resp?.ok ? `<span class="dyn-http-st ${stCls}" style="margin-left:.35rem">HTTP ${esc(resp.status)}</span>` : ''}</span>
+        <span class="dyn-burp-ph-meta">${resp?.ok ? `${esc(resp.elapsed_ms)} ms · ${esc(resp.size)} B` : 'Scope locked to observed scan hosts'}</span>
+      </div>
+      <div class="dyn-burp-body">${histHtml}${rightHtml}</div>
+    </div>`;
+}
+
 function dynRenderFlowDetail(id, f) {
   const box = document.getElementById('dyn-flow-detail');
   if (!box) return;
@@ -8958,7 +9208,8 @@ function dynRenderFlowDetail(id, f) {
   const hasMasked = Object.values(f.req_headers || {}).some(v => typeof v === 'object' && v)
     || Object.values(f.resp_headers || {}).some(v => typeof v === 'object' && v)
     || !!f.req_body?.redacted || !!f.resp_body?.redacted || !!(f.token_in_url || []).length;
-  const panes = pane === 'req' ? dynRenderFlowPane('req', f, fmt)
+  const panes = pane === 'repeater' ? dynRenderRepeaterPane(id, f, fmt)
+    : pane === 'req' ? dynRenderFlowPane('req', f, fmt)
     : pane === 'resp' ? dynRenderFlowPane('resp', f, fmt)
     : dynRenderFlowPane('req', f, fmt) + dynRenderFlowPane('resp', f, fmt);
   box.innerHTML = `
@@ -8974,6 +9225,7 @@ function dynRenderFlowDetail(id, f) {
           <div class="dyn-det-acts">
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-url')">Copy URL</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-curl')">Copy cURL</button>
+            <button type="button" class="btn btn-outline btn-sm" id="dyn-flow-rep-btn" onclick="dynOpenRepeater('${escAttr(id)}')">${ico('send')} Repeater</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${escAttr(id)}','${escAttr(f.flow_id)}')">◎ Mark as evidence</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="dynFlowAskAi('${escAttr(id)}','${escAttr(f.flow_id)}')">${ico('sparkles')} Triage with AI</button>
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynFlowOpen('${escAttr(id)}',null)" title="Hide detail (or click selected request again)" aria-label="Hide request detail">${ico('x')}</button>
@@ -8985,18 +9237,18 @@ function dynRenderFlowDetail(id, f) {
       <div id="dyn-flow-ev"></div>
       <div class="dyn-burp-bar">
         <div class="dyn-burp-tabs" role="group" aria-label="HTTP inspector panes">
-          ${[['split', 'Split (Req | Resp)'], ['req', 'Request'], ['resp', 'Response']].map(([k, l]) =>
+          ${[['split', 'Split (Req | Resp)'], ['req', 'Request'], ['resp', 'Response'], ['repeater', 'Repeater']].map(([k, l]) =>
             `<button type="button" class="${pane === k ? 'active' : ''}" onclick="dynSetFlowPane('${k}')">${l}</button>`).join('')}
         </div>
         <div style="display:inline-flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-          ${hasMasked ? `<button type="button" class="btn btn-ghost btn-sm" id="dyn-flow-reveal-btn" aria-pressed="${!!dynView.flowReveal}" onclick="dynToggleFlowReveal()" title="${f.can_reveal ? 'Toggle hidden authorization/token values for this flow' : 'Sensitive values were masked on the runner for this session'}">${dynView.flowReveal ? 'Hide secrets' : 'Unhide secrets'}</button>` : ''}
+          ${hasMasked && pane !== 'repeater' ? `<button type="button" class="btn btn-ghost btn-sm" id="dyn-flow-reveal-btn" aria-pressed="${!!dynView.flowReveal}" onclick="dynToggleFlowReveal()" title="${f.can_reveal ? 'Toggle hidden authorization/token values for this flow' : 'Sensitive values were masked on the runner for this session'}">${dynView.flowReveal ? 'Hide secrets' : 'Unhide secrets'}</button>` : ''}
           <div class="dyn-burp-tabs" role="group" aria-label="HTTP payload format">
             ${[['pretty', 'Pretty'], ['raw', 'Raw']].map(([k, l]) =>
               `<button type="button" class="${fmt === k ? 'active' : ''}" onclick="dynSetFlowFmt('${k}')">${l}</button>`).join('')}
           </div>
         </div>
       </div>
-      <div class="dyn-burp-grid${pane === 'split' ? ' is-split' : ''}">${panes}</div>
+      <div class="dyn-burp-grid${(pane === 'split' || pane === 'repeater') ? ' is-split' : ''}">${panes}</div>
     </div>`;
 }
 
@@ -9419,18 +9671,26 @@ function dynSelectLog(seq) {
   dynView.logSel = seq != null && dynView.logSel === seq ? null : seq;
   dynRenderLogs();
 }
+function dynFlipLogDir() {
+  dynView.logDir = (dynView.logDir || 'asc') === 'asc' ? 'desc' : 'asc';
+  dynRenderLogs();
+}
 function dynRenderLogs() {
   const box = document.getElementById('dyn-logs');
   if (!box) return;
+  const dir = dynView.logDir || 'asc';
+  const dirBtn = document.getElementById('dyn-log-dir');
+  if (dirBtn) dirBtn.textContent = typeof dynSortDirLabel === 'function' ? dynSortDirLabel('time', dir) : (dir === 'desc' ? '↓ Newest' : '↑ Oldest');
   const all = dynView.events.filter(e => e.source === 'logcat');
   const q = (dynView.logQ || '').trim().toLowerCase();
   const lvl = dynView.logLvl || 'all';
+  const m = dir === 'desc' ? -1 : 1;
   const rows = all.filter(e => {
     const d = e.data || {};
     if (lvl !== 'all' && String(d.level || '').toUpperCase() !== lvl) return false;
     if (!q) return true;
     return `${d.tag || ''} ${d.message || ''} ${d.pid ?? ''}`.toLowerCase().includes(q);
-  });
+  }).sort((a, b) => (((a.ts_ms || 0) - (b.ts_ms || 0)) || ((a.seq || 0) - (b.seq || 0))) * m);
   const cnt = document.getElementById('dyn-log-count');
   if (cnt) cnt.textContent = `${rows.length} line${rows.length === 1 ? '' : 's'}`;
   if (!rows.length) {
@@ -9443,7 +9703,7 @@ function dynRenderLogs() {
     }
     return;
   }
-  const shown = rows.slice(-DYN_EV_CAP);
+  const shown = dir === 'desc' ? rows.slice(0, DYN_EV_CAP) : rows.slice(-DYN_EV_CAP);
   box.innerHTML = shown.map(e => {
     const d = e.data || {}, lv = String(d.level || 'I').toUpperCase();
     const sel = dynView.logSel === e.seq;
@@ -9453,7 +9713,7 @@ function dynRenderLogs() {
       <span class="dyn-ev-txt"><span class="dyn-ev-k">${esc(d.tag || e.kind)}</span> <span class="muted">${esc(d.message || '')}</span></span>
     </button>`;
   }).join('');
-  if (dynView.follow) box.scrollTop = box.scrollHeight;
+  if (dynView.follow) box.scrollTop = dir === 'desc' ? 0 : box.scrollHeight;
   const det = document.getElementById('dyn-log-detail');
   if (det) {
     const cur = all.find(e => e.seq === dynView.logSel);

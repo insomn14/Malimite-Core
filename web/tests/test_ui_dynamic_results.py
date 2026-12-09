@@ -188,7 +188,8 @@ const ico = n => `<svg data-ico="${{n}}"></svg>`;
 {fns}
 {body_js}
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
     def test_burp_split_and_raw_render_request_and_response_bodies(self):
@@ -389,7 +390,8 @@ dynView.resQ = '0232';
 const rByRule = dynResFiltered(rows).map(r => r.rule);
 console.log(JSON.stringify({{sByDev, sByNum, rByTitle, rBySev, rByEv, rByRule}}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertEqual(out["sByDev"], ["bbbb2222"])
         self.assertEqual(out["sByNum"], ["aaaa1111"])
@@ -447,7 +449,8 @@ const mA = dynEvMatches({{kind: 'x', source: 'frida', probe_id: 'p.a@1.0.0'}});
 const mB = dynEvMatches({{kind: 'x', source: 'frida', probe_id: 'p.b@1.0.0'}});
 console.log(JSON.stringify({{afterOpen, afterFlowAsk, afterClose, mA, mB}}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertTrue(out["afterOpen"]["aiOpen"])
         self.assertFalse(out["afterOpen"]["hidden"])
@@ -478,7 +481,8 @@ const st = chatSt('scan-1');
 const hasFields = Array.isArray(st.queued) && st.draft === '' && st.stoppedByUser === false;
 console.log(JSON.stringify({{hasFields}}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(json.loads(proc.stdout)["hasFields"])
 
     def test_frida_probe_draft_shortcuts_and_review_link_exist(self):
@@ -561,7 +565,8 @@ const api = async (p) => {{ calls.push(p); return {{ flow_id: 'f1', scheme: 'htt
   console.log(JSON.stringify({{ m1, m2, evOpen, evClosed, flowOpen, flowClosed, rawAutoReveal, logOpen, logClosed }}));
 }})();
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertEqual(out["m1"]["tag"], "Dynamic")
         self.assertEqual(out["m1"]["shortId"], "4b36882b")
@@ -574,6 +579,123 @@ const api = async (p) => {{ calls.push(p); return {{ flow_id: 'f1', scheme: 'htt
         self.assertTrue(out["rawAutoReveal"])
         self.assertTrue(out["logOpen"])
         self.assertTrue(out["logClosed"])
+
+    def test_logs_can_toggle_between_oldest_and_newest_first(self):
+        src = INDEX.read_text(encoding="utf-8")
+        fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            _function(src, "dynSortDirLabel"),
+            _function(src, "dynFlipLogDir"),
+            _function(src, "dynRenderLogs"),
+        ])
+        script = f"""
+const els = {{
+  'dyn-logs': {{ innerHTML: '', scrollTop: 0, scrollHeight: 500 }},
+  'dyn-log-dir': {{ textContent: '' }},
+  'dyn-log-count': {{ textContent: '' }},
+  'dyn-log-detail': {{ innerHTML: '' }},
+}};
+const document = {{ getElementById: (id) => els[id] || null }};
+const dynTimeMs = ms => String(ms);
+const dynTime = ms => String(ms);
+const ico = n => '';
+const DYN_EV_CAP = 400;
+const dynView = {{
+  events: [
+    {{ seq: 1, ts_ms: 1000, source: 'logcat', kind: 'log.line', data: {{ level: 'I', tag: 'First', message: 'oldest' }} }},
+    {{ seq: 2, ts_ms: 2000, source: 'logcat', kind: 'log.line', data: {{ level: 'I', tag: 'Second', message: 'newest' }} }},
+  ],
+  logQ: '', logLvl: 'all', logSel: null, logDir: 'asc', follow: true, session: {{ capture_logcat: true }},
+}};
+{fns}
+dynRenderLogs();
+const ascPos = {{
+  firstIdx: els['dyn-logs'].innerHTML.indexOf('First'),
+  secondIdx: els['dyn-logs'].innerHTML.indexOf('Second'),
+  label: els['dyn-log-dir'].textContent,
+  scroll: els['dyn-logs'].scrollTop,
+}};
+dynFlipLogDir();
+const descPos = {{
+  firstIdx: els['dyn-logs'].innerHTML.indexOf('First'),
+  secondIdx: els['dyn-logs'].innerHTML.indexOf('Second'),
+  label: els['dyn-log-dir'].textContent,
+  scroll: els['dyn-logs'].scrollTop,
+}};
+console.log(JSON.stringify({{ ascPos, descPos }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertLess(out["ascPos"]["firstIdx"], out["ascPos"]["secondIdx"])
+        self.assertEqual(out["ascPos"]["label"], "↑ Oldest")
+        self.assertEqual(out["ascPos"]["scroll"], 500)
+        self.assertGreater(out["descPos"]["firstIdx"], out["descPos"]["secondIdx"])
+        self.assertEqual(out["descPos"]["label"], "↓ Newest")
+        self.assertEqual(out["descPos"]["scroll"], 0)
+
+    def test_repeater_draft_builds_replays_and_updates_history(self):
+        src = INDEX.read_text(encoding="utf-8")
+        fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            _function(src, "dynHasRawLoaded"),
+            f"async {_function(src, 'dynEnsureFlowSecrets')}",
+            _function(src, "dynBurpHeadersTable"),
+            _function(src, "dynIsHdrRevealed"),
+            _function(src, "dynRepBuildDraft"),
+            _function(src, "dynRepEnsureDraft"),
+            _function(src, "dynRepParseHeaders"),
+            _function(src, "dynRepSyncField"),
+            _function(src, "dynRepCurl"),
+            f"async {_function(src, 'dynOpenRepeater')}",
+            _function(src, "dynRepeaterReset"),
+            _function(src, "dynRepeaterSelectAttempt"),
+            f"async {_function(src, 'dynRepeaterSend')}",
+            _function(src, "dynRenderRepeaterPane"),
+            _function(src, "dynRenderFlowDetail"),
+        ])
+        script = f"""
+const box = {{ innerHTML: '', closest: () => null }};
+const elems = {{ 'dyn-flow-detail': box }};
+const document = {{ getElementById: (id) => elems[id] || null }};
+const ico = n => '';
+const dynFlowCurl = () => 'curl';
+const dynRenderFlowPane = () => '';
+const dynView = {{ scanId: 'scan-1', sid: 's1', flowPane: 'split', flowFmt: 'pretty', flowDetail: {{
+  flow_id: 'f1', scheme: 'https', host: 'api.example.com', port: 443, path: '/v1/login', query: 'v=1',
+  method: 'POST', status: 200,
+  req_headers: {{ 'authorization': {{ len: 10, sha256_8: '1234', preview_masked: '****', raw: 'Bearer tok' }}, 'content-type': 'application/json' }},
+  resp_headers: {{}},
+  req_body: {{ size: 12, preview: '{{"a":1}}' }},
+  resp_body: {{ size: 2 }},
+}}, flowReveal: true, revealedHdrs: new Set(), repDrafts: {{}} }};
+const posted = [];
+const api = async (path, opts) => {{
+  posted.push({{ path, body: JSON.parse(opts.body) }});
+  return {{ ok: true, method: 'POST', url: 'https://api.example.com/v1/login?v=2', status: 201, reason: 'Created', elapsed_ms: 42, headers: {{ 'content-type': 'application/json' }}, body: '{{"replayed":true}}', binary: false, size: 17, truncated: false }};
+}};
+{fns}
+(async () => {{
+  await dynOpenRepeater('scan-1');
+  const openPane = dynView.flowPane;
+  const initHtml = box.innerHTML;
+  dynRepSyncField('f1', 'url', 'https://api.example.com/v1/login?v=2');
+  await dynRepeaterSend('scan-1', 'f1');
+  const afterHtml = box.innerHTML;
+  console.log(JSON.stringify({{ openPane, initHasTok: initHtml.includes('Bearer tok'), posted, afterHasResp: afterHtml.includes('replayed') && afterHtml.includes('42 ms'), histLen: dynView.repDrafts.f1.history.length }}));
+}})();
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["openPane"], "repeater")
+        self.assertTrue(out["initHasTok"])
+        self.assertTrue(out["posted"][0]["path"].endswith("/sessions/s1/repeater"))
+        self.assertEqual(out["posted"][0]["body"]["headers"]["authorization"], "Bearer tok")
+        self.assertTrue(out["afterHasResp"])
+        self.assertEqual(out["histLen"], 1)
 
     def test_human_readable_audit_log_helpers_filter_and_pagination(self):
         src = INDEX.read_text(encoding="utf-8")
@@ -607,7 +729,8 @@ dynSetAuditFilter('deny');
 const denyHtml = bodyEl.innerHTML;
 console.log(JSON.stringify({{ allHtml, denyHtml, count: countEl.textContent }}));
 """
-        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         self.assertIn("Draft custom Frida probe", out["allHtml"])
         self.assertIn("Allowed", out["allHtml"])

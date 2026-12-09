@@ -514,3 +514,27 @@ class SessionOut(BaseModel):
     error: str | None
     event_count: int = 0
     checklist: dict[str, int] = Field(default_factory=dict)  # rule_id -> unix time of the tick (guided only)
+
+
+class RepeaterRequestIn(BaseModel):
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] = "GET"
+    url: str = Field(..., min_length=1, max_length=4096)
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: str | None = Field(default=None, max_length=256_000)
+    follow_redirects: bool = False
+    timeout_s: float = Field(default=15.0, ge=1.0, le=30.0)
+
+
+class RepeaterResponseOut(BaseModel):
+    ok: bool
+    method: str
+    url: str
+    status: int | None = None
+    reason: str | None = None
+    elapsed_ms: int = 0
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: str | None = None
+    binary: bool = False
+    size: int = 0
+    truncated: bool = False
+    error: str | None = None
