@@ -9,7 +9,7 @@ import hashlib
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Header, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Header, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 
 from ..config import settings
@@ -526,6 +526,34 @@ async def unmark_evidence(scan_id: str, rule_id: str = Query(..., max_length=80)
         return await evidence.unmark(scan_id, rule_id, flow_id)
     except sessions.SessionError as exc:
         _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/compare")
+async def compare_sessions_route(scan_id: str, a: str = Query(..., min_length=1, max_length=64),
+                                 b: str = Query(..., min_length=1, max_length=64)) -> dict[str, Any]:
+    """Compare two sessions of the same scan side by side (verdicts and observed endpoints)."""
+    _gate()
+    try:
+        return await sessions.compare_sessions(scan_id, a, b)
+    except sessions.SessionError as exc:
+        _raise(exc)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/artifacts")
+async def list_session_artifacts(scan_id: str, session_id: str) -> list[dict[str, Any]]:
+    scan_dir = await _session_dir(scan_id, session_id)
+    return await sessions.list_artifacts(scan_dir, session_id)
+
+
+@scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/artifacts/{artifact_id}")
+async def download_session_artifact(scan_id: str, session_id: str, artifact_id: str) -> Response:
+    scan_dir = await _session_dir(scan_id, session_id)
+    found = await sessions.read_artifact(scan_dir, session_id, artifact_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="artifact not found")
+    meta, blob = found
+    media = "image/png" if meta["kind"] == "screenshot" else "application/json"
+    return Response(content=blob, media_type=media)
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/evidence")

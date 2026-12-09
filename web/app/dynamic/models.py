@@ -223,6 +223,8 @@ class SessionOptions(BaseModel):
 
     capture_traffic: bool = False
     capture_logcat: bool = False
+    capture_fsdiff: bool = False
+    capture_screenshots: bool = False
     capture_raw_secrets: bool = False
     system_ca: bool = False   # install the proxy CA as a system CA (rootable emulator only)
     # Malimite Agent on the device: "proxy" routes the app through the system proxy setting, "tunnel" sends all of its
@@ -231,6 +233,8 @@ class SessionOptions(BaseModel):
     # Uninstall the scan's package first when the phone has it signed with another key (INSTALL_FAILED_UPDATE_
     # INCOMPATIBLE). Deletes that app's data on the device, so it is off unless asked for and kept in the consent.
     reinstall: Annotated[bool, Strict()] = False
+    # Skip APK install when the package is already present on the device (attach cleanly to the existing app).
+    skip_if_installed: Annotated[bool, Strict()] = True
 
 
 class SessionCreate(BaseModel):
@@ -238,8 +242,8 @@ class SessionCreate(BaseModel):
 
     device_id: str = Field(min_length=1, max_length=200)
     # guided: the console shows a checklist, one step per rule the probes cover. NOT_REPRODUCED needs a ticked
-    # step AND an event from a probe covering the rule (ADR-013). 'automated' is not offered yet.
-    mode: Literal["manual", "guided"] = "manual"
+    # step AND an event from a probe covering the rule (ADR-013). 'automated' starts with AI driver handoff.
+    mode: Literal["manual", "guided", "automated"] = "manual"
     package: str | None = Field(default=None, max_length=200)
     probes: list[ProbeRequest] = Field(min_length=1, max_length=12)
     options: SessionOptions = Field(default_factory=SessionOptions)

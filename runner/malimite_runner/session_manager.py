@@ -6,17 +6,21 @@ client resends everything still pending and the current state of each session; t
 by (session_id, seq), so resending is always safe.
 """
 import asyncio
+import base64
 import hashlib
+import json
 import logging
 import threading
 import time
 import urllib.request
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from . import traffic
+from .backends.android import diff_fs_snapshots
 from .backends.base import Backend, ProbeSpec, RunHandle
 from .config import Config
 from .events import InvalidEvent, validate_event
@@ -53,6 +57,11 @@ class _Session:
     tracker: Any = None
     sampler: Any = None
     logcat: Any = None
+    fsdiff_enabled: bool = False
+    fs_before: dict[str, tuple[int, int]] = field(default_factory=dict)
+    screenshots_enabled: bool = False
+    screenshot_stop: threading.Event = field(default_factory=threading.Event)
+    screenshot_thread: threading.Thread | None = None
     starting: bool = False   # while True, _start owns the session's end (until it publishes the handle)
     ended: bool = False
     cancel: threading.Event = field(default_factory=threading.Event)  # for the backend's waits
@@ -167,6 +176,10 @@ class SessionManager:
                                        bool(traffic.get("raw_secrets")))
                 if sess.stopping:
                     raise _Stopped()
+            if (cmd.get("fsdiff") or {}).get("enabled"):
+                sess.fsdiff_enabled = True
+                sess.fs_before = await asyncio.to_thread(self._backend.fs_snapshot, serial, package)
+            sess.screenshots_enabled = bool((cmd.get("screenshots") or {}).get("enabled"))
             if (cmd.get("logcat") or {}).get("enabled"):
                 lc = await asyncio.to_thread(
                     self._backend.open_logcat, serial, package,
@@ -195,6 +208,7 @@ class SessionManager:
                 # The run can finish before this coroutine resumes; never overwrite that state.
                 if sess.state == "preparing":
                     self._state(sess, "running")
+                self._start_screenshots(sess)
                 return
         # Stopped while preparing: stop() left the end to this coroutine.
         log.info("session %s was stopped while preparing", sid)
@@ -263,6 +277,67 @@ class SessionManager:
                 lc.stop()
             except Exception as exc:
                 log.warning("stopping logcat for %s raised: %s", sess.session_id, exc)
+
+    def _start_screenshots(self, sess: _Session) -> None:
+        if not sess.screenshots_enabled or sess.screenshot_thread is not None:
+            return
+        sess.screenshot_stop.clear()
+        t = threading.Thread(target=self._screenshot_loop, args=(sess,), daemon=True)
+        sess.screenshot_thread = t
+        t.start()
+
+    def _screenshot_loop(self, sess: _Session) -> None:
+        # Take an initial screenshot shortly after attach, then every 5s while running.
+        delay = 1.0
+        while not sess.screenshot_stop.wait(delay):
+            delay = 5.0
+            if sess.state != "running" or sess.paused or sess.stopping or sess.ended:
+                continue
+            try:
+                png = self._backend.capture_screenshot(sess.serial, sess.package)
+            except Exception:
+                png = None
+            if not png:
+                continue
+            aid = uuid.uuid4().hex[:16]
+            ts_ms = int(time.time() * 1000)
+            self._outbox({
+                "type": "artifact", "session_id": sess.session_id, "artifact_id": aid,
+                "kind": "screenshot", "ts_ms": ts_ms, "data_b64": base64.b64encode(png).decode(),
+            })
+            self._emit_raw(sess, {
+                "kind": "runtime.screenshot", "source": "ui", "probe_id": None, "stack": [], "thread": None,
+                "data": {"artifact_id": aid, "size": len(png)},
+            })
+
+    def _stop_screenshots(self, sess: _Session) -> None:
+        sess.screenshot_stop.set()
+        t, sess.screenshot_thread = sess.screenshot_thread, None
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=2.0)
+
+    def _finish_fsdiff(self, sess: _Session) -> None:
+        if not sess.fsdiff_enabled or not sess.serial or not sess.package:
+            return
+        sess.fsdiff_enabled = False
+        try:
+            after = self._backend.fs_snapshot(sess.serial, sess.package)
+            diff = diff_fs_snapshots(sess.fs_before, after)
+            aid = uuid.uuid4().hex[:16]
+            blob = json.dumps(diff, ensure_ascii=False).encode("utf-8")
+            self._outbox({
+                "type": "artifact", "session_id": sess.session_id, "artifact_id": aid,
+                "kind": "fsdiff", "ts_ms": int(time.time() * 1000),
+                "data_b64": base64.b64encode(blob).decode(),
+            })
+            self._emit_raw(sess, {
+                "kind": "storage.fsdiff.summary", "source": "fsdiff", "probe_id": None, "stack": [], "thread": None,
+                "data": {"artifact_id": aid, "created_count": len(diff["created"]),
+                         "modified_count": len(diff["modified"]), "deleted_count": len(diff["deleted"]),
+                         "created": [c["path"] for c in diff["created"][:20]]},
+            })
+        except Exception as exc:
+            log.warning("fsdiff for %s failed: %s", sess.session_id, exc)
 
     def _teardown_traffic(self, sess: _Session) -> None:
         """Always runs when a session ends, whatever the reason."""
@@ -499,7 +574,9 @@ class SessionManager:
                 return
             sess.ended = True
         sess.handle = None
+        self._stop_screenshots(sess)
         self._stop_logcat(sess)
+        self._finish_fsdiff(sess)
         self._teardown_traffic(sess)
         sess.error = error
         if sess.workdir is not None:

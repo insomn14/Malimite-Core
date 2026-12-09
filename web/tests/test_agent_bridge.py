@@ -378,6 +378,28 @@ class InstallTests(BridgeTestCase):
         self.assertEqual(self._install(reinstall=True, package="com.other").status_code, 403)
         self.assertEqual(len(agent.cmds), 2)
 
+    def test_skip_if_installed_uses_existing_app_and_falls_back_to_install_when_missing(self):
+        def present(cmd):
+            if cmd["op"] == "app_uid":
+                return {"ok": True, "data": {"uid": 10333}}
+            return {"ok": True}
+
+        agent = FakeAgent(self._connect(), present)
+        r = self._install(skip_if_installed=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json().get("already_installed"))
+        self.assertEqual([c["op"] for c in agent.cmds], ["app_uid"])
+
+        def missing(cmd):
+            if cmd["op"] == "app_uid":
+                return {"ok": False, "error": "NameNotFoundException"}
+            return {"ok": True, "data": {"version_name": "1.0"}}
+
+        agent2 = FakeAgent(self._connect(), missing)
+        r2 = self._install(skip_if_installed=True)
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual([c["op"] for c in agent2.cmds], ["app_uid", "install"])
+
     def test_an_agent_without_uninstall_fails_the_install_with_its_reason(self):
         sessions._fetch_row.return_value = {"package": self.PKG, "options_json": '{"reinstall": true}'}
         agent = FakeAgent(self._connect(), lambda c: {"ok": False, "error": "Unknown op: uninstall"}

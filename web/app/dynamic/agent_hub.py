@@ -664,6 +664,8 @@ class InstallIn(BaseModel):
     # Uninstall the package first (it is on the phone signed with another key). Only for a session whose options
     # say so: the tester agreed to delete the app's data in the consent dialog.
     reinstall: bool = False
+    # Skip APK installation when the package is already present on the phone (unless reinstall=True).
+    skip_if_installed: bool = False
 
 
 class TunnelIn(BaseModel):
@@ -742,7 +744,9 @@ async def bridge_install(agent_id: str, body: InstallIn, authorization: str = He
     m = _APK_PATH.match(urlparse(body.apk_path).path)
     path = sessions.resolve_apk_token(m.group(1)) if m else None
     scan_dir = sessions._scan_of.get(body.session_id)
-    if (path is None or scan_dir is None or path != scan_dir / "upload.apk"
+    if (path is None or scan_dir is None
+            or path not in (scan_dir / "upload.apk", scan_dir / "upload.merged.apk",
+                            scan_dir / "upload.merged.signed.apk")
             or not _on_agent(body.session_id, agent_id)):
         raise HTTPException(status_code=403, detail="apk_path does not belong to an active session on this agent")
     row = await sessions._fetch_row(scan_dir, body.session_id)
@@ -757,6 +761,12 @@ async def bridge_install(agent_id: str, body: InstallIn, authorization: str = He
         gone = await _call(conn, "uninstall", {"package": body.package, "session_id": body.session_id}, 60.0)
         if not gone.get("ok"):
             return {"ok": False, "error": f"uninstall before install: {gone.get('error') or 'no reason given'}"}
+    elif body.skip_if_installed:
+        installed = await _call(conn, "app_uid", {"package": body.package, "session_id": body.session_id}, 15.0)
+        uid_data = installed.get("data") if isinstance(installed.get("data"), dict) else {}
+        uid = installed.get("uid") if "uid" in installed else uid_data.get("uid")
+        if installed.get("ok") and isinstance(uid, int) and not isinstance(uid, bool):
+            return {"ok": True, "already_installed": True, "uid": uid, "data": {"uid": uid}}
     sha256 = await asyncio.to_thread(sessions._sha256_file, path)
     url = f"{conn.origin}/api/v1/dynamic/agents/apk/{_issue_apk_code(agent_id, path)}"
     return await _call(conn, "install", {"url": url, "sha256": sha256, "package": body.package,

@@ -37,6 +37,9 @@ class ExternalModeTests(unittest.TestCase):
         b.prepare("serial-1", "/tmp/app.apk", "com.example")
         self.assertFalse(any("uninstall" in c for c in b.calls), b.calls)   # off by default
         b.calls.clear()
+        b.prepare("serial-1", "/tmp/app.apk", "com.example", start={"skip_if_installed": True})
+        self.assertEqual(b.calls, ["serial-1 shell pm path com.example"])
+        b.calls.clear()
         b.prepare("serial-1", "/tmp/app.apk", "com.example", start={"reinstall": True})
         self.assertEqual(b.calls[:2], ["serial-1 uninstall com.example", "serial-1 install -r -t /tmp/app.apk"])
 

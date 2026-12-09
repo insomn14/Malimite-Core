@@ -264,7 +264,13 @@ class AndroidBackend(Backend):
             self._root_mode(serial)
             self._ensure_frida_server(serial)
             self._forward(serial)
-        if (start or {}).get("reinstall") is True:
+        reinstall = (start or {}).get("reinstall") is True
+        skip_if_installed = bool((start or {}).get("skip_if_installed")) and not reinstall
+        if skip_if_installed:
+            _, existing = self._dev(serial, "shell", "pm", "path", package)
+            if "package:" in existing:
+                return
+        if reinstall:
             # The tester agreed to lose the app's data (consent). Only the package under test; when it is not
             # installed adb answers a Failure line, which is fine: the install below says whether it worked.
             self._dev(serial, "uninstall", package, timeout=120)
@@ -778,6 +784,61 @@ class AndroidBackend(Backend):
             raise RuntimeError(f"adb input {op} failed: {out.strip()[-200:]}")
         time.sleep(0.35)
         return {"ok": True, "action": op}
+
+    def fs_snapshot(self, serial: str, package: str) -> dict[str, tuple[int, int]]:
+        if not package or not re.match(r"^[A-Za-z0-9_.]+$", package):
+            return {}
+        data_dir = f"/data/data/{package}"
+        cmd = f"cd {shlex.quote(data_dir)} 2>/dev/null && find . -type f -exec stat -c '%n\\t%s\\t%Y' {{}} + 2>/dev/null || true"
+        if self._root_mode(serial) in ("adb", "su"):
+            rc, out = self._root_shell(serial, cmd, timeout=20)
+        else:
+            rc, out = self._dev(serial, "shell", f"run-as {shlex.quote(package)} sh -c {shlex.quote(cmd)}", timeout=20)
+        return parse_fs_snapshot(out) if rc == 0 else {}
+
+    def capture_screenshot(self, serial: str, package: str | None = None) -> bytes | None:
+        if package:
+            fg_pkg, _ = self._foreground_app(serial)
+            if fg_pkg != package:
+                return None  # privacy guard: only capture while the target app is in the foreground
+        try:
+            proc = subprocess.run([self._adb, "-s", serial, "exec-out", "screencap", "-p"],
+                                  capture_output=True, timeout=10)
+        except (subprocess.SubprocessError, OSError):
+            return None
+        if proc.returncode != 0 or not proc.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+            return None
+        return proc.stdout
+
+
+def parse_fs_snapshot(out: str, limit: int = 2000) -> dict[str, tuple[int, int]]:
+    snap: dict[str, tuple[int, int]] = {}
+    for line in (out or "").splitlines():
+        if len(snap) >= limit:
+            break
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        path, size_s, mtime_s = parts
+        try:
+            snap[path.lstrip("./") or path] = (int(size_s), int(mtime_s))
+        except ValueError:
+            continue
+    return snap
+
+
+def diff_fs_snapshots(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]],
+                      limit: int = 200) -> dict[str, Any]:
+    created = [{"path": p, "size": after[p][0]} for p in sorted(set(after) - set(before))[:limit]]
+    deleted = [{"path": p} for p in sorted(set(before) - set(after))[:limit]]
+    modified = [{"path": p, "size_before": before[p][0], "size_after": after[p][0]}
+                for p in sorted(set(before) & set(after)) if before[p] != after[p]][:limit]
+    return {
+        "created": created,
+        "modified": modified,
+        "deleted": deleted,
+        "total_changes": len(created) + len(modified) + len(deleted),
+    }
 
 
 UI_SAFE_KEYCODES = frozenset({

@@ -6,12 +6,20 @@ validated against the envelope model before they are stored, and stored by (sess
 runner that resends after a reconnect cannot create duplicates.
 """
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import logging
+import os
+import re
 import secrets
+import shutil
+import struct
+import subprocess
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -195,12 +203,144 @@ def unsubscribe(session_id: str, ev: asyncio.Event) -> None:
 
 # ── APK hand-off to the runner ─────────────────────────────────────────────────
 
-def issue_apk_token(scan_dir: Path) -> str:
+def resolve_scan_apk(scan_dir: Path, filename: str = "") -> Path | None:
+    """Installable APK for a scan: upload.apk for single-APK scans, upload.merged[.signed].apk for XAPK bundles."""
+    if filename.lower().endswith(".xapk"):
+        for name in ("upload.merged.signed.apk", "upload.merged.apk"):
+            p = scan_dir / name
+            if p.is_file():
+                return p
+        return None
+    for name in ("upload.apk", "upload.merged.signed.apk", "upload.merged.apk"):
+        p = scan_dir / name
+        if p.is_file():
+            return p
+    return None
+
+
+def _has_apk_signature(apk: Path) -> bool:
+    """True when the APK carries either a v1 JAR signature or an APK Signature Block v2/v3."""
+    try:
+        with zipfile.ZipFile(apk) as zf:
+            if any(n.startswith("META-INF/") and n.upper().endswith((".RSA", ".DSA", ".EC")) for n in zf.namelist()):
+                return True
+        data_len = apk.stat().st_size
+        with apk.open("rb") as fh:
+            # Scan EOCD in last 64 KB to find the Central Directory start offset and check APK Sig Block 42.
+            tail_len = min(data_len, 65536 + 22)
+            fh.seek(data_len - tail_len)
+            tail = fh.read(tail_len)
+            idx = tail.rfind(b"PK\x05\x06")
+            if idx >= 0 and idx + 20 <= len(tail):
+                cd_offset = struct.unpack_from("<I", tail, idx + 16)[0]
+                if cd_offset >= 16:
+                    fh.seek(cd_offset - 16)
+                    if fh.read(16) == b"APK Sig Block 42":
+                        return True
+    except (OSError, zipfile.BadZipFile, struct.error):
+        return False
+    return False
+
+
+def _find_android_tool(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    roots = [Path(os.environ[k]) for k in ("ANDROID_HOME", "ANDROID_SDK_ROOT") if os.environ.get(k)]
+    roots.append(Path.home() / "Android" / "Sdk")
+    for sdk in roots:
+        matches = sorted((sdk / "build-tools").glob(f"*/{name}"), reverse=True)
+        for m in matches:
+            if m.is_file():
+                return str(m)
+    return None
+
+
+def _ensure_debug_keystore() -> Path:
+    std = Path.home() / ".android" / "debug.keystore"
+    if std.is_file():
+        return std
+    custom = Path.home() / ".malimite" / "dynamic-debug.keystore"
+    if custom.is_file():
+        return custom
+    keytool = shutil.which("keytool")
+    if not keytool:
+        raise InvalidRequest("Merged XAPK is unsigned and neither ~/.android/debug.keystore nor keytool is available.")
+    custom.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [keytool, "-genkeypair", "-noprompt", "-keystore", str(custom), "-storepass", "android",
+         "-alias", "androiddebugkey", "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048",
+         "-validity", "10000", "-dname", "CN=Malimite Dynamic,O=Malimite,C=US"],
+        capture_output=True, text=True, timeout=30,
+    )
+    if proc.returncode != 0 or not custom.is_file():
+        raise InvalidRequest(f"Could not generate debug keystore for merged XAPK signing: {proc.stderr.strip()[-200:]}")
+    return custom
+
+
+def _sign_apk_sync(src: Path, dst: Path) -> Path:
+    if dst.is_file() and dst.stat().st_mtime >= src.stat().st_mtime and _has_apk_signature(dst):
+        return dst
+    ks = _ensure_debug_keystore()
+    apksigner = _find_android_tool("apksigner")
+    zipalign = _find_android_tool("zipalign")
+    tmp_aligned = dst.with_suffix(".aligned.tmp")
+    tmp_signed = dst.with_suffix(".signed.tmp")
+    try:
+        sign_input = src
+        if zipalign:
+            al = subprocess.run([zipalign, "-f", "-p", "4", str(src), str(tmp_aligned)],
+                                capture_output=True, text=True, timeout=60)
+            if al.returncode == 0 and tmp_aligned.is_file():
+                sign_input = tmp_aligned
+        if apksigner:
+            proc = subprocess.run(
+                [apksigner, "sign", "--ks", str(ks), "--ks-key-alias", "androiddebugkey",
+                 "--ks-pass", "pass:android", "--key-pass", "pass:android",
+                 "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--v3-signing-enabled", "true",
+                 "--out", str(tmp_signed), str(sign_input)],
+                capture_output=True, text=True, timeout=90,
+            )
+            if proc.returncode != 0:
+                raise InvalidRequest(f"apksigner failed on merged XAPK: {(proc.stderr or proc.stdout).strip()[-250:]}")
+        else:
+            jarsigner = shutil.which("jarsigner")
+            if not jarsigner:
+                raise InvalidRequest("Merged XAPK is unsigned and neither apksigner nor jarsigner is installed.")
+            shutil.copyfile(sign_input, tmp_signed)
+            proc = subprocess.run(
+                [jarsigner, "-keystore", str(ks), "-storepass", "android", "-keypass", "android",
+                 str(tmp_signed), "androiddebugkey"],
+                capture_output=True, text=True, timeout=90,
+            )
+            if proc.returncode != 0:
+                raise InvalidRequest(f"jarsigner failed on merged XAPK: {(proc.stderr or proc.stdout).strip()[-250:]}")
+        tmp_signed.replace(dst)
+        return dst
+    finally:
+        tmp_aligned.unlink(missing_ok=True)
+        tmp_signed.unlink(missing_ok=True)
+
+
+async def ensure_installable_apk(scan_dir: Path, filename: str) -> Path:
+    apk = resolve_scan_apk(scan_dir, filename)
+    if apk is None or not apk.exists():
+        if filename.lower().endswith(".xapk"):
+            raise InvalidRequest("This .xapk bundle has no installable merged APK (upload.merged.apk); "
+                                 "re-scan the bundle or upload an .apk.")
+        raise InvalidRequest("The scan's APK is no longer stored, so it cannot be installed on a device.")
+    if apk.name == "upload.merged.apk" and not await asyncio.to_thread(_has_apk_signature, apk):
+        return await asyncio.to_thread(_sign_apk_sync, apk, scan_dir / "upload.merged.signed.apk")
+    return apk
+
+
+def issue_apk_token(scan_dir: Path, apk_path: Path | None = None) -> str:
     now = time.time()
     for tok in [t for t, (_, exp) in _apk.items() if exp < now]:
         del _apk[tok]
     token = secrets.token_urlsafe(24)
-    _apk[token] = (scan_dir / "upload.apk", now + settings.dynamic_apk_token_ttl_s)
+    chosen = apk_path or resolve_scan_apk(scan_dir) or (scan_dir / "upload.apk")
+    _apk[token] = (chosen, now + settings.dynamic_apk_token_ttl_s)
     return token
 
 
@@ -218,15 +358,13 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
     if meta is None:
         raise NotFound("scan not found")
     filename = str(meta.get("filename") or "")
-    if not filename.lower().endswith(".apk"):
-        raise InvalidRequest("Dynamic analysis currently supports Android .apk scans only (iOS arrives in D5; "
-                             "XAPK bundles are not supported yet).")
+    lower_name = filename.lower()
+    if not lower_name.endswith((".apk", ".xapk")):
+        raise InvalidRequest("Dynamic analysis currently supports Android .apk/.xapk scans only (iOS arrives in D5).")
     if not body.consent.accepted:
         raise InvalidRequest("Consent is required: the session will run code on a device and record its behavior.")
     scan_dir = settings.scan_dir / scan_id
-    apk = scan_dir / "upload.apk"
-    if not apk.exists():
-        raise InvalidRequest("The scan's APK is no longer stored, so it cannot be installed on a device.")
+    apk = await ensure_installable_apk(scan_dir, filename)
 
     scan_json = scanner._read_scan_json(scan_id) or {}
     bundle = scan_json.get("bundleIdentifier")
@@ -291,7 +429,7 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
     _scan_of[session_id] = scan_dir
     _active_device[session_id] = body.device_id
 
-    token = issue_apk_token(scan_dir)
+    token = issue_apk_token(scan_dir, apk)
     payload = {
         "type": "command", "op": "start", "session_id": session_id, "serial": serial,
         "package": bundle, "apk_path": f"/api/v1/dynamic/apk/{token}",
@@ -303,8 +441,11 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
                     **({"raw_secrets": True}
                        if body.options.capture_traffic and body.options.capture_raw_secrets else {})},
         "logcat": {"enabled": body.options.capture_logcat},
+        "fsdiff": {"enabled": body.options.capture_fsdiff},
+        "screenshots": {"enabled": body.options.capture_screenshots},
         "bypass_confirmed": bool(bypass_probes),
         "reinstall": body.options.reinstall,
+        "skip_if_installed": bool(body.options.skip_if_installed) and not body.options.reinstall,
         "probes": [
             {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
              "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
@@ -474,6 +615,8 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
                                  msg.get("error"))
     elif kind == "rpc_result":
         conn.resolve_rpc(msg)
+    elif kind == "artifact":
+        await ingest_artifact(conn.runner_id, msg)
     else:
         log.warning("runner %s sent an unknown message type %r", conn.runner_id, kind)
 
@@ -630,3 +773,143 @@ async def list_events(scan_dir: Path, session_id: str, after_seq: int = -1, limi
              "probe_id": r["probe_id"], "severity_hint": r["severity_hint"], "thread": r["thread"],
              "stack": json.loads(r["stack_json"] or "[]"), "data": json.loads(r["data_json"] or "{}"),
              "redacted": bool(r["redacted"])} for r in rows]
+
+
+_ARTIFACT_EXT = {"screenshot": "png", "fsdiff": "json"}
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
+
+
+async def ingest_artifact(runner_id: str, raw: dict[str, Any]) -> str | None:
+    session_id = str(raw.get("session_id") or "")
+    kind = str(raw.get("kind") or "")
+    if kind not in _ARTIFACT_EXT or not _SAFE_ID.match(session_id):
+        return None
+    scan_dir = await _locate(session_id)
+    if scan_dir is None:
+        return None
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None or row["runner_id"] != runner_id:
+        return None
+    b64 = raw.get("data_b64")
+    if not isinstance(b64, str) or len(b64) > (MAX_ARTIFACT_BYTES * 4) // 3 + 16:
+        return None
+    try:
+        blob = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not blob or len(blob) > MAX_ARTIFACT_BYTES:
+        return None
+    if kind == "screenshot" and not blob.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    aid = str(raw.get("artifact_id") or "")
+    if not _SAFE_ID.match(aid):
+        aid = uuid.uuid4().hex[:16]
+    ext = _ARTIFACT_EXT[kind]
+    rel = f"{session_id}/{aid}.{ext}"
+    base = (scan_dir / "dyn_artifacts").resolve()
+    dest = (base / rel).resolve()
+    if base not in dest.parents:
+        return None
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(blob)
+    sha = hashlib.sha256(blob).hexdigest()
+    ts_ms = int(raw.get("ts_ms") or time.time() * 1000)
+    async with _connect(scan_dir) as db:
+        await db.execute(
+            "INSERT OR IGNORE INTO dyn_artifacts (artifact_id, session_id, kind, path, sha256, size, ts_ms) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (aid, session_id, kind, rel, sha, len(blob), ts_ms),
+        )
+        await db.commit()
+    return aid
+
+
+async def list_artifacts(scan_dir: Path, session_id: str) -> list[dict[str, Any]]:
+    if not dynamic_db_path(scan_dir).exists():
+        return []
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT artifact_id, session_id, kind, path, sha256, size, ts_ms "
+            "FROM dyn_artifacts WHERE session_id = ? ORDER BY ts_ms, artifact_id", (session_id,)
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def read_artifact(scan_dir: Path, session_id: str, artifact_id: str) -> tuple[dict[str, Any], bytes] | None:
+    if not (_SAFE_ID.match(session_id) and _SAFE_ID.match(artifact_id)) or not dynamic_db_path(scan_dir).exists():
+        return None
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT artifact_id, session_id, kind, path, sha256, size, ts_ms "
+            "FROM dyn_artifacts WHERE session_id = ? AND artifact_id = ?", (session_id, artifact_id)
+        ) as cur:
+            row = await cur.fetchone()
+    if row is None:
+        return None
+    base = (scan_dir / "dyn_artifacts").resolve()
+    target = (base / row["path"]).resolve()
+    if base not in target.parents or not target.is_file():
+        return None
+    return dict(row), target.read_bytes()
+
+
+async def compare_sessions(scan_id: str, sid_a: str, sid_b: str) -> dict[str, Any]:
+    scan_dir = settings.scan_dir / scan_id
+    if not dynamic_db_path(scan_dir).exists():
+        raise NotFound("session not found")
+    a = await get_session(scan_id, sid_a)
+    b = await get_session(scan_id, sid_b)
+    if a is None or b is None:
+        raise NotFound("one or both sessions were not found in this scan")
+    async with _connect(scan_dir) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute(
+            "SELECT session_id, rule_id, verdict, confidence, reason FROM dyn_verdicts WHERE session_id IN (?, ?)",
+            (sid_a, sid_b),
+        ) as cur:
+            vrows = await cur.fetchall()
+        async with db.execute(
+            "SELECT DISTINCT session_id, method, scheme, host, path FROM dyn_flows WHERE session_id IN (?, ?)",
+            (sid_a, sid_b),
+        ) as cur:
+            frows = await cur.fetchall()
+    va = {r["rule_id"]: r["verdict"] for r in vrows if r["session_id"] == sid_a}
+    vb = {r["rule_id"]: r["verdict"] for r in vrows if r["session_id"] == sid_b}
+    verdict_diff = []
+    for rule in sorted(set(va) | set(vb)):
+        ra, rb = va.get(rule), vb.get(rule)
+        if ra == rb:
+            chg = "unchanged"
+        elif rb == "CONFIRMED" and ra != "CONFIRMED":
+            chg = "confirmed_new"
+        elif ra == "CONFIRMED" and rb in ("REFUTED", "NOT_REPRODUCED"):
+            chg = "resolved"
+        else:
+            chg = "changed"
+        verdict_diff.append({"rule_id": rule, "verdict_a": ra, "verdict_b": rb, "change": chg})
+    ea = {f"{(r['method'] or 'GET').upper()} {r['scheme']}://{r['host']}{r['path']}"
+          for r in frows if r["session_id"] == sid_a}
+    eb = {f"{(r['method'] or 'GET').upper()} {r['scheme']}://{r['host']}{r['path']}"
+          for r in frows if r["session_id"] == sid_b}
+    return {
+        "session_a": a,
+        "session_b": b,
+        "verdict_diff": verdict_diff,
+        "summary": {
+            "total_rules": len(verdict_diff),
+            "unchanged": sum(1 for x in verdict_diff if x["change"] == "unchanged"),
+            "changed": sum(1 for x in verdict_diff if x["change"] != "unchanged"),
+            "confirmed_new": sum(1 for x in verdict_diff if x["change"] == "confirmed_new"),
+            "resolved": sum(1 for x in verdict_diff if x["change"] == "resolved"),
+        },
+        "endpoints": {
+            "count_a": len(ea),
+            "count_b": len(eb),
+            "shared_count": len(ea & eb),
+            "added_in_b": sorted(eb - ea)[:100],
+            "removed_from_a": sorted(ea - eb)[:100],
+        },
+    }

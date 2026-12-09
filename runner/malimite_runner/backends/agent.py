@@ -155,6 +155,7 @@ class AgentBridgeBackend(Backend):
         warning = (f"WARNING: this session switches off certificate pinning in {package}, so its HTTPS traffic can "
                    "be read. " if bypass else "")
         reinstall = start.get("reinstall") is True
+        skip_if_installed = bool(start.get("skip_if_installed")) and not reinstall
         wipe = f" {package} is uninstalled first, which deletes its data on this phone." if reinstall else ""
         summary = f"{warning}Dynamic analysis of {package}.{wipe} Probes: {probes or 'none'}.{capture}"[:500]
         self._cmd(serial, "consent", {"session_id": session_id, "package": package, "summary": summary,
@@ -167,7 +168,8 @@ class AgentBridgeBackend(Backend):
         try:
             result = self._http("POST", self._agent_path(serial) + "/install",
                                 {"apk_path": web_apk, "package": package, "session_id": session_id,
-                                 **({"reinstall": True} if reinstall else {})},
+                                 **({"reinstall": True} if reinstall else {}),
+                                 **({"skip_if_installed": True} if skip_if_installed else {})},
                                 timeout=INSTALL_TIMEOUT)
         except TimeoutError:
             raise RuntimeError(f"Malimite Agent did not finish installing {package} in time") from None

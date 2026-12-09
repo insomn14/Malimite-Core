@@ -5110,7 +5110,7 @@ function dynNavRecPaint() {
   }
 }
 function dynamicAvailable(detail) {
-  return dynGlobal.enabled && String(detail?.state || '') === 'done' && /\.apk$/i.test(String(detail?.filename || ''));
+  return dynGlobal.enabled && String(detail?.state || '') === 'done' && /\.(apk|xapk)$/i.test(String(detail?.filename || ''));
 }
 // An intrusiveness level as a badge (Low, Medium or High) with bars, so the bypass probe stands out from the observers.
 // `prefix` turns a bound into text, for example "Up to " + "High".
@@ -5359,7 +5359,7 @@ function abortDynamicStream() {
 
 async function tabDynamic(el, id, detail, nav = {}) {
   if (!dynamicAvailable(detail)) {
-    el.innerHTML = '<div class="empty">Dynamic analysis needs a finished Android (.apk) scan and DYNAMIC_ENABLED=true on the server.</div>';
+    el.innerHTML = '<div class="empty">Dynamic analysis needs a finished Android (.apk or .xapk) scan and DYNAMIC_ENABLED=true on the server.</div>';
     return;
   }
   if (dynView.scanId !== id) {
@@ -5412,7 +5412,14 @@ async function tabDynamic(el, id, detail, nav = {}) {
   dynAgentLoad(id);   // its own fetches; the rest of the tab does not wait for them
   if (launch) {
     const o = pre?.options || {};
-    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-logcat', o.capture_logcat], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-raw-secrets', o.capture_raw_secrets], ['dyn-reinstall', o.reinstall]]) {
+    if (pre && typeof o.skip_if_installed === 'boolean') {
+      const sk = document.getElementById('dyn-skip-install');
+      if (sk) sk.checked = o.skip_if_installed;
+    }
+    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-logcat', o.capture_logcat],
+                           ['dyn-fsdiff', o.capture_fsdiff], ['dyn-screenshots', o.capture_screenshots],
+                           ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'],
+                           ['dyn-raw-secrets', o.capture_raw_secrets], ['dyn-reinstall', o.reinstall]]) {
       const box = document.getElementById(k);
       if (box && on) box.checked = true;
     }
@@ -5446,6 +5453,7 @@ const DYN_PRESET_CATS = {storage: ['STORAGE', 'CRYPTO'], network: ['NETWORK', 'W
 const DYN_MODES = [
   ['manual', 'Manual', 'You drive the app on the device. Malimite records what the probes see; silence stays inconclusive, nothing is reported as not reproduced.'],
   ['guided', 'Guided', 'Follow a checklist and tick each feature you exercised. A rule can be reported as not reproduced only when its step is ticked, its probe recorded an event and the session ran long enough. That is still not proof of safety.'],
+  ['automated', 'Automated', 'Starts the session and stages an autonomous AI navigation brief so the AI Assistant (Device Operator) can inspect UI screens and exercise flows inside your scan package.'],
 ];
 function dynPresetProbes(key, probes) {
   // A bypass probe disables a security control, so it is never auto-selected: the tester ticks it by hand and
@@ -5583,8 +5591,10 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
       <div class="card">
         <fieldset class="dynl-step"><legend><span class="dynl-n">1</span> Device</legend>
           ${devices.length ? `<div class="dynl-cards" id="dyn-dev-cards">${deviceCards}</div><div id="dyn-abi"></div>
-          <label class="dynl-sw" style="margin-top:.75rem"><span class="switch"><input type="checkbox" id="dyn-reinstall" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
-            <span>Replace an install signed with another key <span class="dynl-sub">Uninstalls <span class="mono">${esc(detail.bundle_id || 'the app')}</span> from the device first, which deletes the app's data there. Only needed when the device has the app signed with a different key.</span></span></label>` : noRunner}
+          <label class="dynl-sw" style="margin-top:.75rem"><span class="switch"><input type="checkbox" id="dyn-skip-install" checked onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
+            <span>Use app already installed on device <span class="dynl-sub">Skips APK installation when <span class="mono">${esc(detail.bundle_id || 'the app')}</span> is already installed (still installs if missing). Turn off to push this scan's APK anyway.</span></span></label>
+          <label class="dynl-sw" style="margin-top:.5rem"><span class="switch"><input type="checkbox" id="dyn-reinstall" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
+            <span>Replace an install signed with another key <span class="dynl-sub">Uninstalls <span class="mono">${esc(detail.bundle_id || 'the app')}</span> from the device first, which deletes the app's data there. Only needed when you want to replace an existing install.</span></span></label>` : noRunner}
         </fieldset>
         <fieldset class="dynl-step"><legend><span class="dynl-n">2</span> Probe preset <span class="chip">changes the plan on the right</span></legend>
           <div class="dynl-cards">${presetCards}</div>
@@ -5596,15 +5606,15 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
         <fieldset class="dynl-step"><legend><span class="dynl-n">3</span> Mode</legend>
           <div class="dynl-seg" role="radiogroup" aria-label="Mode">${DYN_MODES.map(([k, label]) => `
             <label><input type="radio" name="dyn-mode" value="${k}" ${k === (pre?.mode || 'manual') ? 'checked' : ''} onchange="dynPlanUpdate('${id}')"><span>${esc(label)}</span></label>`).join('')}
-            <label class="is-off"><input type="radio" name="dyn-mode" value="auto" disabled><span>Automated <span class="chip">Planned</span></span></label></div>
+            </div>
           <p class="dynl-sub" id="dyn-mode-desc" style="margin:.5rem 0 0"></p>
         </fieldset>
         <fieldset class="dynl-step" style="margin-bottom:0"><legend><span class="dynl-n">4</span> Capture</legend>
           <div class="dynl-sws">
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-traffic" aria-controls="dyn-traffic-more" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>HTTP(S) traffic (mitmproxy)</label>
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-logcat" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>Device logs (logcat)</label>
-            ${[['Filesystem diff'], ['Screenshots every 5 s']].map(([t, chip]) => `
-            <label class="dynl-sw is-off"><span class="switch"><input type="checkbox" disabled><span class="switch-track"></span></span>${esc(t)}${chip ? ` <span class="chip">${esc(chip)}</span>` : ''} <span class="chip off">Planned</span></label>`).join('')}
+            <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-fsdiff" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>Filesystem diff</label>
+            <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-screenshots" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>Screenshots every 5 s</label>
           </div>
           <div class="dynl-subsw" id="dyn-traffic-more" hidden>
             <p class="dynl-sub" id="dyn-traffic-scope" style="margin:0"></p>
@@ -5979,7 +5989,7 @@ function dynResultsHtml(id, sessions) {
   return `
     <section class="dyn-results" id="dyn-results" aria-labelledby="dyn-res-h">
       <div class="dynr-head"><h2 id="dyn-res-h">Dynamic</h2>
-        <button type="button" class="btn btn-ghost" disabled title="Side-by-side comparison of two sessions is planned (D6)">Compare sessions<span class="dyn-planned">Planned</span></button>
+        <button type="button" class="btn btn-outline" id="dyn-compare-btn" onclick="dynOpenCompare('${id}')" ${sessions.length < 2 ? 'disabled title="Need at least two sessions to compare"' : 'title="Compare two sessions side by side"'}>Compare sessions</button>
         <button type="button" class="btn btn-primary" onclick="dynNewSession()">${ico('play')} New session</button></div>
       <div class="dynr">
         <div class="dynr-side">
@@ -5993,6 +6003,60 @@ function dynResultsHtml(id, sessions) {
 }
 function dynNewSession() {
   location.hash = `#/scan/${dynView.scanId}/dynamic/new`;
+}
+async function dynOpenCompare(id) {
+  const sessions = dynView.sessions || [];
+  if (sessions.length < 2) return;
+  const opts = (selId) => sessions.map(s => {
+    const n = dynSessNo(s.session_id);
+    const label = `${n ? '#' + n + ' ' : ''}${s.mode || 'manual'} · ${s.device_label || s.device_id} · ${s.state}`;
+    return `<option value="${escAttr(s.session_id)}" ${s.session_id === selId ? 'selected' : ''}>${esc(label)}</option>`;
+  }).join('');
+  const aDef = sessions[1]?.session_id || sessions[0].session_id;
+  const bDef = sessions[0].session_id;
+  const renderDiff = async (ov) => {
+    const a = ov.querySelector('#dyn-cmp-a')?.value;
+    const b = ov.querySelector('#dyn-cmp-b')?.value;
+    const box = ov.querySelector('#dyn-cmp-body');
+    if (!a || !b || !box) return;
+    box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+    try {
+      const d = await api(`/scans/${id}/dynamic/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`);
+      const sm = d.summary || {}, ep = d.endpoints || {};
+      const chgBadge = c => c === 'confirmed_new' ? 'badge-high' : c === 'resolved' ? 'badge-done' : c === 'changed' ? 'badge-medium' : 'badge-queued';
+      box.innerHTML = `
+        <div class="dynr-tiles" style="margin:.75rem 0">
+          <div class="dynr-tile"><b>${esc(sm.total_rules || 0)}</b><span class="muted">rules compared</span></div>
+          <div class="dynr-tile"><b>${esc(sm.confirmed_new || 0)}</b><span class="muted">newly confirmed</span></div>
+          <div class="dynr-tile"><b>${esc(sm.resolved || 0)}</b><span class="muted">resolved / refuted</span></div>
+          <div class="dynr-tile"><b>${esc(ep.added_in_b?.length || 0)}</b><span class="muted">new endpoints in B</span></div>
+        </div>
+        ${(d.verdict_diff || []).length ? `<div class="dyn-table-wrap"><table class="dyn-table">
+          <thead><tr><th>Rule</th><th>Session A</th><th>Session B</th><th>Delta</th></tr></thead>
+          <tbody>${d.verdict_diff.map(r => `<tr>
+            <td class="mono">${esc(r.rule_id)}</td>
+            <td>${r.verdict_a ? esc(r.verdict_a) : '<span class="muted">—</span>'}</td>
+            <td>${r.verdict_b ? esc(r.verdict_b) : '<span class="muted">—</span>'}</td>
+            <td><span class="badge ${chgBadge(r.change)}">${esc(r.change.replace('_', ' '))}</span></td>
+          </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Neither finalized session has verdicts yet.</p>'}
+        ${(ep.added_in_b || []).length ? `<h4 style="margin:.75rem 0 .25rem;font-size:.86rem">New HTTP endpoints in B (${ep.added_in_b.length})</h4>
+          <ul class="dyn-cmp-ep">${ep.added_in_b.slice(0, 20).map(u => `<li class="mono">${esc(u)}</li>`).join('')}</ul>` : ''}`;
+    } catch (e) {
+      box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+    }
+  };
+  await uiDialog({
+    title: 'Compare sessions', icon: 'layers', wide: true, alert: true, confirmLabel: 'Close',
+    html: `<div style="display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;margin-bottom:.5rem">
+        <label style="flex:1;min-width:12rem;font-size:.82rem">Session A <select class="ctl" id="dyn-cmp-a">${opts(aDef)}</select></label>
+        <label style="flex:1;min-width:12rem;font-size:.82rem">Session B <select class="ctl" id="dyn-cmp-b">${opts(bDef)}</select></label>
+      </div>
+      <div id="dyn-cmp-body"><div class="loading"><div class="spinner"></div></div></div>`,
+    onOpen: ov => {
+      ov.querySelectorAll('#dyn-cmp-a,#dyn-cmp-b').forEach(el => el.addEventListener('change', () => renderDiff(ov)));
+      renderDiff(ov);
+    },
+  });
 }
 // Ended (error or aborted) before any probe or traffic event, and never finalized: from the session row, or, for the
 // open session, from what the console holds.
@@ -6010,6 +6074,8 @@ function dynFailHelp(err, state, pkg) {
   const devs = '<a href="#/dynamic/devices">Devices</a>';
   if (DYN_SIG_MISMATCH.test(e)) return {cause: `The phone already has ${app} signed with a different key, so this build could not be installed over it.`,
     todo: `Start again with <strong>Replace an install signed with another key</strong> switched on (it uninstalls the app first and deletes its data on the device), or uninstall ${app} on the phone yourself.`};
+  if (/INSTALL_PARSE_FAILED_NO_CERTIFICATES/i.test(e)) return {cause: `This APK build (${app}) has no signing certificate (common for un-signed merged XAPK bundles).`,
+    todo: `Start again — Malimite now signs unsigned merged XAPK APKs automatically with a debug certificate. If ${app} is already installed from Play Store, also enable <strong>Replace an install signed with another key</strong>.`};
   const m = e.match(/was not opened within (\d+)\s*s/);
   if (m) return {cause: `${app} was not opened on the phone within ${esc(m[1])} s, so the probes could not attach to it.`,
     todo: `Start again, open ${app} on the phone as soon as the console says <strong>Open ${esc(pkg || 'the app')} now</strong>, and wait for <strong>Probes active</strong> before using it.`};
@@ -6162,7 +6228,9 @@ function dynRenderResults() {
       : fin ? 'This session has ended but is not finalized. Finalize computes its verdicts, updates the findings and refreshes the report.'
       : 'An aborted session cannot be finalized, so it has no verdicts.';
     box.innerHTML = head + err + `<div class="dync-ended" style="margin-top:1rem"><span>${text}</span>
-      ${fin ? `<button type="button" class="btn btn-primary btn-sm" onclick="dynFinalize('${escAttr(dynView.scanId)}')">Finalize</button>` : ''}</div>`;
+      ${fin ? `<button type="button" class="btn btn-primary btn-sm" onclick="dynFinalize('${escAttr(dynView.scanId)}')">Finalize</button>` : ''}</div>
+      <div id="dyn-res-artifacts"></div>`;
+    dynArtifactsLoad(dynView.scanId, s.session_id);
     return;
   }
   const rows = dynResRows(), f = dynView.resF || 'all';
@@ -6179,8 +6247,43 @@ function dynRenderResults() {
     <div class="dynr-bar" role="group" aria-label="Show rules">${chips}<input class="ctl" type="search" id="dyn-res-q" aria-label="Search rule, finding, static severity, or verdict" placeholder="Search rule, finding, static, verdict…" value="${escAttr(dynView.resQ || '')}" oninput="dynResSearch(this.value)"><span class="muted" id="dyn-res-count" aria-live="polite"></span></div>
     <div class="dyn-table-wrap"><table class="dyn-table dynr-table"><thead><tr><th>Rule</th><th>Finding</th><th>Static</th><th>Dynamic verdict</th><th>Evidence</th><th>Action</th></tr></thead>
       <tbody id="dyn-res-tbody"></tbody></table></div>
-    <div class="pager" id="dyn-res-pager"></div>`;
+    <div class="pager" id="dyn-res-pager"></div>
+    <div id="dyn-res-artifacts"></div>`;
   dynRenderResultsRows();
+  dynArtifactsLoad(dynView.scanId, s.session_id);
+}
+async function dynArtifactsLoad(scanId, sid) {
+  const box = document.getElementById('dyn-res-artifacts');
+  if (!box || !scanId || !sid) return;
+  try {
+    const list = await api(`/scans/${scanId}/dynamic/sessions/${sid}/artifacts`);
+    if (dynView.sid !== sid || !document.getElementById('dyn-res-artifacts') || !list.length) return;
+    const shots = list.filter(a => a.kind === 'screenshot');
+    const fsdiffs = list.filter(a => a.kind === 'fsdiff');
+    box.innerHTML = `<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:.75rem">
+      <h4 style="margin:0 0 .5rem;font-size:.88rem">Captured Artifacts (${list.length})</h4>
+      ${fsdiffs.map(a => `<div style="margin-bottom:.4rem"><button type="button" class="btn btn-outline btn-sm" onclick="dynViewArtifact('${escAttr(scanId)}','${escAttr(sid)}','${escAttr(a.artifact_id)}','fsdiff')">View Filesystem diff (${esc(Math.round((a.size || 0) / 102) / 10)} KB)</button></div>`).join('')}
+      ${shots.length ? `<div style="display:flex;gap:.5rem;flex-wrap:wrap">${shots.map((a, i) => `<button type="button" class="btn btn-ghost btn-sm" onclick="dynViewArtifact('${escAttr(scanId)}','${escAttr(sid)}','${escAttr(a.artifact_id)}','screenshot')">Screenshot #${i + 1} (${esc(new Date(a.ts_ms).toLocaleTimeString())})</button>`).join('')}</div>` : ''}
+    </div>`;
+  } catch (_) { /* optional */ }
+}
+async function dynViewArtifact(scanId, sid, aid, kind) {
+  try {
+    const r = await fetch(`/api/v1/scans/${scanId}/dynamic/sessions/${sid}/artifacts/${encodeURIComponent(aid)}`, {headers: headers({})});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (kind === 'screenshot') {
+      const url = URL.createObjectURL(await r.blob());
+      await uiDialog({title: 'Captured Screenshot', wide: true, alert: true, confirmLabel: 'Close',
+        html: `<div style="text-align:center"><img src="${url}" alt="Session screenshot" style="max-width:100%;max-height:70vh;border-radius:8px;border:1px solid var(--border)"></div>`});
+      URL.revokeObjectURL(url);
+    } else {
+      const d = await r.json();
+      await uiDialog({title: 'Filesystem Diff', wide: true, alert: true, confirmLabel: 'Close',
+        html: `<pre class="dyn-pre" style="max-height:60vh;overflow:auto">${esc(JSON.stringify(d, null, 2))}</pre>`});
+    }
+  } catch (e) {
+    await uiDialog({alert: true, icon: 'alert', title: 'Could not open artifact', message: e.message});
+  }
 }
 function dynResFilter(k) {
   dynView.resF = k;
@@ -6635,16 +6738,21 @@ document.addEventListener('keydown', ev => {
 function dynChosen() {
   const dev = document.querySelector('input[name="dyn-dev"]:checked');
   const ids = new Set([...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => i.value));
+  const rawMode = document.querySelector('input[name="dyn-mode"]:checked')?.value || 'manual';
+  const mode = ['manual', 'guided', 'automated'].includes(rawMode) ? rawMode : 'manual';
   return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
           probes: (dynView.probes || []).filter(p => ids.has(p.id)),
           traffic: !!document.getElementById('dyn-traffic')?.checked,
           logcat: !!document.getElementById('dyn-logcat')?.checked,
+          fsdiff: !!document.getElementById('dyn-fsdiff')?.checked,
+          screenshots: !!document.getElementById('dyn-screenshots')?.checked,
           sysca: !!document.getElementById('dyn-sysca')?.checked,
           tunnel: !!document.getElementById('dyn-tunnel')?.checked,
           rawSecrets: !!document.getElementById('dyn-raw-secrets')?.checked,
+          skipIfInstalled: document.getElementById('dyn-skip-install')?.checked !== false,
           reinstall: !!document.getElementById('dyn-reinstall')?.checked,
           agent: dev ? (dynLaunch.devices?.get(dev.value) || {}) : {},
-          mode: document.querySelector('input[name="dyn-mode"]:checked')?.value === 'guided' ? 'guided' : 'manual'};
+          mode};
 }
 
 function dynPreset(id, key) {
@@ -6722,7 +6830,8 @@ function dynPlanUpdate(id) {
       <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
         c.sysca ? 'system CA' : 'user CA', ...(c.rawSecrets ? ['unhideable secrets (hidden by default)'] : [])].join(', ') : 'Not captured'}</dd>
       <dt>Logs</dt><dd>${c.logcat ? (dynIsBridge(c.agent) ? 'Unavailable over Agent bridge (needs adb)' : 'Logcat recorded') : 'Not recorded'}</dd>
-      <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
+      ${c.fsdiff || c.screenshots ? `<dt>Capture extras</dt><dd>${[c.fsdiff ? 'Filesystem diff' : '', c.screenshots ? 'Screenshots (5 s)' : ''].filter(Boolean).join(', ')}</dd>` : ''}
+      <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : c.mode === 'automated' ? 'Automated (AI driver)' : 'Manual'}</dd>
       ${c.reinstall ? '<dt>Install</dt><dd>Uninstall first (deletes the app\'s data)</dd>' : ''}
     </dl>
     <div class="dynl-k">Static findings this plan can verify</div>
@@ -6764,14 +6873,18 @@ async function dynReview(id) {
   const maxIntr = c.probes.reduce((m, p) => (rank[p.intrusiveness] > rank[m] ? p.intrusiveness : m), 'passive');
   const items = [
     c.reinstall ? `<strong>Uninstall <span class="mono">${esc(pkg)}</span></strong> from <strong>${esc(c.devName)}</strong> first, which <strong>deletes the app's data on the device</strong>, then install and launch <strong class="mono">${esc(app)}</strong>`
+      : c.skipIfInstalled ? `Use existing <strong class="mono">${esc(app)}</strong> on <strong>${esc(c.devName)}</strong> if already installed (install only if missing) and launch it`
       : `Install and launch <strong class="mono">${esc(app)}</strong> on <strong>${esc(c.devName)}</strong>`,
     `Inject <strong>${c.probes.length} probe${c.probes.length === 1 ? '' : 's'}</strong> (max intrusiveness: ${esc(DYNG_INTR[maxIntr])}) into the running app${intrusive.length ? ', some of which change app behavior' : '. They observe only: the app gets real answers'}`,
     c.traffic && dynIsBridge(c.agent) ? `Redirect all of <strong class="mono">${esc(pkg)}</strong>'s TCP connections to the server's proxy with Malimite Agent (root) until the session ends${c.sysca ? ', with the proxy CA mounted as a system CA' : ''}. Other apps and any VPN on the phone are left alone. Secrets are masked before they are stored.` : '',
     c.traffic && c.agent.agent_version && !dynIsBridge(c.agent) ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
     c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
     c.logcat && !dynIsBridge(c.agent) ? `Record device logs (<span class="mono">logcat</span>) during the session with sensitive tokens redacted` : '',
+    c.fsdiff ? `Snapshot the app data directory before and after the run to record a path-only <strong>filesystem diff</strong>` : '',
+    c.screenshots ? `Capture foreground screenshots of <strong class="mono">${esc(pkg)}</strong> every 5 seconds while running` : '',
     `Store the runtime events with this scan, and ${c.traffic ? 'remove the proxy and ' : ''}detach everything when you press <strong>Stop &amp; detach</strong>`,
     c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
+    c.mode === 'automated' ? `Start in <strong>automated mode</strong>: prepares the AI driver brief so you can launch autonomous UI navigation inside <strong class="mono">${esc(pkg)}</strong> from the live console.` : '',
   ].filter(Boolean);
   const bypass = c.probes.filter(p => p.intrusiveness === 'bypass');
   const checks = [`<strong>I'm authorized to test <span class="mono">${esc(pkg)}</span></strong> on this device${c.traffic ? ', and I have permission to intercept its traffic' : ''}.`];
@@ -6817,7 +6930,9 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     device_id: c.dev?.value,
     mode: c.mode,
     probes: c.probes.map(p => ({id: p.id})),
-    options: {capture_traffic: c.traffic, capture_logcat: !!c.logcat, system_ca: c.sysca, reinstall: !!c.reinstall,
+    options: {capture_traffic: c.traffic, capture_logcat: !!c.logcat,
+      capture_fsdiff: !!c.fsdiff, capture_screenshots: !!c.screenshots,
+      system_ca: c.sysca, reinstall: !!c.reinstall, skip_if_installed: !!c.skipIfInstalled && !c.reinstall,
       ...(c.traffic && c.rawSecrets ? {capture_raw_secrets: true} : {}),
       ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
@@ -6831,6 +6946,9 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
     Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
       wasLive: true, focusOff: false});
+    if (c.mode === 'automated') {
+      chatSt(id).prefill = `[dynamic session ${s.session_id} · Automated driver] Inspect the active screen with dynamic_ui_dump, exercise the key flows inside ${dynLaunch.package || 'the target app'} via dynamic_ui_act, and run dynamic_triage_session when finished.\n\n`;
+    }
     return true;
   } catch (e) {
     const msg = document.getElementById('dyn-msg');
@@ -6911,7 +7029,7 @@ async function dynNewToken() {
 
 /* ── Global Dynamic page (#/dynamic/<sub>): devices and the probe catalog, shared by every scan.
    Sessions belong to a scan and start from its Dynamic tab. Agents arrive with D4. */
-const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
+const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes'], ['agents', 'Agents']];
 const DYNG_SUB_LS = 'malimite.dynSub';
 const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
 const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
@@ -6931,20 +7049,21 @@ route('dynamic', async function(sub) {
   try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
   let status, probes;
   try {
-    [status, probes, status.agents, status.records, status.active] = await Promise.all([api('/dynamic/status'),
-      api('/dynamic/probes'), api('/dynamic/agents').catch(() => []), api('/dynamic/runners').catch(() => []),
-      api('/dynamic/sessions/active').catch(() => [])]);
+    [status, probes, status.agents, status.records, status.active, status.aiAgents] = await Promise.all([
+      api('/dynamic/status'), api('/dynamic/probes'), api('/dynamic/agents').catch(() => []),
+      api('/dynamic/runners').catch(() => []), api('/dynamic/sessions/active').catch(() => []),
+      api('/agent/definitions').catch(() => ({agents: []}))]);
   }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
-  const counts = {devices: status.devices.length, probes: probes.length};
-  // Agents (AI agent definitions, D4) is not built yet: a disabled tab outside the roving order and the number keys.
+  const defsList = status.aiAgents?.agents || [];
+  const counts = {devices: status.devices.length, probes: probes.length, agents: defsList.length + (status.agents || []).length};
   render(`<div class="page-wrap" id="dyng-page">
     <div class="dy-head"><h1 class="page-title">Dynamic</h1>
       <p class="sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; session results live in each scan's Dynamic tab.</p></div>
     <div class="dyng-sub"><div class="seg" id="dyng-tabs" role="tablist" aria-label="Dynamic sections">${DYNG_SUBS.map(([k, label], i) =>
       `<button type="button" role="tab" id="dyng-tab-${k}" data-dyngsub="${k}" aria-controls="dyng-view" aria-selected="${k === want}"
          tabindex="${k === want ? 0 : -1}" class="${k === want ? 'active' : ''}" aria-keyshortcuts="${i + 1}" title="${label} (${i + 1})">${label}<span class="n">${counts[k]}</span></button>`).join('')}
-      <button type="button" role="tab" aria-selected="false" aria-disabled="true" tabindex="-1" title="AI agent definitions are not built yet">Agents ${DYNG_PLANNED}</button></div></div>
+      </div></div>
     <div id="dyng-view" role="tabpanel" aria-labelledby="dyng-tab-${want}"></div>
   </div>`);
   document.getElementById('app').classList.add('main-wide');   // the device and probe tables need the width; render() resets it
@@ -6961,7 +7080,9 @@ route('dynamic', async function(sub) {
     requestAnimationFrame(() => document.getElementById('dyng-tab-' + keys[j])?.focus());
   });
   const view = page.querySelector('#dyng-view');
-  if (want === 'devices') dyngDevices(view, status); else dyngProbes(view, probes);
+  if (want === 'devices') dyngDevices(view, status);
+  else if (want === 'probes') dyngProbes(view, probes);
+  else dyngAgents(view, status);
 });
 
 // 1, 2 … switch sub-views anywhere on the page, except while typing. Registered once; it acts only while the page is shown.
@@ -7211,18 +7332,18 @@ const dyngBadge = ([cls, icon, label, title]) =>
   `<span class="badge ${cls}"${title ? ` title="${escAttr(title)}"` : ''}>${ico(icon)}${esc(label)}</span>`;
 const dyngClock = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 
-// Start session from a device row: sessions belong to a scan, so pick a finished .apk scan and open its launcher.
+// Start session from a device row: sessions belong to a scan, so pick a finished .apk/.xapk scan and open its launcher.
 async function dyngStartSession(label) {
   let scans;
-  try { scans = (await api('/scans')).filter(s => s.state === 'done' && /\.apk$/i.test(s.filename || '')); }
+  try { scans = (await api('/scans')).filter(s => s.state === 'done' && /\.(apk|xapk)$/i.test(s.filename || '')); }
   catch (e) { uiAlert(e.message, 'Could not list scans'); return; }
   if (!scans.length) {
     await uiDialog({alert: true, icon: 'play', title: 'No app to test yet', confirmLabel: 'OK',
-      message: 'A session runs an app from a finished .apk scan. Scan an APK first, then start the session here or from its Dynamic tab.'});
+      message: 'A session runs an app from a finished Android (.apk or .xapk) scan. Scan an APK or XAPK first, then start the session here or from its Dynamic tab.'});
     return;
   }
   const id = await uiDialog({title: `Start a session on ${label}`, icon: 'play', confirmLabel: 'Open launcher', html: `
-    <label class="ui-dlg-lbl" for="dyng-scan">App (finished .apk scan)</label>
+    <label class="ui-dlg-lbl" for="dyng-scan">App (finished Android scan)</label>
     <select class="ctl" id="dyng-scan">${scans.map(s => `<option value="${escAttr(s.scan_id)}">${esc(s.filename)} · ${esc(String(s.created_at || '').slice(0, 16).replace('T', ' '))}</option>`).join('')}</select>
     <p class="muted" style="font-size:.8rem;margin-top:.5rem">The launcher opens in that scan's Dynamic tab. Choose ${esc(label)} there, then the probes.</p>`,
     accept: ov => ({id: ov.querySelector('#dyng-scan').value})});   // a string return would be shown as an error
@@ -7443,6 +7564,51 @@ function dyngProbeRows(probes) {
    pinned by SHA-256 ${esc(p.sha256.slice(0, 16))}…
    the runner refuses a script that does not match. */</div>`
     : '<p class="muted">No probe selected.</p>';
+}
+
+function dyngAgents(view, status) {
+  const defs = status.aiAgents?.agents || [];
+  const paired = status.agents || [];
+  const capBadge = c => c === 'bypass' ? 'badge-high' : c === 'accept' ? 'badge-medium' : c === 'ask' ? 'badge-running' : 'badge-done';
+  view.innerHTML = `
+    <section class="panel" style="margin-bottom:1rem">
+      <div class="dyng-split" style="margin-bottom:.75rem">
+        <div>
+          <h3 style="margin:0">AI Agents for Dynamic Analysis</h3>
+          <p class="muted" style="margin:.25rem 0 0;font-size:.85rem">Built-in presets and custom agent profiles. Tools and permission caps are enforced server-side on every dynamic session.</p>
+        </div>
+        <div><a class="btn btn-outline btn-sm" href="#/config/agents">Manage in Config › AI Agents</a></div>
+      </div>
+      ${defs.length ? `<div class="dyng-table-wrap"><table class="dyng-table">
+        <thead><tr><th>Agent</th><th>ID</th><th>Permission Cap</th><th>Tools</th><th>Delegation</th><th>Description</th></tr></thead>
+        <tbody>${defs.map(a => `<tr>
+          <td><strong>${esc(a.name || a.id)}</strong>${a.builtin ? ' <span class="chip">Built-in</span>' : ''}</td>
+          <td class="mono">${esc(a.id)}</td>
+          <td><span class="badge ${capBadge(a.permission_cap)}">${esc(a.permission_cap || 'ask')}</span></td>
+          <td>${(a.tools_allowlist || []).length ? `${a.tools_allowlist.length} tools` : 'All tools'}</td>
+          <td>${a.can_spawn ? 'May delegate' : 'Single agent'}</td>
+          <td class="muted">${esc(a.description || '')}</td>
+        </tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">No AI agent definitions configured. Open Config › AI Agents to add one.</p>'}
+    </section>
+    <section class="panel">
+      <div class="dyng-split" style="margin-bottom:.75rem">
+        <div>
+          <h3 style="margin:0">Paired Android Agents</h3>
+          <p class="muted" style="margin:.25rem 0 0;font-size:.85rem">Phones paired via Malimite Agent for wireless per-app tunneling and bridge control.</p>
+        </div>
+        <div><a class="btn btn-ghost btn-sm" href="#/dynamic/devices">Pair device in Devices</a></div>
+      </div>
+      ${paired.length ? `<div class="dyng-table-wrap"><table class="dyng-table">
+        <thead><tr><th>Label</th><th>Agent ID</th><th>Bridge</th><th>App Version</th></tr></thead>
+        <tbody>${paired.map(a => `<tr>
+          <td><strong>${esc(a.label || a.agent_id)}</strong></td>
+          <td class="mono">${esc(a.agent_id)}</td>
+          <td><span class="badge ${a.bridge?.connected ? 'badge-done' : 'badge-queued'}">${a.bridge?.connected ? 'Connected' : 'Offline'}</span></td>
+          <td>${esc(a.status?.agent_version || '—')}</td>
+        </tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">No Android devices paired via Malimite Agent yet.</p>'}
+    </section>`;
 }
 
 function dynSetFilter(v) {

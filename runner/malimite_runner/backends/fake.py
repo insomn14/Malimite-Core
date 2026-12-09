@@ -41,6 +41,7 @@ class FakeBackend(Backend):
         self.connections: dict[int, int] = {}  # what proxy_connections() reports
         self.ui_foreground: str | None = None
         self.ui_actions: list[tuple[str, str, dict[str, Any]]] = []
+        self.fake_fs: dict[str, tuple[int, int]] = {"shared_prefs/app.xml": (120, 1)}
         # Seconds open_run "waits for the app to be opened", as in attach mode (None: spawn, no wait). Set from
         # MALIMITE_FAKE_ATTACH_S, so the web UI's attach-mode messages and a stop while preparing can be checked by hand.
         attach = os.environ.get("MALIMITE_FAKE_ATTACH_S")
@@ -110,6 +111,12 @@ class FakeBackend(Backend):
             self.ui_foreground = package
         self.ui_actions.append((serial, op, dict(args)))
         return {"ok": True, "action": op}
+
+    def fs_snapshot(self, serial: str, package: str) -> dict[str, tuple[int, int]]:
+        return dict(self.fake_fs)
+
+    def capture_screenshot(self, serial: str, package: str | None = None) -> bytes | None:
+        return b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
 
     def reconcile_traffic(self, serial):
         self.traffic_calls.append(("reconcile", serial))

@@ -88,9 +88,11 @@ SPECS = [
           "dynamic_plan_session returned them. You cannot arm a bypass probe (one that disables a security "
           "control): only the analyst can, in the session launcher.",
           {"device_id": _S, "probes": {"type": "array", "items": _S},
-           "mode": {"type": "string", "enum": ["manual", "guided"]},
+           "mode": {"type": "string", "enum": ["manual", "guided", "automated"]},
            "capture_traffic": _B,
            "capture_logcat": _B,
+           "capture_fsdiff": _B,
+           "capture_screenshots": _B,
            "system_ca": _B,
            "traffic_mode": {"type": "string", "enum": ["proxy", "tunnel"]},
            "reason": {"type": "string", "description":
@@ -375,6 +377,8 @@ async def _start_session(ctx: Ctx, a: dict) -> str:
         options=SessionOptions(
             capture_traffic=bool(a.get("capture_traffic")),
             capture_logcat=bool(a.get("capture_logcat")),
+            capture_fsdiff=bool(a.get("capture_fsdiff")),
+            capture_screenshots=bool(a.get("capture_screenshots")),
             system_ca=bool(a.get("system_ca")),
             traffic_mode=a.get("traffic_mode") or None,
         ),

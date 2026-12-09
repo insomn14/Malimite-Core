@@ -113,3 +113,13 @@ class Backend(ABC):
     def ui_act(self, serial: str, action: str, args: dict[str, Any], package: str | None = None) -> dict[str, Any]:
         """Drive one UI action (tap/swipe/text/key/back/launch) inside `package` scope."""
         raise RuntimeError("UI navigation requires a direct ADB device connection (not supported on this backend)")
+
+    # ── capture helpers (D2/D6: fsdiff + screenshots). Optional per backend; defaults no-op. ──
+
+    def fs_snapshot(self, serial: str, package: str) -> dict[str, tuple[int, int]]:
+        """Snapshot {relative_path: (size, mtime)} inside the app data dir for diffing."""
+        return {}
+
+    def capture_screenshot(self, serial: str, package: str | None = None) -> bytes | None:
+        """Capture one PNG screenshot while `package` is in the foreground (or None if skipped/unsupported)."""
+        return None

@@ -198,13 +198,65 @@ class SessionCreationTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
-    def test_ios_and_xapk_scans_are_refused(self):
+    def test_ios_and_unmerged_xapk_scans_are_refused(self):
         self._make_scan("scan-x", filename="app.xapk")
+        self._make_scan("scan-ipa", filename="app.ipa")
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
         try:
-            r = self.client.post("/api/v1/scans/scan-x/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
-            self.assertEqual(r.status_code, 400)
+            for sid in ("scan-x", "scan-ipa"):
+                r = self.client.post(f"/api/v1/scans/{sid}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+                self.assertEqual(r.status_code, 400)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_xapk_with_merged_apk_starts_and_serves_merged_apk(self):
+        import zipfile
+        self._make_scan("scan-xmerged", filename="app.xapk")
+        merged = self.scans / "scan-xmerged" / "upload.merged.apk"
+        with zipfile.ZipFile(merged, "w") as zf:
+            zf.writestr("META-INF/CERT.RSA", b"CERT")
+            zf.writestr("classes.dex", b"DEX")
+        (self.scans / "scan-xmerged" / "upload.apk").unlink(missing_ok=True)
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post("/api/v1/scans/scan-xmerged/dynamic/sessions",
+                                 json=_body(f"{runner_id}:emu-5554"))
+            self.assertEqual(r.status_code, 201, r.text)
+            cmd = ws.receive_json()
+            self.assertTrue(cmd["skip_if_installed"])
+            apk = self.client.get(cmd["apk_path"])
+            self.assertEqual(apk.content, merged.read_bytes())
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_unsigned_merged_apk_is_auto_signed_on_session_start(self):
+        import zipfile
+        self._make_scan("scan-xunsign", filename="app.xapk")
+        merged = self.scans / "scan-xunsign" / "upload.merged.apk"
+        with zipfile.ZipFile(merged, "w") as zf:
+            zf.writestr("classes.dex", b"DEX")
+        (self.scans / "scan-xunsign" / "upload.apk").unlink(missing_ok=True)
+
+        def fake_sign(src, dst):
+            with zipfile.ZipFile(dst, "w") as zf:
+                zf.writestr("META-INF/MALIMITE.RSA", b"SIG")
+                zf.writestr("classes.dex", b"DEX")
+            return dst
+
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            with patch.object(sessions, "_sign_apk_sync", side_effect=fake_sign) as m:
+                r = self.client.post("/api/v1/scans/scan-xunsign/dynamic/sessions",
+                                     json=_body(f"{runner_id}:emu-5554"))
+                self.assertEqual(r.status_code, 201, r.text)
+                m.assert_called_once()
+                cmd = ws.receive_json()
+                apk = self.client.get(cmd["apk_path"])
+                self.assertTrue(sessions._has_apk_signature(self.scans / "scan-xunsign" / "upload.merged.signed.apk"))
+                self.assertEqual(apk.content, (self.scans / "scan-xunsign" / "upload.merged.signed.apk").read_bytes())
         finally:
             cm.__exit__(None, None, None)
 
@@ -289,7 +341,7 @@ class GuidedModeTests(DynamicSessionTestCase):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
         try:
-            for bad in ("automated", "GUIDED", "", 1, None):
+            for bad in ("robot", "GUIDED", "", 1, None):
                 with self.subTest(mode=bad):
                     self.assertEqual(self._create(ws, runner_id, mode=bad).status_code, 422)
             r = self._create(ws, runner_id)
@@ -707,6 +759,49 @@ class StateWriteRaceTests(DynamicSessionTestCase):
 
         self.assertEqual(asyncio.run(stale_then_fresh()), "rejected")
         self.assertEqual(self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}").json()["state"], "done")
+
+
+class D6CompareAndArtifactsTests(DynamicSessionTestCase):
+    def test_auto_mode_artifacts_ingest_and_session_compare(self):
+        import base64
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            body_a = _body(f"{runner_id}:emu-5554", mode="automated")
+            body_a["options"] = {"capture_fsdiff": True, "capture_screenshots": True}
+            ra = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=body_a)
+            self.assertEqual(ra.status_code, 201, ra.text)
+            sid_a = ra.json()["session_id"]
+            cmd_a = ws.receive_json()
+            self.assertTrue(cmd_a["fsdiff"]["enabled"])
+            self.assertTrue(cmd_a["screenshots"]["enabled"])
+            ws.send_json({"type": "session_state", "session_id": sid_a, "state": "running"})
+            self._wait_state(sid_a, "running")
+            png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+            ws.send_json({"type": "artifact", "session_id": sid_a, "artifact_id": "shot-1",
+                          "kind": "screenshot", "ts_ms": 1234, "data_b64": base64.b64encode(png).decode()})
+            ws.send_json({"type": "session_state", "session_id": sid_a, "state": "done"})
+            self._wait_state(sid_a, "done")
+
+            rb = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions",
+                                  json=_body(f"{runner_id}:emu-5554", mode="manual"))
+            sid_b = rb.json()["session_id"]
+            ws.receive_json()
+            ws.send_json({"type": "session_state", "session_id": sid_b, "state": "done"})
+            self._wait_state(sid_b, "done")
+
+            arts = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid_a}/artifacts").json()
+            self.assertEqual([(x["artifact_id"], x["kind"]) for x in arts], [("shot-1", "screenshot")])
+            dl = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid_a}/artifacts/shot-1")
+            self.assertEqual((dl.status_code, dl.content), (200, png))
+
+            cmp_res = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/compare",
+                                      params={"a": sid_a, "b": sid_b})
+            self.assertEqual(cmp_res.status_code, 200, cmp_res.text)
+            self.assertEqual(cmp_res.json()["session_a"]["mode"], "automated")
+            self.assertEqual(cmp_res.json()["session_b"]["mode"], "manual")
+        finally:
+            cm.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

@@ -152,9 +152,8 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_devices_page_has_the_mockup_header_stats_and_planned_items(self):
         tabs = re.search(r'<div class="seg" id="dyng-tabs".*?</div>', self.live, re.S).group(0)
-        agents = re.search(r'<button [^>]*aria-disabled="true"[^>]*>Agents <span class="chip">Planned</span>', tabs)
+        agents = re.search(r'<button type="button" role="tab" id="dyng-tab-agents" data-dyngsub="agents"[^>]*>Agents<span class="n">\d+</span></button>', tabs)
         self.assertIsNotNone(agents)
-        self.assertIn('tabindex="-1"', agents.group(0))   # outside the roving order
         self.assertIn("Devices &amp; Runner", self.live)
         stats = re.search(r'<div class="dyng-stats">.*?<div class="dyng-split">', self.live, re.S).group(0)
         self.assertIn("Connected", stats)
@@ -207,10 +206,19 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_launcher_offers_manual_and_guided_mode_with_manual_first(self):
         modes = re.findall(r'<input type="radio" name="dyn-mode" value="([a-z]+)"( checked)?', self.launcher)
-        self.assertEqual(modes, [("manual", " checked"), ("guided", ""), ("auto", "")])
-        self.assertRegex(self.launcher, r'value="auto" disabled(="")?><span>Automated <span class="chip">Planned</span>')  # no backend yet
+        self.assertEqual(modes, [("manual", " checked"), ("guided", ""), ("automated", "")])
+        auto_btn = re.search(r'<input type="radio" name="dyn-mode" value="automated"[^>]*><span>Automated</span>', self.launcher)
+        self.assertIsNotNone(auto_btn)
+        self.assertNotIn("disabled", auto_btn.group(0))
+        self.assertIn('id="dyn-fsdiff"', self.launcher)
+        self.assertIn('id="dyn-screenshots"', self.launcher)
         plan = re.search(r'<aside[^>]*id="dyn-plan".*?</aside>', self.launcher, re.S).group(0)
         self.assertIn("<dt>Mode</dt><dd>Manual</dd>", plan)
+
+    def test_dynamic_tab_is_available_for_done_xapk_and_apk_only(self):
+        html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+        fn = re.search(r"function dynamicAvailable\(detail\) \{.*?\}", html, re.S).group(0)
+        self.assertIn(r"/\.(apk|xapk)$/i", fn)
 
     def test_launcher_offers_tunnel_capture_only_through_the_agent(self):
         tunnel = re.search(r'<input type="checkbox" id="dyn-tunnel"[^>]*>', self.launcher).group(0)

@@ -82,7 +82,9 @@ class DynamicResultsTests(unittest.TestCase):
         self.assertIn("#2 · Pixel 7", self.dom)
         self.assertIn("2 inconclusive", self.dom)
         self.assertIn("1 confirmed · 1 inconclusive", self.dom)
-        self.assertRegex(self.dom, r'<button type="button" class="btn btn-ghost" disabled="" [^>]*>Compare sessions<span class="dyn-planned">Planned')
+        cmp_btn = re.search(r'<button type="button" class="btn btn-outline" id="dyn-compare-btn"[^>]*>Compare sessions</button>', self.dom)
+        self.assertIsNotNone(cmp_btn)
+        self.assertNotIn("disabled", cmp_btn.group(0))
 
     def test_the_error_session_says_so_and_points_at_the_deciding_session(self):
         detail = re.search(r'<div class="card dynr-detail" id="dyn-res-detail">.*?</table>', self.dom, re.S).group(0)

@@ -179,6 +179,32 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res2["ok"])
         self.assertIn("out_of_scope", res2["error"])
 
+    async def test_fsdiff_and_screenshots_emit_artifacts_and_events(self):
+        self.backend.fake_fs = {"prefs.xml": (10, 1)}
+
+        class SlowHandle:
+            def stop(self): pass
+
+        def open_and_hold(serial, package, probes, emit, on_end, cancel=None):
+            return SlowHandle()
+
+        self.backend.open_run = open_and_hold
+        self.backend.prepare = lambda *a, **kw: None
+        cmd = _start_cmd()
+        cmd["fsdiff"] = {"enabled": True}
+        cmd["screenshots"] = {"enabled": True}
+        await self.mgr.handle_command(cmd)
+        # Simulate new file written during run before stop
+        self.backend.fake_fs = {"prefs.xml": (20, 2), "token.db": (512, 3)}
+        self.mgr.stop("s1")
+        await asyncio.sleep(0.05)
+        arts = [m for m in self.out if m.get("type") == "artifact" and m.get("kind") == "fsdiff"]
+        self.assertEqual(len(arts), 1)
+        evs = [m["event"] for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "storage.fsdiff.summary"]
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0]["data"]["created"], ["token.db"])
+        self.assertEqual(evs[0]["data"]["modified_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
