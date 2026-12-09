@@ -240,6 +240,14 @@ def is_configured() -> bool:
     return _load() is not None
 
 
+def clear() -> bool:
+    """Deletes stored OAuth credentials on disk; returns True if a file existed."""
+    p = _path()
+    existed = p.exists()
+    p.unlink(missing_ok=True)
+    return existed
+
+
 # ── Import an already-completed `claude /login` session ─────────────────────
 #
 # A second, independent way to get claude-oauth working here, alongside the browser

@@ -263,6 +263,29 @@ class ConfigRouteTests(unittest.TestCase):
                       if p["provider"] == "claude")
         self.assertFalse(status["configured"])
 
+    def test_delete_ollama_and_claude_oauth_clear_defaults(self):
+        from web.app.agent import anthropic_oauth
+        oauth_path = os.path.join(self._tmpdir.name, "anthropic-oauth.json")
+        with patch.object(settings, "anthropic_oauth_path", oauth_path):
+            Path(oauth_path).write_text(json.dumps({"access_token": "tok", "refresh_token": "ref", "expires_at_millis": 9999999999999}))
+            self.client.put("/api/v1/config/default", json={"provider": "claude-oauth", "model": "claude-sonnet-5"})
+            r = self.client.delete("/api/v1/config/providers/claude-oauth")
+            self.assertEqual(r.status_code, 204)
+            self.assertFalse(anthropic_oauth.is_configured())
+            body = self.client.get("/api/v1/config/providers").json()
+            self.assertEqual(body["default_provider"], "")
+            oauth_status = next(p for p in body["providers"] if p["provider"] == "claude-oauth")
+            self.assertFalse(oauth_status["configured"])
+
+        self.client.post("/api/v1/config/providers/ollama", json={"base_url": "http://127.0.0.1:11434", "models": ["llama3"]})
+        self.client.put("/api/v1/config/default", json={"provider": "ollama", "model": "llama3"})
+        r = self.client.delete("/api/v1/config/providers/ollama")
+        self.assertEqual(r.status_code, 204)
+        body = self.client.get("/api/v1/config/providers").json()
+        self.assertEqual(body["default_provider"], "")
+        ollama_status = next(p for p in body["providers"] if p["provider"] == "ollama")
+        self.assertEqual(ollama_status["source"], "env")
+
     def test_set_default(self):
         r = self.client.put("/api/v1/config/default", json={"provider": "deepseek", "model": "deepseek-flash"})
         self.assertEqual(r.status_code, 200)

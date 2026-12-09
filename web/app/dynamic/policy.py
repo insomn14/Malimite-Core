@@ -13,6 +13,8 @@ session_mode() drops it back to Plan otherwise.
 """
 import hashlib
 import json
+import os
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,12 @@ import aiosqlite
 
 from ..config import settings
 from .store import ensure_dynamic_store, migrated_db_path
+
+BUDGET_MIN_ACTIONS = 1
+BUDGET_MAX_ACTIONS = 10000
+BUDGET_MIN_MINUTES = 1.0
+BUDGET_MAX_MINUTES = 1440.0
+_budget_lock = threading.Lock()
 
 MODES = ("plan", "ask", "accept", "bypass")
 DEFAULT_MODE = "ask"
@@ -120,6 +128,81 @@ def _bypass_requested(args: dict[str, Any], bypass_probe_ids: Iterable[str]) -> 
     return bool(ids & set(bypass_probe_ids))
 
 
+def _budget_path() -> Path:
+    return Path(settings.dynamic_budget_config_path)
+
+
+def _read_budget_override() -> dict[str, Any]:
+    path = _budget_path()
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def budget_limits() -> dict[str, Any]:
+    """Effective global dynamic safety budget (UI override in dynamic-budget.json, else Settings)."""
+    default_actions = int(settings.dynamic_agent_max_actions)
+    default_minutes = float(settings.dynamic_agent_max_minutes)
+    saved = _read_budget_override()
+    max_actions = default_actions
+    max_minutes = default_minutes
+    has_override = False
+    if isinstance(saved.get("max_actions"), int) and not isinstance(saved.get("max_actions"), bool):
+        v = saved["max_actions"]
+        if BUDGET_MIN_ACTIONS <= v <= BUDGET_MAX_ACTIONS:
+            max_actions = v
+            has_override = True
+    if isinstance(saved.get("max_minutes"), (int, float)) and not isinstance(saved.get("max_minutes"), bool):
+        v_m = float(saved["max_minutes"])
+        if BUDGET_MIN_MINUTES <= v_m <= BUDGET_MAX_MINUTES:
+            max_minutes = v_m
+            has_override = True
+    return {
+        "max_actions": max_actions,
+        "max_minutes": max_minutes,
+        "default_actions": default_actions,
+        "default_minutes": default_minutes,
+        "source": "ui" if has_override else "default",
+        "updated_at": saved.get("updated_at") if has_override else None,
+    }
+
+
+def set_budget_override(max_actions: int, max_minutes: float) -> dict[str, Any]:
+    """Persists global dynamic safety budget limits to disk (0600, atomic replace)."""
+    if not (BUDGET_MIN_ACTIONS <= max_actions <= BUDGET_MAX_ACTIONS):
+        raise ValueError(f"max_actions must be between {BUDGET_MIN_ACTIONS} and {BUDGET_MAX_ACTIONS}")
+    if not (BUDGET_MIN_MINUTES <= max_minutes <= BUDGET_MAX_MINUTES):
+        raise ValueError(f"max_minutes must be between {int(BUDGET_MIN_MINUTES)} and {int(BUDGET_MAX_MINUTES)}")
+    path = _budget_path()
+    with _budget_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "max_actions": int(max_actions),
+            "max_minutes": round(float(max_minutes), 1),
+            "updated_at": int(time.time()),
+        }
+        tmp = path.with_suffix(f".tmp-{time.monotonic_ns()}")
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    return budget_limits()
+
+
+def clear_budget_override() -> dict[str, Any]:
+    """Removes stored budget overrides, restoring Settings defaults."""
+    path = _budget_path()
+    with _budget_lock:
+        path.unlink(missing_ok=True)
+    return budget_limits()
+
+
 def decide(tool: str, args: dict[str, Any], *, mode: str, package: str | None = None,
            bypass_probe_ids: Iterable[str] = (), actions_used: int = 0,
            minutes_used: float = 0.0, cap: str | None = None,
@@ -150,8 +233,11 @@ def decide(tool: str, args: dict[str, Any], *, mode: str, package: str | None = 
     if _bypass_requested(args, bypass_probe_ids):
         return Decision(DENY, tier, "bypass_requires_human: a bypass probe is armed by the analyst in the "
                                      "session launcher, never by the assistant")
-    cap_actions = min(settings.dynamic_agent_max_actions, max_actions or settings.dynamic_agent_max_actions)
-    cap_minutes = min(settings.dynamic_agent_max_minutes, max_minutes or settings.dynamic_agent_max_minutes)
+    eff = budget_limits()
+    srv_actions = eff["max_actions"]
+    srv_minutes = eff["max_minutes"]
+    cap_actions = min(srv_actions, max_actions or srv_actions)
+    cap_minutes = min(srv_minutes, max_minutes or srv_minutes)
     if actions_used >= cap_actions:
         return Decision(DENY, tier, f"budget_exhausted: {actions_used} device actions in this chat "
                                      f"(max {cap_actions}); ask the analyst to continue")

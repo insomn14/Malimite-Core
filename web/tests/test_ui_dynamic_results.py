@@ -612,6 +612,26 @@ console.log(JSON.stringify({{ allHtml, denyHtml, count: countEl.textContent }}))
         self.assertIn("1", out["count"])
         for marker in ("dynSetAgentSub(", "dyn-ag-tab-drafts", "dyn-ag-tab-audit", "dyn-draft-modal", "dynCloseDraftModal"):
             self.assertIn(marker, src)
+        ag_fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            _function(src, "dyngBridgeCell"),
+            _function(src, "dyngAgentForDevice"),
+            _function(src, "dyngAgentsHtml"),
+        ])
+        ag_script = f"""
+const dyngVal = () => 'unknown';
+const dyngAgo = () => '2 s ago';
+{ag_fns}
+const agents = [{{ agent_id: 'a1', device: {{ model: 'Xiaomi' }}, status: {{}}, bridge: {{ connected: true, sessions_enabled: true }} }}];
+const deduped = dyngAgentsHtml(agents, [{{ serial: 'agent:a1' }}]);
+const offline = dyngAgentsHtml(agents, [{{ serial: 'emulator-5554' }}]);
+console.log(JSON.stringify({{ deduped, offline }}));
+"""
+        ag_proc = subprocess.run(["node", "-e", ag_script], capture_output=True, text=True, check=True)
+        ag_out = json.loads(ag_proc.stdout)
+        self.assertEqual(ag_out["deduped"], "")
+        self.assertIn("dyng-agents", ag_out["offline"])
 
 
 if __name__ == "__main__":

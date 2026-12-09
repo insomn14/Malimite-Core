@@ -167,8 +167,8 @@ class AgentSectionTests(unittest.TestCase):
             "const cfgpAdded = (d, p) => p === 'claude';",
             "const renderConfigProviderCard = (d, p) => `<div class='cfgp-card' data-p='${p}'>${p}</div>`;",
             "const renderCustomProviderCard = (d, p) => '';",
-            "const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents']];",
-            "let _configSub = 'providers';",
+            "const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents'], ['advanced', 'Advanced']];",
+            "let _configSub = 'providers', _dynBudgetCache = {max_actions: 220, max_minutes: 300, default_actions: 150, default_minutes: 240, source: 'ui'};",
             f"const _agentsCache = {json.dumps(AGENTS)};",
             f"const _configCache = {json.dumps(PROVIDERS)};",
             "const _agentOpenForm = null;",
@@ -177,8 +177,9 @@ class AgentSectionTests(unittest.TestCase):
             _function(src, "agentToolWarning"),
             _function(src, "renderAgentsSection"),
             _function(src, "renderAgentForm"),
+            _function(src, "renderAdvancedSection"),
             _function(src, "renderConfigPage"),
-            "console.log(JSON.stringify({providers: renderConfigPage(_configCache, 'providers'), agents: renderConfigPage(_configCache, 'agents')}));",
+            "console.log(JSON.stringify({providers: renderConfigPage(_configCache, 'providers'), agents: renderConfigPage(_configCache, 'agents'), advanced: renderConfigPage(_configCache, 'advanced')}));",
         ])
         done = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -191,6 +192,76 @@ class AgentSectionTests(unittest.TestCase):
         self.assertIn('id="agents-table"', res["agents"])
         self.assertNotIn("Your LLM Providers", res["agents"])
         self.assertIn('aria-labelledby="cfg-tab-agents"', res["agents"])
+        self.assertIn('id="cfg-tab-advanced"', res["advanced"])
+        self.assertIn('aria-labelledby="cfg-tab-advanced"', res["advanced"])
+        self.assertIn("Create runner token", res["advanced"])
+        self.assertIn('id="dyn-token"', res["advanced"])
+        self.assertIn('id="cfg-dyn-actions"', res["advanced"])
+        self.assertIn('value="220"', res["advanced"])
+        self.assertIn('id="cfg-dyn-minutes"', res["advanced"])
+        self.assertIn('value="300"', res["advanced"])
+        self.assertIn("saveDynamicBudget()", res["advanced"])
+        self.assertIn("resetDynamicBudget()", res["advanced"])
+
+    def test_ollama_and_claude_oauth_removal_and_add_modal(self):
+        src = INDEX.read_text(encoding="utf-8")
+        providers = {
+            "providers": [
+                {"provider": "claude-oauth", "configured": False, "source": "none", "masked": {}, "fields": {}},
+                {"provider": "ollama", "configured": True, "source": "env", "masked": {}, "fields": {"base_url": "http://localhost:11434"}},
+            ],
+            "default_provider": "",
+            "default_model": "",
+        }
+        providers_added = {
+            "providers": [
+                {"provider": "claude-oauth", "configured": True, "source": "ui", "masked": {}, "fields": {}},
+                {"provider": "ollama", "configured": True, "source": "ui", "masked": {}, "fields": {"base_url": "http://localhost:11434"}, "models": ["llama3"]},
+            ],
+            "default_provider": "",
+            "default_model": "",
+        }
+        script = "\n".join([
+            "const esc = s => String(s === undefined || s === null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');",
+            "const escAttr = esc; const ico = () => '';",
+            "const document = { getElementById: () => null };",
+            "const CONFIG_PROVIDER_META = {'claude-oauth': {name:'Claude (Pro/Max OAuth)', textIcon:'CC', desc:'d', fields:[]}, ollama: {name:'Ollama', textIcon:'OL', desc:'d', fields:[{key:'base_url', label:'Base URL', type:'text', placeholder:''}]}, openai:{name:'OpenAI', textIcon:'OA', desc:'d', fields:[]}, claude:{name:'Anthropic', textIcon:'CL', desc:'d', fields:[]}, deepseek:{name:'DeepSeek', textIcon:'DS', desc:'d', fields:[]}, glm:{name:'Zai', textIcon:'GL', desc:'d', fields:[]}, bedrock:{name:'Bedrock', textIcon:'BR', desc:'d', fields:[]}};",
+            "const CONFIG_PROVIDER_ORDER = ['openai','claude','claude-oauth','deepseek','ollama','bedrock','glm'];",
+            "const CM_BUILTIN = ['openai','claude','claude-oauth','deepseek','glm','bedrock','ollama'];",
+            "const CM_PRESETS = []; const CM_TOP_FIELDS = ['api_key']; const LLM_KEY_NOTE = '';",
+            "const OLLAMA_PRESETS = {balanced:{num_ctx:16384}}; const OLLAMA_OPTS = [];",
+            "const cfgpBadgeHtml = st => ''; const cfgpFieldsSummaryHtml = () => ''; const cfgpSourceLabel = () => ''; const renderConfigProviderForm = () => ''; const renderCustomProviderCard = () => '';",
+            "const renderAgentsSection = () => ''; const renderAdvancedSection = () => ''; const agentCapsOf = () => ({}); const cmModelsHtml = () => ''; const cmModelsHeadersHtml = () => ''; const cmEndpointHtml = () => ''; const cmKeyHtml = () => ''; const cmOllamaOptsHtml = () => ''; const cmAdv = () => '';",
+            "const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents'], ['advanced', 'Advanced']];",
+            "let _configSub = 'providers', _configOpenForm = null, _agentsCache = {agents:[]}, _claudeOauthPasteOpen = false;",
+            "let _configCache = " + json.dumps(providers) + ";",
+            "let _cm = {tab:'third', sel:'claude-oauth', bf:{}, opts:{}, models:[''], headers:''};",
+            _function(src, "configProviderStatus"),
+            _function(src, "cfgpAdded"),
+            _function(src, "renderClaudeOauthAuthBody"),
+            _function(src, "renderConfigOauthCard"),
+            _function(src, "renderConfigProviderCard"),
+            _function(src, "renderConfigPage"),
+            _function(src, "cmBodyHtml"),
+            "const cmIsBuiltin = () => _cm.tab === 'third' && !_cm.sel.startsWith('p:');",
+            "const cmIsOauth = () => !!(_cm && _cm.tab === 'third' && _cm.sel === 'claude-oauth');",
+            "const unaddedPage = renderConfigPage(_configCache, 'providers');",
+            "const modalOauthUnadded = cmBodyHtml(_cm);",
+            "_configCache = " + json.dumps(providers_added) + ";",
+            "const addedPage = renderConfigPage(_configCache, 'providers');",
+            "const modalOauthAdded = cmBodyHtml(_cm);",
+            "console.log(JSON.stringify({unaddedPage, addedPage, modalOauthUnadded, modalOauthAdded}));",
+        ])
+        done = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout)
+        self.assertNotIn("cfgp-card-claude-oauth", res["unaddedPage"])
+        self.assertNotIn("cfgp-card-ollama", res["unaddedPage"])
+        self.assertIn("deleteConfigProvider('claude-oauth')", res["addedPage"])
+        self.assertIn("deleteConfigProvider('ollama')", res["addedPage"])
+        self.assertIn("Login with Claude", res["modalOauthUnadded"])
+        self.assertIn("Re-login with Claude", res["modalOauthAdded"])
+        self.assertIn("Import from Claude Code CLI", res["modalOauthUnadded"])
 
 
 if __name__ == "__main__":

@@ -95,8 +95,9 @@ class Settings(BaseSettings):
     # tool calls that actually touched the device (tier != read); spending it drops the assistant back to
     # reading and proposing. Probe drafts the assistant writes are approved into this directory, never into
     # the repo's own probes/ tree, and are loaded alongside it (hash-pinned the same way).
-    dynamic_agent_max_actions: int = 30
-    dynamic_agent_max_minutes: float = 60.0
+    dynamic_agent_max_actions: int = 150
+    dynamic_agent_max_minutes: float = 240.0
+    dynamic_budget_config_path: str = str(Path.home() / ".malimite" / "dynamic-budget.json")
     # Bypass mode (PLAN.md 7.1): the assistant runs device actions inside the scope lock without
     # asking each time. Offered only on a device that looks like an emulator or lab device; set this
     # to allow it on a physical phone too. It never relaxes the safety floor — a bypass probe, the

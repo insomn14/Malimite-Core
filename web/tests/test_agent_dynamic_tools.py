@@ -44,6 +44,7 @@ class DynamicToolTestCase(unittest.IsolatedAsyncioTestCase):
         self.scan_dir.mkdir(parents=True)
         for p in (patch.object(settings, "dynamic_enabled", True),
                   patch.object(settings, "scan_dir", self.scans),
+                  patch.object(settings, "dynamic_budget_config_path", str(root / "dynamic-budget.json")),
                   patch.object(settings, "dynamic_probes_user_dir", str(root / "user-probes"))):
             p.start()
             self.addCleanup(p.stop)

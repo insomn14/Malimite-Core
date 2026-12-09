@@ -195,6 +195,35 @@ fieldset.plain{border:0;padding:0;margin:0;min-width:0;display:flex;flex-directi
 .ctl:disabled{background:#f6f7f9;color:var(--muted)}
 .ctl.invalid{border-color:var(--red);box-shadow:0 0 0 3px rgba(220,38,38,.12)}
 select.ctl{appearance:none;-webkit-appearance:none;padding-right:2.1rem;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .7rem center;background-size:15px}
+.ui-sel-wrap{position:relative;display:inline-flex;width:100%;min-width:0;max-width:100%;vertical-align:middle}
+.ui-sel-wrap.is-auto{width:auto;flex:0 0 auto}
+.ui-sel-wrap[hidden]{display:none!important}
+.ui-sel-wrap>select{display:none!important}
+.ui-sel-btn{width:100%;min-width:0;height:40px;display:inline-flex;align-items:center;justify-content:space-between;gap:.55rem;padding:0 .75rem;border:1px solid var(--border);border-radius:10px;background:#fff;color:var(--text);font:inherit;font-size:.85rem;font-weight:500;line-height:1.2;text-align:left;cursor:pointer;transition:border-color .12s,box-shadow .12s,background .12s}
+.ui-sel-wrap.is-auto .ui-sel-btn{width:auto}
+.ui-sel-btn:hover:not(:disabled){border-color:#c7cdd6;background:#fafbfd}
+.ui-sel-btn:focus-visible,.ui-sel-btn[aria-expanded="true"]{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,70,229,.15)}
+.ui-sel-btn:disabled{background:#f6f7f9;color:var(--muted);cursor:not-allowed;opacity:.85}
+.ui-sel-btn.on{border-color:#c3c6f2;background:#eef0ff;color:var(--accent);font-weight:600}
+.ui-sel-btn-lbl{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-sel-caret{flex:none;display:inline-flex;align-items:center;color:#6b7280;transition:transform .14s}
+.ui-sel-caret .ico{width:15px;height:15px}
+.ui-sel-btn[aria-expanded="true"] .ui-sel-caret{transform:rotate(180deg);color:var(--accent)}
+.ui-sel-menu{position:fixed;z-index:500;min-width:140px;max-width:min(360px,calc(100vw - 16px));background:var(--surface,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 28px rgba(15,23,42,.15),0 2px 6px rgba(15,23,42,.06);overflow:hidden;display:flex;flex-direction:column}
+.ui-sel-menu[hidden]{display:none}
+.ui-sel-list{max-height:260px;overflow-y:auto;padding:.28rem;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+.ui-sel-grp{padding:.35rem .55rem .18rem;font-size:.67rem;font-weight:750;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.ui-sel-opt{width:100%;border:0;background:transparent;border-radius:7px;padding:.44rem .58rem;text-align:left;font:inherit;font-size:.82rem;line-height:1.3;color:var(--text);cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:.5rem;transition:background .1s}
+.ui-sel-opt:hover:not(:disabled),.ui-sel-opt:focus-visible{background:#f3f4f6;outline:none}
+.ui-sel-opt:disabled{opacity:.48;cursor:not-allowed}
+.ui-sel-opt.is-active{background:#eef2ff;color:#312e81;font-weight:650}
+.ui-sel-opt-chk{flex:none;color:var(--accent);display:inline-flex}
+.ui-sel-opt-chk .ico{width:14px;height:14px}
+.cfgp-form .ui-sel-btn,.fn .tb .ui-sel-btn,.chat-bar .ui-sel-btn,.dyn-toolbar .ui-sel-btn,.dyn-ag-mode-row .ui-sel-btn,.ae-bar .ui-sel-btn,.ae-sort .ui-sel-btn{height:34px;font-size:.8rem;border-radius:8px;padding:0 .62rem}
+.oauth-box .ui-sel-btn,.mobile-sort .ui-sel-btn{height:36px;font-size:.8rem;border-radius:9px;padding:0 .68rem}
+.ui-sel-wrap.is-pager .ui-sel-btn{height:32px;font-size:.78rem;border-radius:8px;padding:0 .55rem}
+.dec-panel .ui-sel-wrap.is-pager .ui-sel-btn{height:30px;font-size:.74rem;border-radius:10px;color:var(--muted)}
+.ui-dlg-txt .ui-sel-wrap{margin-top:.7rem}
 .ctl-static{display:flex;align-items:center;gap:.4rem;background:#f6f7f9;color:var(--muted);font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ctl-icon{position:relative}
 .ctl-icon>.ico{position:absolute;left:.75rem;top:50%;transform:translateY(-50%);color:var(--accent);pointer-events:none;font-size:1rem}
@@ -2392,9 +2421,11 @@ window.onChatProviderChange = function() {
    both the generic (#oauth-*) and Config-page-scoped (#oauth-*-cfg) element ids are refreshed
    here so this keeps working from wherever it's invoked. */
 window.importFromClaudeCode = async function() {
-  const errEl = document.getElementById('oauth-import-err');
+  const scope = (typeof cmIsOauth === 'function' && cmIsOauth() && document.getElementById('cm-overlay')) || document;
+  const errEl = scope.querySelector('#oauth-import-err');
   if (errEl) errEl.innerHTML = '';
   try {
+    const wasConfigured = !!(_configCache?.providers || []).find(p => p.provider === 'claude-oauth')?.configured;
     const r = await api('/auth/claude-oauth/import-claude-code', {method: 'POST'});
     const msg = r.changed
       ? `<div class="alert alert-info" style="margin-top:.4rem">Imported a new token (${esc(r.token_fingerprint)}).</div>`
@@ -2407,6 +2438,12 @@ window.importFromClaudeCode = async function() {
         <code>./sync-claude-oauth.sh</code> on the host and wait for it to finish
         <strong>before</strong> clicking Import again.
       </div>`;
+    if (_cm && typeof cmIsOauth === 'function' && cmIsOauth() && (r.changed || !wasConfigured)) {
+      _claudeOauthLoginId = null;
+      _claudeOauthPasteOpen = false;
+      await cmFinish();
+      return;
+    }
     if (errEl) errEl.innerHTML = msg;
     if (typeof refreshOauthStatusCfg === 'function') refreshOauthStatusCfg();
   } catch (e) {
@@ -3886,7 +3923,7 @@ route('learned', async function() {
    itself; it only shows providers this page reports as configured. */
 let _configCache = null;   // last GET /config/providers response, reused by renderHomeOptions()
 let _configOpenForm = null; // provider id whose inline Connect/Edit form is expanded
-const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents']];
+const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents'], ['advanced', 'Advanced']];
 const CFG_SUB_LS = 'malimite.configSub';
 let _configSub = 'providers';
 
@@ -3970,25 +4007,16 @@ function renderConfigProviderForm(provider, meta, st) {
 let _claudeOauthLoginId = null;
 let _claudeOauthPasteOpen = false;
 
-function renderConfigOauthCard(data) {
-  const st = configProviderStatus(data, 'claude-oauth');
-  const meta = CONFIG_PROVIDER_META['claude-oauth'];
-  const isDefault = data.default_provider === 'claude-oauth';
+function renderClaudeOauthAuthBody(st, isDefault, inModal) {
+  const configured = !!st?.configured;
   return `
-    <div class="cfgp-card${st.configured ? ' is-configured' : ''}" id="cfgp-card-claude-oauth">
-      <div class="cfgp-card-top">
-        <div class="cfgp-icon">${esc(meta.textIcon)}</div>
-        <div class="cfgp-main">
-          <div class="cfgp-name">${esc(meta.name)} ${cfgpBadgeHtml(st)} ${isDefault ? '<span class="cfgp-badge default">Default</span>' : ''}</div>
-          <div class="cfgp-desc">${esc(meta.desc)}</div>
-        </div>
-      </div>
       <div class="cfgp-meta" id="oauth-status-text-cfg">Checking status…</div>
       <div class="cfgp-actions">
-        <button type="button" class="btn ${st.configured ? 'btn-outline' : 'btn-primary'} btn-sm" onclick="startClaudeOauthLogin()">
-          ${ico('plug')} ${st.configured ? 'Re-login with Claude' : 'Login with Claude'}
+        <button type="button" class="btn ${configured && !inModal ? 'btn-outline' : 'btn-primary'} btn-sm" onclick="startClaudeOauthLogin()">
+          ${ico('plug')} ${configured ? 'Re-login with Claude' : 'Login with Claude'}
         </button>
-        ${!isDefault ? `<button type="button" class="btn btn-outline btn-sm" onclick="setConfigDefault('claude-oauth')">Set as default</button>` : ''}
+        ${!inModal && !isDefault ? `<button type="button" class="btn btn-outline btn-sm" onclick="setConfigDefault('claude-oauth')">Set as default</button>` : ''}
+        ${configured && !inModal ? `<button type="button" class="btn btn-ghost btn-sm" onclick="deleteConfigProvider('claude-oauth')">${ico('trash')} Remove</button>` : ''}
       </div>
       ${_claudeOauthPasteOpen ? `
       <div class="cfgp-form" id="oauth-paste-form">
@@ -4007,11 +4035,27 @@ function renderConfigOauthCard(data) {
         </div>
         <div id="oauth-paste-note" class="cfgp-note"></div>
       </div>` : ''}
-      <div id="oauth-claude-code-row-cfg" hidden style="display:flex;flex-wrap:wrap;align-items:center;gap:.5rem">
+      <div id="oauth-claude-code-row-cfg" hidden style="display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.4rem">
         <button type="button" class="btn btn-outline btn-sm" onclick="importFromClaudeCode()">Import from Claude Code CLI</button>
         <span style="font-size:.72rem;color:var(--muted)">Found a <code>claude /login</code> session on this server — one click reuses it.</span>
       </div>
-      <div id="oauth-import-err"></div>
+      <div id="oauth-import-err"></div>`;
+}
+
+function renderConfigOauthCard(data) {
+  const st = configProviderStatus(data, 'claude-oauth');
+  const meta = CONFIG_PROVIDER_META['claude-oauth'];
+  const isDefault = data.default_provider === 'claude-oauth';
+  return `
+    <div class="cfgp-card${st.configured ? ' is-configured' : ''}" id="cfgp-card-claude-oauth">
+      <div class="cfgp-card-top">
+        <div class="cfgp-icon">${esc(meta.textIcon)}</div>
+        <div class="cfgp-main">
+          <div class="cfgp-name">${esc(meta.name)} ${cfgpBadgeHtml(st)} ${isDefault ? '<span class="cfgp-badge default">Default</span>' : ''}</div>
+          <div class="cfgp-desc">${esc(meta.desc)}</div>
+        </div>
+      </div>
+      ${renderClaudeOauthAuthBody(st, isDefault, false)}
     </div>`;
 }
 
@@ -4031,15 +4075,21 @@ window.startClaudeOauthLogin = async function() {
     _claudeOauthLoginId = r.login_id;
     _claudeOauthPasteOpen = true;
     if (popup) popup.location = r.authorize_url;
-    if (_configCache) render(renderConfigPage(_configCache));
+    if (_cm && cmIsOauth()) renderCustomModal();
+    else if (_configCache) render(renderConfigPage(_configCache));
+    refreshOauthStatusCfg();
     if (!popup) {
-      const n = document.getElementById('oauth-paste-note');
+      const scope = (cmIsOauth() && document.getElementById('cm-overlay')) || document;
+      const n = scope.querySelector('#oauth-paste-note');
       if (n) {
         n.className = 'cfgp-note warn';
         n.innerHTML = `Your browser blocked the popup — <a href="${escAttr(r.authorize_url)}" target="_blank" rel="noopener">open Claude's sign-in page manually</a>, then paste the code it shows you below.`;
       }
     }
-    setTimeout(() => document.getElementById('oauth-paste-code')?.focus(), 50);
+    setTimeout(() => {
+      const scope = (cmIsOauth() && document.getElementById('cm-overlay')) || document;
+      scope.querySelector('#oauth-paste-code')?.focus();
+    }, 50);
   } catch (e) {
     if (popup) popup.close();
     uiAlert('Could not start Claude login: ' + (e.message || e));
@@ -4049,13 +4099,15 @@ window.startClaudeOauthLogin = async function() {
 window.cancelClaudeOauthLogin = function() {
   _claudeOauthLoginId = null;
   _claudeOauthPasteOpen = false;
-  if (_configCache) render(renderConfigPage(_configCache));
+  if (_cm && cmIsOauth()) { renderCustomModal(); refreshOauthStatusCfg(); }
+  else if (_configCache) { render(renderConfigPage(_configCache)); refreshOauthStatusCfg(); }
 };
 
 window.submitClaudeOauthCode = async function() {
-  const input = document.getElementById('oauth-paste-code');
-  const btn = document.getElementById('oauth-paste-submit');
-  const note = document.getElementById('oauth-paste-note');
+  const scope = (cmIsOauth() && document.getElementById('cm-overlay')) || document;
+  const input = scope.querySelector('#oauth-paste-code');
+  const btn = scope.querySelector('#oauth-paste-submit');
+  const note = scope.querySelector('#oauth-paste-note');
   const code = (input?.value || '').trim();
   if (!code) {
     if (note) { note.textContent = 'Paste the authentication code first.'; note.className = 'cfgp-note err'; }
@@ -4073,8 +4125,12 @@ window.submitClaudeOauthCode = async function() {
     });
     _claudeOauthLoginId = null;
     _claudeOauthPasteOpen = false;
-    await fetchConfigProviders();
-    render(renderConfigPage(_configCache));
+    if (_cm && cmIsOauth()) {
+      await cmFinish();
+    } else {
+      await fetchConfigProviders();
+      render(renderConfigPage(_configCache));
+    }
     refreshOauthStatusCfg();
   } catch (e) {
     if (note) { note.textContent = e.message || String(e); note.className = 'cfgp-note err'; }
@@ -4107,6 +4163,7 @@ function renderConfigProviderCard(data, provider) {
           ${ico(st.configured ? 'settings' : 'plug')} ${st.configured ? 'Edit' : 'Connect'}
         </button>
         ${st.configured && !isDefault ? `<button type="button" class="btn btn-ghost btn-sm" onclick="setConfigDefault('${provider}')">Set as default</button>` : ''}
+        ${provider === 'ollama' && cfgpAdded(data, 'ollama') ? `<button type="button" class="btn btn-ghost btn-sm" onclick="deleteConfigProvider('ollama')">${ico('trash')} Remove</button>` : ''}
       </div>
       ${openForm ? renderConfigProviderForm(provider, meta, st) : ''}
     </div>`;
@@ -4121,11 +4178,10 @@ function cfgpAdded(data, p) {
 
 function renderConfigPage(data, sub) {
   // Only providers the user has added (or the server's .env already provides) get a card; the rest
-  // are added from the "Add LLM Provider" dialog. Claude OAuth keeps its own card (login flow);
-  // Ollama's always-on default is not "added" until saved from the dialog.
+  // are added from the "Add LLM Provider" dialog (including Ollama and Claude Pro/Max OAuth).
   const active = CFG_SUBS.some(([s]) => s === sub) ? sub : _configSub;
   _configSub = active;
-  const provCards = CONFIG_PROVIDER_ORDER.filter(p => p === 'claude-oauth' || cfgpAdded(data, p));
+  const provCards = CONFIG_PROVIDER_ORDER.filter(p => cfgpAdded(data, p));
   const customCards = (data?.providers || []).filter(p => p.custom);
   const cards = provCards.map(p => renderConfigProviderCard(data, p)).join('')
     + customCards.map(p => renderCustomProviderCard(data, p)).join('');
@@ -4135,7 +4191,7 @@ function renderConfigPage(data, sub) {
   };
   const tabsHtml = CFG_SUBS.map(([k, label]) =>
     `<button type="button" role="tab" id="cfg-tab-${k}" data-cfgsub="${k}" aria-controls="cfg-view" aria-selected="${k === active}"`
-    + ` tabindex="${k === active ? 0 : -1}" class="${k === active ? 'active' : ''}" onclick="setConfigSub('${k}')">${label}<span class="n">${counts[k]}</span></button>`
+    + ` tabindex="${k === active ? 0 : -1}" class="${k === active ? 'active' : ''}" onclick="setConfigSub('${k}')">${label}${counts[k] != null ? `<span class="n">${counts[k]}</span>` : ''}</button>`
   ).join('');
   const providersView = `
       <div class="cfgp-intro">
@@ -4154,18 +4210,118 @@ function renderConfigPage(data, sub) {
       </div>
       <div class="cfgp-grid">${cards}</div>`;
   const agentsView = renderAgentsSection() || `<div class="card"><div class="empty-state">No AI agents loaded.</div></div>`;
+  const advView = typeof renderAdvancedSection === 'function' ? renderAdvancedSection() : '';
   return `
     <div class="page-wrap" id="config-page">
       <div class="dy-head">
         <h1 class="page-title">Config</h1>
-        <p class="sub">Centralized LLM provider credentials and AI Assistant agent definitions.</p>
+        <p class="sub">Centralized LLM provider credentials, AI Assistant agent definitions, and advanced runner tokens.</p>
       </div>
       <div class="dyng-sub">
         <div class="seg" id="cfg-tabs" role="tablist" aria-label="Config sections" onkeydown="cfgTabsKeydown(event)">${tabsHtml}</div>
       </div>
       <div id="cfg-view" role="tabpanel" aria-labelledby="cfg-tab-${active}">
-        ${active === 'agents' ? agentsView : providersView}
+        ${active === 'agents' ? agentsView : active === 'advanced' ? advView : providersView}
       </div>
+    </div>`;
+}
+
+let _dynBudgetCache = null;
+
+async function fetchDynamicBudget() {
+  try { _dynBudgetCache = await api('/config/dynamic-budget'); } catch (_) { _dynBudgetCache = null; }
+  return _dynBudgetCache;
+}
+
+window.saveDynamicBudget = async function() {
+  const note = document.getElementById('cfg-dyn-budget-note');
+  const maxActions = parseInt(document.getElementById('cfg-dyn-actions')?.value || '', 10);
+  const maxMinutes = parseFloat(document.getElementById('cfg-dyn-minutes')?.value || '');
+  if (!Number.isFinite(maxActions) || maxActions < 1 || maxActions > 10000) {
+    if (note) { note.textContent = 'Max device actions must be between 1 and 10000.'; note.className = 'cfgp-note err'; }
+    return;
+  }
+  if (!Number.isFinite(maxMinutes) || maxMinutes < 1 || maxMinutes > 1440) {
+    if (note) { note.textContent = 'Max session minutes must be between 1 and 1440.'; note.className = 'cfgp-note err'; }
+    return;
+  }
+  try {
+    _dynBudgetCache = await api('/config/dynamic-budget', {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({max_actions: maxActions, max_minutes: maxMinutes}),
+    });
+    rerenderConfig();
+    const n2 = document.getElementById('cfg-dyn-budget-note');
+    if (n2) { n2.textContent = 'Saved global dynamic safety budget.'; n2.className = 'cfgp-note ok'; }
+  } catch (e) {
+    if (note) { note.textContent = e.message || String(e); note.className = 'cfgp-note err'; }
+  }
+};
+
+window.resetDynamicBudget = async function() {
+  const note = document.getElementById('cfg-dyn-budget-note');
+  try {
+    _dynBudgetCache = await api('/config/dynamic-budget', {method: 'DELETE'});
+    rerenderConfig();
+    const n2 = document.getElementById('cfg-dyn-budget-note');
+    if (n2) { n2.textContent = 'Restored server defaults.'; n2.className = 'cfgp-note ok'; }
+  } catch (e) {
+    if (note) { note.textContent = e.message || String(e); note.className = 'cfgp-note err'; }
+  }
+};
+
+function renderAdvancedSection() {
+  const b = (typeof _dynBudgetCache === 'object' && _dynBudgetCache) || {};
+  const maxAct = b.max_actions ?? 150;
+  const maxMin = b.max_minutes ?? 240;
+  const defAct = b.default_actions ?? 150;
+  const defMin = b.default_minutes ?? 240;
+  const isCustom = b.source === 'ui';
+  return `
+    <div class="cfgp-intro">
+      <div class="si">${ico('terminal')}</div>
+      <div class="cfgp-intro-main">
+        <h2>External Dynamic Runners (Advanced)</h2>
+        <p>Paired Android phones running <strong>Malimite Agent</strong> automatically use this server's built-in bridge and do not need a runner token. Generate a manual token only when connecting a host over USB <code>adb</code>, an emulator, or a remote workstation running <code>malimite-runner</code>.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="cfgp-head" style="margin-bottom:.75rem">
+        <div>
+          <h3 class="card-title" style="margin:0">Runner tokens</h3>
+          <p class="muted" style="margin:.25rem 0 0;font-size:.84rem">Creates a one-time Bearer token and launch command for an external runner process.</p>
+        </div>
+        <button type="button" class="btn btn-primary" onclick="dynNewToken()">Create runner token</button>
+      </div>
+      <div class="dyng-token" id="dyn-token"></div>
+      <ol style="margin:.75rem 0 0 1.2rem;font-size:.85rem;display:flex;flex-direction:column;gap:.3rem">
+        <li>Install the runner on a host with <code>adb</code> and a device or emulator: <span class="chip mono">pip install './runner[android]'</span></li>
+        <li>Click <strong>Create runner token</strong> above and run the generated command on that host.</li>
+        <li>Its devices then appear under <a href="#/dynamic/devices">Dynamic → Devices</a> with preflight checks. See <span class="mono">docs/dynamic-analysis/RUNNER.md</span>.</li>
+      </ol>
+    </div>
+    <div class="card" id="cfg-dyn-budget-card">
+      <div class="cfgp-head" style="margin-bottom:.75rem">
+        <div>
+          <h3 class="card-title" style="margin:0">Dynamic AI Safety Budget <span class="cfgp-badge ${isCustom ? 'ok' : ''}">${isCustom ? 'Custom' : 'Server default'}</span></h3>
+          <p class="muted" style="margin:.25rem 0 0;font-size:.84rem">Per-chat ceiling for state-changing device actions and elapsed minutes during dynamic analysis. Read-only traffic, timeline, and log inspection are always unlimited.</p>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.85rem;max-width:560px">
+        <label style="display:flex;flex-direction:column;gap:.3rem;font-size:.82rem;font-weight:600">Max device actions
+          <input class="ctl" id="cfg-dyn-actions" type="number" min="1" max="10000" value="${escAttr(maxAct)}"/>
+          <span class="muted" style="font-weight:400;font-size:.76rem">Default: ${esc(defAct)} actions (1–10000)</span>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:.3rem;font-size:.82rem;font-weight:600">Max session time (minutes)
+          <input class="ctl" id="cfg-dyn-minutes" type="number" min="1" max="1440" step="1" value="${escAttr(maxMin)}"/>
+          <span class="muted" style="font-weight:400;font-size:.76rem">Default: ${esc(defMin)} min (1–1440)</span>
+        </label>
+      </div>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-top:.85rem">
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveDynamicBudget()">${ico('check')} Save budget</button>
+        ${isCustom ? `<button type="button" class="btn btn-outline btn-sm" onclick="resetDynamicBudget()">Reset to default</button>` : ''}
+      </div>
+      <div class="cfgp-note" id="cfg-dyn-budget-note" role="status"></div>
     </div>`;
 }
 
@@ -4537,10 +4693,19 @@ window.testConfigProvider = async function(provider) {
 };
 
 window.deleteConfigProvider = async function(provider) {
-  if (!await uiConfirm(`Scans and chat will fall back to the server's .env configuration for this provider, if any.`, {title: `Remove credentials for ${CONFIG_PROVIDER_META[provider]?.name || provider}?`, confirmLabel: 'Remove', danger: true})) return;
+  const msg = provider === 'claude-oauth'
+    ? 'Removes your stored Claude (Pro/Max OAuth) session from this server. You can re-add it anytime from Add LLM Provider.'
+    : provider === 'ollama'
+    ? 'Removes your saved Ollama configuration from Config. You can re-add Ollama anytime from Add LLM Provider.'
+    : 'Scans and chat will fall back to the server\'s .env configuration for this provider, if any.';
+  const title = provider === 'claude-oauth' ? 'Remove Claude (Pro/Max OAuth)?'
+    : provider === 'ollama' ? 'Remove Ollama?'
+    : `Remove credentials for ${CONFIG_PROVIDER_META[provider]?.name || provider}?`;
+  if (!await uiConfirm(msg, {title, confirmLabel: 'Remove', danger: true})) return;
   try {
     await api(`/config/providers/${provider}`, {method: 'DELETE'});
     _configOpenForm = null;
+    if (_cm?.sel === provider) { _cm = null; renderCustomModal(); }
     await fetchConfigProviders();
     render(renderConfigPage(_configCache));
   } catch (e) {
@@ -4602,7 +4767,7 @@ function renderCustomProviderCard(data, st) {
     </div>`;
 }
 
-const CM_BUILTIN = ['openai', 'claude', 'deepseek', 'glm', 'bedrock', 'ollama'];
+const CM_BUILTIN = ['openai', 'claude', 'claude-oauth', 'deepseek', 'glm', 'bedrock', 'ollama'];
 // fields shown up front for a built-in provider; the rest go under "Customized settings"
 const CM_TOP_FIELDS = ['api_key', 'access_key_id', 'secret_access_key'];
 
@@ -4616,6 +4781,7 @@ window.openCustomProvider = function(editId) {
     : {...base, tab: 'third', editing: false, id: '', name: '', protocol: 'openai', base_url: '', api_key: '', hasKey: false,
        models: [''], headers: ''};
   renderCustomModal();
+  if (v === 'claude-oauth') refreshOauthStatusCfg();
 };
 
 function cmCapture() {
@@ -4631,6 +4797,7 @@ function cmCapture() {
 }
 
 const cmIsBuiltin = () => _cm.tab === 'third' && !_cm.sel.startsWith('p:');
+const cmIsOauth = () => !!(_cm && _cm.tab === 'third' && _cm.sel === 'claude-oauth');
 
 function cmKeyHtml(m) {
   return `<label>API key<span class="cm-keyrow"><input class="ctl" id="cm-key" type="${m.showKey ? 'text' : 'password'}" value="${escAttr(m.api_key)}"
@@ -4732,6 +4899,11 @@ function cmBodyHtml(m) {
     + `<optgroup label="OpenAI-compatible">${CM_PRESETS.map(p => `<option value="p:${p.id}"${m.sel === 'p:' + p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</optgroup>`;
   const pick = `<label>Provider<select class="ctl" id="cm-sel" onchange="cmSelect(this.value)">${opts}</select></label>`;
   if (!cmIsBuiltin()) return pick + cmKeyHtml(m) + cmAdv(m, cmEndpointHtml(m) + cmModelsHeadersHtml(m));
+  if (m.sel === 'claude-oauth') {
+    const st = configProviderStatus(_configCache, 'claude-oauth');
+    return pick + `<p class="cm-hint" style="margin:0">${esc(CONFIG_PROVIDER_META['claude-oauth'].desc)}</p>`
+      + renderClaudeOauthAuthBody(st, false, true);
+  }
   const meta = CONFIG_PROVIDER_META[m.sel];
   const field = f => `<label>${esc(f.label)}<input class="ctl cm-bf" data-key="${f.key}" type="${f.type}" value="${escAttr(m.bf[f.key] || '')}" placeholder="${escAttr(f.placeholder)}" autocomplete="off" spellcheck="false"/></label>`;
   const ollama = m.sel === 'ollama';   // its Base URL is the one real setting, so it is not tucked away
@@ -4863,7 +5035,7 @@ function renderCustomModal() {
     <div class="cm-modal" role="dialog" aria-modal="true" aria-labelledby="cm-title">
       <div class="cm-head">
         <div><h3 id="cm-title">${m.editing ? 'Edit custom model provider' : 'Add LLM provider'}</h3>
-          <p>${m.tab === 'third' ? 'Pick a provider from the catalog and enter its API key.' : 'Connect any OpenAI-compatible or Anthropic-compatible endpoint.'}</p></div>
+          <p>${cmIsOauth() ? 'Sign in with your Claude Pro/Max subscription or import a Claude Code CLI session.' : m.tab === 'third' ? 'Pick a provider from the catalog and enter its connection details.' : 'Connect any OpenAI-compatible or Anthropic-compatible endpoint.'}</p></div>
         <button type="button" class="btn btn-ghost btn-sm" onclick="closeCustomProvider()" aria-label="Close">${ico('x')}</button>
       </div>
       <div class="cm-body">
@@ -4875,9 +5047,9 @@ function renderCustomModal() {
         <div class="cfgp-note ${m.msg ? (m.ok ? 'ok' : 'err') : ''}" id="cm-msg" role="status">${esc(m.msg)}</div>
       </div>
       <div class="cm-foot">
-        <button type="button" class="btn btn-outline" onclick="closeCustomProvider()">Cancel</button>
-        ${m.force ? `<button type="button" class="btn btn-outline" onclick="cmSave(true)">Save anyway</button>` : ''}
-        <button type="button" class="btn btn-primary" id="cm-save" onclick="cmSave(false)" ${m.busy ? 'disabled' : ''}>Test connection &amp; save</button>
+        ${m.tab === 'third' && m.sel === 'ollama' && cfgpAdded(_configCache, 'ollama') ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-right:auto" onclick="deleteConfigProvider('ollama')">${ico('trash')} Remove</button>` : ''}
+        <button type="button" class="btn btn-outline" onclick="closeCustomProvider()">${cmIsOauth() ? 'Close' : 'Cancel'}</button>
+        ${cmIsOauth() ? '' : `${m.force ? `<button type="button" class="btn btn-outline" onclick="cmSave(true)">Save anyway</button>` : ''}<button type="button" class="btn btn-primary" id="cm-save" onclick="cmSave(false)" ${m.busy ? 'disabled' : ''}>Test connection &amp; save</button>`}
       </div>
     </div>`;
 }
@@ -4890,7 +5062,7 @@ window.editOllama = function() {
 };
 
 window.closeCustomProvider = function() { _cm = null; renderCustomModal(); };
-window.cmTab = function(t) { cmCapture(); _cm.tab = t; _cm.msg = ''; _cm.force = false; renderCustomModal(); };
+window.cmTab = function(t) { cmCapture(); _cm.tab = t; _cm.msg = ''; _cm.force = false; renderCustomModal(); if (cmIsOauth()) refreshOauthStatusCfg(); };
 window.cmSelect = function(v) {
   cmCapture();
   _cm.sel = v; _cm.msg = ''; _cm.force = false;
@@ -4902,6 +5074,7 @@ window.cmSelect = function(v) {
     if (v === 'ollama') _cm.opts = {...OLLAMA_PRESETS.balanced, ...(st?.options || {})};   // show the values actually in effect
   }
   renderCustomModal();
+  if (v === 'claude-oauth') refreshOauthStatusCfg();
 };
 window.cmToggleKey = function() { cmCapture(); _cm.showKey = !_cm.showKey; renderCustomModal(); };
 window.cmAddModel = function() { cmCapture(); _cm.models.push(''); renderCustomModal(); document.querySelector('.cm-model-in:last-of-type')?.focus(); };
@@ -4942,6 +5115,7 @@ window.cmFetchModels = async function() {
     _cm.msg = r.message; _cm.ok = r.ok;
   } catch (e) { _cm.msg = e.message || String(e); _cm.ok = false; }
   renderCustomModal();
+  if (v === 'claude-oauth') refreshOauthStatusCfg();
 };
 
 async function cmFinish() {
@@ -5004,14 +5178,15 @@ window.deleteCustomProvider = async function(pid) {
    (refreshOauthStatus), but targets this page's element ids so both can coexist harmlessly
    during the transition and nothing breaks if one half of the DOM isn't mounted. */
 window.refreshOauthStatusCfg = async function() {
-  const textEl = document.getElementById('oauth-status-text-cfg');
-  const ccRow = document.getElementById('oauth-claude-code-row-cfg');
+  const scope = (cmIsOauth() && document.getElementById('cm-overlay')) || document;
+  const textEl = scope.querySelector('#oauth-status-text-cfg');
+  const ccRow = scope.querySelector('#oauth-claude-code-row-cfg');
   if (!textEl) return;
   try {
     const s = await api('/auth/claude-oauth/status');
     textEl.textContent = s.configured
       ? 'A session is already stored on the server — ready to use.'
-      : 'No session stored on the server yet. Run \'malimite claude-login\' on the server, or import below.';
+      : 'No session stored on the server yet. Sign in above or import a Claude Code CLI session.';
     if (ccRow) ccRow.hidden = !(s.claude_code_detected && !s.configured);
   } catch (e) {
     textEl.textContent = 'Could not check status: ' + (e.message || e);
@@ -5026,7 +5201,7 @@ route('config', async function(sub) {
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
   _configOpenForm = null;
   _agentOpenForm = null;
-  await fetchAgents();
+  await Promise.all([fetchAgents(), fetchDynamicBudget()]);
   render(renderConfigPage(data, want));
   refreshOauthStatusCfg();
 });
@@ -5788,14 +5963,10 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
       ${bridged.length
         ? 'The agent is connected, but this server\'s bridge runner is not. Check <span class="mono">agent-bridge.log</span> next to the scan directory.'
         : 'Sessions through the agent need two things: <strong>Sessions from this server</strong> switched on in the app, and <span class="mono">DYNAMIC_AGENT_BRIDGE=1</span> in web/.env on this server (then restart it).'}
-      Or start a runner on the machine that has the device.
-      <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
-      <div id="dyn-token"></div>
+      Or start an external ADB runner from <a href="#/config/advanced">Config → Advanced</a>.
     </div>` : !devices.length ? `
     <div class="alert alert-info">
-      No device is connected. Start a runner on the machine that has the device. The runner connects out to this server.
-      <div style="margin-top:.5rem"><button type="button" class="btn btn-ghost btn-sm" onclick="dynNewToken()">Create runner token</button></div>
-      <div id="dyn-token"></div>
+      No device is connected. <a href="#/dynamic/devices">Pair a Malimite Agent device</a>, or generate a token for an external ADB runner in <a href="#/config/advanced">Config → Advanced</a>.
     </div>` : '';
   const launcher = `
       <div class="dynl-page" id="dyn-launch">
@@ -6144,8 +6315,8 @@ async function dynAgentLoad(id) {
   dynView.draftsPending = (drafts || []).filter(d => d.status === 'draft').length;
   dynSyncAiBadges();
   const b = log.budget || {};
-  const actUsed = Number(b.actions_used ?? 0), actMax = Math.max(1, Number(b.max_actions ?? 30));
-  const minUsed = Number(b.minutes_used ?? 0), minMax = Math.max(1, Number(b.max_minutes ?? 60));
+  const actUsed = Number(b.actions_used ?? 0), actMax = Math.max(1, Number(b.max_actions ?? 150));
+  const minUsed = Number(b.minutes_used ?? 0), minMax = Math.max(1, Number(b.max_minutes ?? 240));
   const actPct = Math.min(100, Math.round((actUsed / actMax) * 100));
   const minPct = Math.min(100, Math.round((minUsed / minMax) * 100));
   const actCls = actUsed >= actMax ? 'is-over' : actPct >= 80 ? 'is-warn' : '';
@@ -7699,7 +7870,7 @@ async function dynNewToken() {
 
 /* ── Global Dynamic page (#/dynamic/<sub>): devices and the probe catalog, shared by every scan.
    Sessions belong to a scan and start from its Dynamic tab. Agents arrive with D4. */
-const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes'], ['agents', 'Agents']];
+const DYNG_SUBS = [['devices', 'Devices'], ['probes', 'Probes']];
 const DYNG_SUB_LS = 'malimite.dynSub';
 const DYNG_INTR = {passive: 'Low', active: 'Medium', bypass: 'High'};
 const dyngProbeView = {q: '', platform: '', phase: '', intr: '', sel: null, open: false};
@@ -7719,14 +7890,12 @@ route('dynamic', async function(sub) {
   try { localStorage.setItem(DYNG_SUB_LS, want); } catch (_) { /* optional */ }
   let status, probes;
   try {
-    [status, probes, status.agents, status.records, status.active, status.aiAgents] = await Promise.all([
+    [status, probes, status.agents, status.records, status.active] = await Promise.all([
       api('/dynamic/status'), api('/dynamic/probes'), api('/dynamic/agents').catch(() => []),
-      api('/dynamic/runners').catch(() => []), api('/dynamic/sessions/active').catch(() => []),
-      api('/agent/definitions').catch(() => ({agents: []}))]);
+      api('/dynamic/runners').catch(() => []), api('/dynamic/sessions/active').catch(() => [])]);
   }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
-  const defsList = status.aiAgents?.agents || [];
-  const counts = {devices: status.devices.length, probes: probes.length, agents: defsList.length + (status.agents || []).length};
+  const counts = {devices: status.devices.length, probes: probes.length};
   render(`<div class="page-wrap" id="dyng-page">
     <div class="dy-head"><h1 class="page-title">Dynamic</h1>
       <p class="sub">Runtime verification of static findings. Devices and the probe catalog are shared by every scan; session results live in each scan's Dynamic tab.</p></div>
@@ -7751,8 +7920,7 @@ route('dynamic', async function(sub) {
   });
   const view = page.querySelector('#dyng-view');
   if (want === 'devices') dyngDevices(view, status);
-  else if (want === 'probes') dyngProbes(view, probes);
-  else dyngAgents(view, status);
+  else dyngProbes(view, probes);
 });
 
 // 1, 2 … switch sub-views anywhere on the page, except while typing. Registered once; it acts only while the page is shown.
@@ -7895,9 +8063,36 @@ function dyngPreflight(d, runners = []) {
   return out;
 }
 
-function dyngPreflightHtml(d, runners = []) {
+function dyngAgentForDevice(d, agents = []) {
+  const s = String(d?.serial || '');
+  if (!s.startsWith('agent:')) return null;
+  const aid = s.slice(6);
+  return (agents || []).find(a => a.agent_id === aid) || null;
+}
+
+function dyngPreflightHtml(d, runners = [], agents = []) {
   const icon = {ok: 'check', warn: 'alert', unk: 'info'};
   const label = {ok: 'OK', warn: 'Warning', unk: 'Unknown'};
+  const pa = dyngAgentForDevice(d, agents);
+  const paHtml = pa ? (() => {
+    const st = pa.status || {}, vpn = st.vpn || {}, ca = st.ca || {};
+    const caTxt = ca.trust ? `Trusted (${esc(ca.trust)})` : ca.present ? 'Received, not trusted' : 'Not received yet';
+    const vpnTxt = vpn.active ? `On for ${esc(vpn.package || 'app')} (${vpn.mode === 'tunnel' ? 'tunnel' : 'proxy'})`
+      : vpn.error ? esc(vpn.error) : 'Off';
+    return `<div style="margin-top:.85rem;padding-top:.75rem;border-top:1px solid var(--border)">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.35rem">
+        <strong style="font-size:.84rem">Malimite Agent bridge</strong>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="dynUnpairAgent('${escAttr(pa.agent_id)}')">Unpair</button>
+      </div>
+      <dl class="dynl-dl" style="margin:0">
+        <dt>Agent ID</dt><dd class="mono">${esc(pa.agent_id)}</dd>
+        <dt>Bridge</dt><dd>${dyngBridgeCell(pa.bridge)}</dd>
+        <dt>VPN</dt><dd>${vpnTxt}</dd>
+        <dt>Proxy CA</dt><dd>${caTxt}</dd>
+        <dt>Last seen</dt><dd>${esc(dyngAgo(pa.last_seen))}</dd>
+      </dl>
+    </div>`;
+  })() : '';
   return `<h3 class="card-title">Preflight · ${esc(d.label)}<button type="button" class="btn btn-ghost btn-sm dyng-detail-x" aria-label="Close preflight">${ico('x')}</button></h3>
     ${d.frida_client_status === 'no_server' ? `<div class="alert alert-error" role="alert" style="margin:0 0 .7rem;font-size:.84rem">
       <strong>Sessions cannot start on this device: it has no frida-server.</strong> Install one with Malimite Agent: its Frida
@@ -7905,6 +8100,7 @@ function dyngPreflightHtml(d, runners = []) {
       ${dynFridaFixHtml(d)}</div>` : ''}
     <ul class="dyng-pf" aria-label="Preflight checks for ${escAttr(d.label)}">${dyngPreflight(d, runners).map(([st, t, detail]) =>
       `<li class="${st}" data-pf="${st}">${ico(icon[st])}<div><strong><span class="sr-only">${label[st]}: </span>${esc(t)}</strong>${detail ? `<div class="d">${esc(detail)}</div>` : ''}</div></li>`).join('')}</ul>
+    ${paHtml}
     <p class="muted" style="margin:.75rem 0 0;font-size:.78rem">Gathered when the runner connected. Restart the runner to check again.</p>`;
 }
 
@@ -7921,10 +8117,12 @@ function dyngBridgeCell(b) {
 const dyngAgo = t => { if (!t) return 'never'; const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
   return s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`; };
 
-function dyngAgentsHtml(agents) {
-  if (!agents.length) return '';
+function dyngAgentsHtml(agents, devices = []) {
+  const listed = new Set((devices || []).map(d => String(d?.serial || '')));
+  const extra = (agents || []).filter(a => !listed.has('agent:' + a.agent_id));
+  if (!extra.length) return '';
   const ago = dyngAgo;
-  const rows = agents.map(a => {
+  const rows = extra.map(a => {
     const d = a.device || {}, st = a.status || {}, vpn = st.vpn || {}, ca = st.ca || {}, fr = st.frida;
     return `<tr>
       <td><strong>${esc(d.model || 'Android device')}</strong><div class="muted mono">${esc(a.agent_id)}</div></td>
@@ -8002,44 +8200,22 @@ const dyngBadge = ([cls, icon, label, title]) =>
   `<span class="badge ${cls}"${title ? ` title="${escAttr(title)}"` : ''}>${ico(icon)}${esc(label)}</span>`;
 const dyngClock = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 
-// Start session from a device row: sessions belong to a scan, so pick a finished .apk/.xapk scan and open its launcher.
-async function dyngStartSession(label) {
-  let scans;
-  try { scans = (await api('/scans')).filter(s => s.state === 'done' && /\.(apk|xapk)$/i.test(s.filename || '')); }
-  catch (e) { uiAlert(e.message, 'Could not list scans'); return; }
-  if (!scans.length) {
-    await uiDialog({alert: true, icon: 'play', title: 'No app to test yet', confirmLabel: 'OK',
-      message: 'A session runs an app from a finished Android (.apk or .xapk) scan. Scan an APK or XAPK first, then start the session here or from its Dynamic tab.'});
-    return;
-  }
-  const id = await uiDialog({title: `Start a session on ${label}`, icon: 'play', confirmLabel: 'Open launcher', html: `
-    <label class="ui-dlg-lbl" for="dyng-scan">App (finished Android scan)</label>
-    <select class="ctl" id="dyng-scan">${scans.map(s => `<option value="${escAttr(s.scan_id)}">${esc(s.filename)} · ${esc(String(s.created_at || '').slice(0, 16).replace('T', ' '))}</option>`).join('')}</select>
-    <p class="muted" style="font-size:.8rem;margin-top:.5rem">The launcher opens in that scan's Dynamic tab. Choose ${esc(label)} there, then the probes.</p>`,
-    accept: ov => ({id: ov.querySelector('#dyng-scan').value})});   // a string return would be shown as an error
-  if (id?.id) location.hash = '#/scan/' + encodeURIComponent(id.id) + '/dynamic';
-}
-
 function dyngDevices(view, status) {
   const live = status.runners, recs = status.records || [], active = status.active || [];
   const head = `<div class="dy-head"><h2>Devices &amp; Runner</h2>
       <div class="head-actions">
         <button type="button" class="btn btn-outline" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
-        <button type="button" class="btn btn-outline" onclick="dynNewToken()">Create runner token</button>
       </div>
-      <p class="sub">Where dynamic sessions run. A runner on a machine with adb lists its devices here; sessions start from a scan.</p></div>
-    <div class="dyng-token" id="dyn-token"></div>`;
+      <p class="sub">Where dynamic sessions run. Paired Android devices connect through the built-in Malimite Agent bridge; sessions start from a scan.</p></div>`;
   if (!live.length && !recs.length) {
     view.innerHTML = `${head}
-      <div class="state-panel"><span class="big">${ico('plug')}</span><div><strong>No dynamic runner connected</strong>
-        <span class="muted">No device is connected. Dynamic analysis needs a runner on a host that has adb, USB access and frida. It is separate from the Malimite web server and connects out to it.</span></div>
-        <div class="acts"><button type="button" class="btn btn-primary" onclick="dynNewToken()">Create runner token</button></div></div>
-      <div class="card"><h3 class="card-title">What you need</h3>
-        <ol style="margin-left:1.2rem;font-size:.85rem;display:flex;flex-direction:column;gap:.3rem">
-          <li>Install the runner on a host with adb and a device or emulator. <span class="chip mono">pip install './runner[android]'</span></li>
-          <li>Create a runner token here and run the command it shows on that host.</li>
-          <li>The runner connects to this server; its devices appear here with their preflight checks. See <span class="mono">docs/dynamic-analysis/RUNNER.md</span>.</li></ol></div>
-      ${dyngAgentsHtml(status.agents || [])}`;
+      <div class="state-panel"><span class="big">${ico('plug')}</span><div><strong>No device or runner connected</strong>
+        <span class="muted">Pair an Android phone with Malimite Agent, or connect an external USB/emulator runner via <a href="#/config/advanced">Config → Advanced</a>.</span></div>
+        <div class="acts">
+          <button type="button" class="btn btn-primary" onclick="dynPairAgent()">${ico('plug')} Pair a device</button>
+          <a class="btn btn-outline" href="#/config/advanced">Advanced runner setup</a>
+        </div></div>
+      ${dyngAgentsHtml(status.agents || [], status.devices || [])}`;
     return;
   }
   const st = dyngDevView;
@@ -8055,14 +8231,20 @@ function dyngDevices(view, status) {
   const capturing = active.filter(s => s.capture_traffic);
   const s0 = active[0];
   const rows = status.devices.map(d => {
-    const state = states.get(d.device_id), canStart = !d.busy_session_id && !dynFridaBlock(d, live);
+    const state = states.get(d.device_id);
+    const pa = dyngAgentForDevice(d, status.agents || []);
+    const paMeta = pa ? (() => {
+      const stA = pa.status || {}, ca = stA.ca || {}, vpn = stA.vpn || {};
+      const caTxt = ca.trust ? `CA ${ca.trust}` : ca.present ? 'CA untrusted' : 'CA pending';
+      const vpnTxt = vpn.active ? 'VPN on' : 'VPN ready';
+      return `<div class="muted" style="font-size:.75rem">Agent ${esc(stA.agent_version || d.agent_version || '?')} · ${esc(caTxt)} · ${esc(vpnTxt)} · seen ${esc(dyngAgo(pa.last_seen))}</div>`;
+    })() : '';
     return `<tr class="dyng-row${d.device_id === st.sel ? ' sel' : ''}" data-device="${escAttr(d.device_id)}" tabindex="0" aria-selected="${d.device_id === st.sel}">
-      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}${manyRunners ? ' · ' + esc(d.runner_label || '') : ''}</div></td>
+      <td><strong>${esc(d.label)}</strong><div class="muted mono">${esc(d.serial || d.device_id)}${manyRunners ? ' · ' + esc(d.runner_label || '') : ''}</div>${paMeta}</td>
       <td class="dyng-nw">${esc(dyngType(d))}<div class="muted">${dyngKnown(d.android_version) ? `Android ${esc(d.android_version)} · SDK ${dyngVal(d.sdk)}` : 'Android ' + dyngVal(null)}</div></td>
       <td class="dyng-nw">${d.root === 'none' ? '<span class="dyng-warn">Not rooted</span>' : DYNG_ROOT.has(d.root) ? esc(DYNG_ROOT.get(d.root)) : dyngVal(null)}</td>
       <td class="dyng-frida">${dyngFridaCell(d, live, status.agents)}${dyngFridaGuard(d)}</td>
       <td class="dyng-nw">${dyngBadge(state)}</td>
-      <td class="dyng-act"><button type="button" class="btn btn-outline btn-sm" data-start="${escAttr(d.label)}"${canStart ? '' : ' disabled'}>${ico('play')} Start session</button></td>
     </tr>`;
   }).join('');
   const sel = status.devices.find(d => d.device_id === st.sel);
@@ -8093,21 +8275,16 @@ function dyngDevices(view, status) {
           <h3 class="card-title">Devices <span class="sp">${offline ? 'no runner connected' : `updated ${esc(new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}`} ·
             <button type="button" class="btn-link" onclick="router()">${ico('refresh')} Refresh</button></span></h3>
           <div class="tbl-wrap"><table class="dyng-table" id="dyng-devices"><caption class="sr-only">Devices known to the connected runners</caption>
-            <thead><tr><th>Device</th><th>Type</th><th>Root / JB</th><th>frida-server</th><th>State</th><th><span class="sr-only">Action</span></th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="6" class="muted">No device is connected.${offline ? '' : ' The runner sees no adb device: check adb devices on its machine.'}</td></tr>`}
-              <tr><td colspan="6" class="dim">${ico('cpu')} <b>Corellium</b> — cloud devices. Not supported yet. ${DYNG_PLANNED}</td></tr></tbody></table></div>
-          <p class="dyng-foot">A runner lists every adb device it sees, or only those named in its MALIMITE_SERIALS. Sessions start from a finished .apk scan's Dynamic tab, or with Start session here.</p>
+            <thead><tr><th>Device</th><th>Type</th><th>Root / JB</th><th>frida-server</th><th>State</th></tr></thead>
+            <tbody>${rows || `<tr><td colspan="5" class="muted">No device is connected.${offline ? '' : ' The runner sees no adb device: check adb devices on its machine.'}</td></tr>`}</tbody></table></div>
+          <p class="dyng-foot">A runner lists every adb device it sees, or only those named in its MALIMITE_SERIALS. Sessions start from a finished .apk or .xapk scan's Dynamic tab.</p>
         </div>
-        ${dyngAgentsHtml(status.agents || [])}
+        ${dyngAgentsHtml(status.agents || [], status.devices || [])}
       </div>
-      ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite">${dyngPreflightHtml(sel, live)}</aside>` : ''}
+      ${sel ? `<aside class="card dyng-detail${st.open ? ' open' : ''}" id="dyng-preflight" aria-live="polite">${dyngPreflightHtml(sel, live, status.agents || [])}</aside>` : ''}
     </div>`;
   dynFridaQrFill(view);
   const table = view.querySelector('#dyng-devices');
-  table.addEventListener('click', ev => {
-    const b = ev.target.closest('[data-start]');
-    if (b) dyngStartSession(b.dataset.start);
-  });
   if (!sel) return;
   const pick = tr => {
     if (!tr) return;
@@ -8246,51 +8423,6 @@ function dyngProbeRows(probes) {
    pinned by SHA-256 ${esc(p.sha256.slice(0, 16))}…
    the runner refuses a script that does not match. */</div>`
     : '<p class="muted">No probe selected.</p>';
-}
-
-function dyngAgents(view, status) {
-  const defs = status.aiAgents?.agents || [];
-  const paired = status.agents || [];
-  const capBadge = c => c === 'bypass' ? 'badge-high' : c === 'accept' ? 'badge-medium' : c === 'ask' ? 'badge-running' : 'badge-done';
-  view.innerHTML = `
-    <section class="panel" style="margin-bottom:1rem">
-      <div class="dyng-split" style="margin-bottom:.75rem">
-        <div>
-          <h3 style="margin:0">AI Agents for Dynamic Analysis</h3>
-          <p class="muted" style="margin:.25rem 0 0;font-size:.85rem">Built-in presets and custom agent profiles. Tools and permission caps are enforced server-side on every dynamic session.</p>
-        </div>
-        <div><a class="btn btn-outline btn-sm" href="#/config/agents">Manage in Config › AI Agents</a></div>
-      </div>
-      ${defs.length ? `<div class="dyng-table-wrap"><table class="dyng-table">
-        <thead><tr><th>Agent</th><th>ID</th><th>Permission Cap</th><th>Tools</th><th>Delegation</th><th>Description</th></tr></thead>
-        <tbody>${defs.map(a => `<tr>
-          <td><strong>${esc(a.name || a.id)}</strong>${a.builtin ? ' <span class="chip">Built-in</span>' : ''}</td>
-          <td class="mono">${esc(a.id)}</td>
-          <td><span class="badge ${capBadge(a.permission_cap)}">${esc(a.permission_cap || 'ask')}</span></td>
-          <td>${(a.tools_allowlist || []).length ? `${a.tools_allowlist.length} tools` : 'All tools'}</td>
-          <td>${a.can_spawn ? 'May delegate' : 'Single agent'}</td>
-          <td class="muted">${esc(a.description || '')}</td>
-        </tr>`).join('')}</tbody></table></div>`
-        : '<p class="muted">No AI agent definitions configured. Open Config › AI Agents to add one.</p>'}
-    </section>
-    <section class="panel">
-      <div class="dyng-split" style="margin-bottom:.75rem">
-        <div>
-          <h3 style="margin:0">Paired Android Agents</h3>
-          <p class="muted" style="margin:.25rem 0 0;font-size:.85rem">Phones paired via Malimite Agent for wireless per-app tunneling and bridge control.</p>
-        </div>
-        <div><a class="btn btn-ghost btn-sm" href="#/dynamic/devices">Pair device in Devices</a></div>
-      </div>
-      ${paired.length ? `<div class="dyng-table-wrap"><table class="dyng-table">
-        <thead><tr><th>Label</th><th>Agent ID</th><th>Bridge</th><th>App Version</th></tr></thead>
-        <tbody>${paired.map(a => `<tr>
-          <td><strong>${esc(a.label || a.agent_id)}</strong></td>
-          <td class="mono">${esc(a.agent_id)}</td>
-          <td><span class="badge ${a.bridge?.connected ? 'badge-done' : 'badge-queued'}">${a.bridge?.connected ? 'Connected' : 'Offline'}</span></td>
-          <td>${esc(a.status?.agent_version || '—')}</td>
-        </tr>`).join('')}</tbody></table></div>`
-        : '<p class="muted">No Android devices paired via Malimite Agent yet.</p>'}
-    </section>`;
 }
 
 function dynSetFilter(v) {
@@ -15976,6 +16108,226 @@ async function saveReportOptions(id) {
     if (btn) btn.disabled = false;
   }
 }
+
+/* ── custom styled select controls (progressive wrapper over native <select>) ── */
+(function initUiSelects() {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+  let menu = null, openSel = null, openBtn = null;
+  const AUTO_SELECTOR = '#dyng-page .toolbar select, .toolbar select, .search-bar select, .dyn-toolbar select, .dyn-ag-mode-row select, .ae-sort select, .mobile-sort select, .chat-bar select, select.pager-size, select.dec-more';
+
+  function ensureMenu() {
+    if (!menu) {
+      menu = document.createElement('div');
+      menu.id = 'ui-sel-menu';
+      menu.className = 'ui-sel-menu';
+      menu.hidden = true;
+      menu.innerHTML = '<div class="ui-sel-list" id="ui-sel-list" role="listbox"></div>';
+    }
+    document.body.appendChild(menu);
+    menu.removeAttribute('inert');
+    return menu;
+  }
+
+  function closeMenu(refocus) {
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    const b = openBtn;
+    if (b) b.setAttribute('aria-expanded', 'false');
+    openSel = null;
+    openBtn = null;
+    if (refocus && b && b.isConnected) b.focus();
+  }
+
+  function positionMenu(btn) {
+    const r = btn.getBoundingClientRect();
+    const gap = 4, vw = window.innerWidth, vh = window.innerHeight;
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    menu.style.minWidth = Math.max(120, Math.round(r.width)) + 'px';
+    const mw = menu.offsetWidth || Math.max(140, r.width);
+    const mh = menu.offsetHeight || 200;
+    const spaceBelow = vh - r.bottom - gap - 8;
+    const spaceAbove = r.top - gap - 8;
+    const top = (spaceBelow >= Math.min(mh, 180) || spaceBelow >= spaceAbove)
+      ? Math.min(vh - Math.min(mh, spaceBelow) - 8, r.bottom + gap)
+      : Math.max(8, r.top - mh - gap);
+    const left = Math.max(8, Math.min(r.left, vw - mw - 8));
+    menu.style.left = Math.round(left) + 'px';
+    menu.style.top = Math.round(top) + 'px';
+  }
+
+  function buildOptionsHtml(sel) {
+    const curVal = sel.value;
+    const optHtml = o => {
+      const active = o.value === curVal && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex] === o;
+      return `<button type="button" role="option" class="ui-sel-opt${active ? ' is-active' : ''}" aria-selected="${active}" data-val="${escAttr(o.value)}"${o.disabled ? ' disabled' : ''}><span>${esc(o.textContent.trim())}</span>${active ? `<span class="ui-sel-opt-chk" aria-hidden="true">${ico('check')}</span>` : ''}</button>`;
+    };
+    let html = '';
+    for (const ch of sel.children) {
+      if (ch.tagName === 'OPTGROUP') {
+        html += `<div class="ui-sel-grp">${esc(ch.label || '')}</div>` + [...ch.children].filter(x => x.tagName === 'OPTION').map(optHtml).join('');
+      } else if (ch.tagName === 'OPTION') {
+        html += optHtml(ch);
+      }
+    }
+    return html || '<div class="ui-sel-grp">No options</div>';
+  }
+
+  function openMenu(sel, btn) {
+    if (sel.disabled) return;
+    if (openSel === sel && menu && !menu.hidden) { closeMenu(false); return; }
+    ensureMenu();
+    if (openBtn && openBtn !== btn) openBtn.setAttribute('aria-expanded', 'false');
+    openSel = sel;
+    openBtn = btn;
+    const list = menu.querySelector('#ui-sel-list');
+    list.innerHTML = buildOptionsHtml(sel);
+    list.setAttribute('aria-label', sel.getAttribute('aria-label') || sel.title || 'Options');
+    list.querySelectorAll('.ui-sel-opt').forEach(optBtn => {
+      optBtn.onclick = ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (optBtn.disabled) return;
+        const targetSel = openSel;
+        const nextVal = optBtn.dataset.val;
+        closeMenu(true);
+        if (targetSel && targetSel.value !== nextVal) {
+          targetSel.value = nextVal;
+          targetSel.dispatchEvent(new Event('change', {bubbles: true}));
+        } else if (targetSel) {
+          syncSelect(targetSel);
+        }
+      };
+    });
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    positionMenu(btn);
+    list.querySelector('.ui-sel-opt.is-active')?.scrollIntoView({block: 'nearest'});
+  }
+
+  function syncSelect(sel) {
+    const wrap = sel._uiSelWrap, btn = sel._uiSelBtn;
+    if (!wrap || !btn) return;
+    const isAuto = sel.matches(AUTO_SELECTOR);
+    wrap.classList.toggle('is-auto', isAuto);
+    wrap.classList.toggle('is-pager', sel.classList.contains('pager-size'));
+    wrap.hidden = !!sel.hidden;
+    wrap.style.display = sel.style.display === 'none' ? 'none' : '';
+    wrap.style.maxWidth = sel.style.maxWidth || '';
+    btn.disabled = !!sel.disabled;
+    btn.classList.toggle('on', sel.classList.contains('on'));
+    btn.classList.toggle('invalid', sel.classList.contains('invalid'));
+    if (sel.title) btn.title = sel.title;
+    if (sel.getAttribute('aria-label')) btn.setAttribute('aria-label', sel.getAttribute('aria-label'));
+    const chosen = sel.options[sel.selectedIndex] || sel.options[0];
+    const lbl = chosen ? chosen.textContent.trim() : '';
+    btn.innerHTML = `<span class="ui-sel-btn-lbl">${esc(lbl)}</span><span class="ui-sel-caret" aria-hidden="true">${ico('chevronDown')}</span>`;
+    if (openSel === sel && menu && !menu.hidden) {
+      if (sel.disabled || sel.hidden) closeMenu(false);
+      else menu.querySelector('#ui-sel-list').innerHTML = buildOptionsHtml(sel);
+    }
+  }
+
+  function upgradeSelect(sel) {
+    if (!(sel instanceof HTMLSelectElement)) return;
+    if (sel.multiple || sel.size > 1) return;
+    if (sel.closest('.chat-sel-wrap, .chat-sess-wrap')) return;
+    if (sel._uiSelWrap && sel.parentElement === sel._uiSelWrap) { syncSelect(sel); return; }
+    if (!sel.parentNode) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'ui-sel-wrap';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ui-sel-btn';
+    btn.setAttribute('aria-haspopup', 'listbox');
+    btn.setAttribute('aria-expanded', 'false');
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    wrap.appendChild(btn);
+    sel._uiSelWrap = wrap;
+    sel._uiSelBtn = btn;
+    sel._uiSelSync = () => syncSelect(sel);
+    btn.addEventListener('click', ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openMenu(sel, btn);
+    });
+    btn.addEventListener('keydown', ev => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === ' ' || ev.key === 'Enter') {
+        ev.preventDefault();
+        openMenu(sel, btn);
+        menu?.querySelector('.ui-sel-opt.is-active, .ui-sel-opt:not(:disabled)')?.focus();
+      }
+    });
+    sel.addEventListener('change', () => syncSelect(sel));
+    syncSelect(sel);
+  }
+
+  function upgradeTree(root) {
+    if (!root || root === menu) return;
+    if (root instanceof HTMLSelectElement) upgradeSelect(root);
+    else if (root.querySelectorAll) root.querySelectorAll('select').forEach(upgradeSelect);
+  }
+
+  const valDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+  if (valDesc?.set && valDesc.configurable) {
+    Object.defineProperty(HTMLSelectElement.prototype, 'value', {
+      configurable: true,
+      get() { return valDesc.get.call(this); },
+      set(v) { valDesc.set.call(this, v); this._uiSelSync?.(); },
+    });
+  }
+  const idxDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+  if (idxDesc?.set && idxDesc.configurable) {
+    Object.defineProperty(HTMLSelectElement.prototype, 'selectedIndex', {
+      configurable: true,
+      get() { return idxDesc.get.call(this); },
+      set(v) { idxDesc.set.call(this, v); this._uiSelSync?.(); },
+    });
+  }
+
+  const obs = new MutationObserver(muts => {
+    for (const m of muts) {
+      if (m.type === 'childList') {
+        if (m.target instanceof HTMLSelectElement) m.target._uiSelSync?.();
+        else if (m.target instanceof HTMLOptGroupElement && m.target.parentElement instanceof HTMLSelectElement) m.target.parentElement._uiSelSync?.();
+        m.addedNodes.forEach(n => { if (n.nodeType === 1) upgradeTree(n); });
+      } else if (m.type === 'attributes') {
+        if (m.target instanceof HTMLSelectElement) m.target._uiSelSync?.();
+        else if (m.target instanceof HTMLOptionElement) m.target.closest('select')?._uiSelSync?.();
+      }
+    }
+  });
+  obs.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['disabled', 'hidden', 'class', 'style', 'selected'],
+  });
+
+  document.addEventListener('click', ev => {
+    if (menu && !menu.hidden && !ev.target.closest('#ui-sel-menu') && !ev.target.closest('.ui-sel-btn')) closeMenu(false);
+  });
+  document.addEventListener('keydown', ev => {
+    if (!menu || menu.hidden) return;
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeMenu(true); return; }
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Home' || ev.key === 'End') {
+      const opts = [...menu.querySelectorAll('.ui-sel-opt:not(:disabled)')];
+      if (!opts.length) return;
+      ev.preventDefault();
+      const cur = opts.indexOf(document.activeElement);
+      const next = ev.key === 'Home' ? 0 : ev.key === 'End' ? opts.length - 1
+        : ev.key === 'ArrowDown' ? (cur + 1) % opts.length
+        : (cur <= 0 ? opts.length - 1 : cur - 1);
+      opts[next].focus();
+    }
+  }, true);
+  window.addEventListener('resize', () => { if (menu && !menu.hidden && openBtn) positionMenu(openBtn); });
+  document.addEventListener('scroll', ev => {
+    if (menu && !menu.hidden && ev.target !== menu.querySelector('#ui-sel-list')) closeMenu(false);
+  }, true);
+  upgradeTree(document.body);
+})();
 
 /* ── init ── */
 loadDynamicStatus();   // shows the Dynamic nav link when the server enables it; pages do not wait for it

@@ -122,11 +122,16 @@ class DynamicPageTests(unittest.TestCase):
         # Headless Chrome is 800px wide: the detail is a floating overlay there, closed until a row is picked.
         self.assertRegex(self.probes, r'<aside class="card dyng-detail" id="dyng-detail"')
         self.assertIn('class="btn btn-ghost btn-sm dyng-detail-x"', self.probes)
+        self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-platform"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*aria-haspopup="listbox"[^>]*><span class="ui-sel-btn-lbl">All platforms</span>')
+        self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-phase"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*><span class="ui-sel-btn-lbl">All phases</span>')
+        self.assertRegex(self.probes, r'<div class="ui-sel-wrap is-auto">\s*<select[^>]*id="dyng-intr"[^>]*>.*?</select>\s*<button type="button" class="ui-sel-btn"[^>]*><span class="ui-sel-btn-lbl">Any intrusiveness</span>')
 
     def test_devices_view_without_a_runner_says_how_to_connect_one(self):
         self.assertIn('aria-selected="true"', re.search(r'<button [^>]*id="dyng-tab-devices"[^>]*>', self.devices).group(0))
-        self.assertIn("No device is connected", self.devices)
-        self.assertIn("Create runner token", self.devices)
+        self.assertIn("No device or runner connected", self.devices)
+        self.assertIn("Pair a device", self.devices)
+        self.assertIn("#/config/advanced", self.devices)
+        self.assertNotIn("Create runner token", self.devices)
 
     def test_paired_agent_without_a_device_explains_the_bridge(self):
         self.assertIn("Sessions from this server", self.agent_launcher)
@@ -152,23 +157,20 @@ class DynamicPageTests(unittest.TestCase):
 
     def test_devices_page_has_the_mockup_header_stats_and_planned_items(self):
         tabs = re.search(r'<div class="seg" id="dyng-tabs".*?</div>', self.live, re.S).group(0)
-        agents = re.search(r'<button type="button" role="tab" id="dyng-tab-agents" data-dyngsub="agents"[^>]*>Agents<span class="n">\d+</span></button>', tabs)
-        self.assertIsNotNone(agents)
+        self.assertIsNotNone(re.search(r'<button type="button" role="tab" id="dyng-tab-devices"[^>]*>Devices<span class="n">\d+</span></button>', tabs))
+        self.assertIsNotNone(re.search(r'<button type="button" role="tab" id="dyng-tab-probes"[^>]*>Probes<span class="n">\d+</span></button>', tabs))
+        self.assertIsNone(re.search(r'id="dyng-tab-agents"', tabs))
         self.assertIn("Devices &amp; Runner", self.live)
         stats = re.search(r'<div class="dyng-stats">.*?<div class="dyng-split">', self.live, re.S).group(0)
         self.assertIn("Connected", stats)
         self.assertIn("bench", stats)
         self.assertIn("Idle", stats)   # no session captures traffic
-        self.assertIn("Corellium", self.live)
-        self.assertIn('<span class="chip">Planned</span>', self.live)
+        self.assertNotIn("Corellium", self.live)
 
-    def test_start_session_is_offered_only_on_a_device_that_can_run_one(self):
+    def test_devices_table_omits_start_session_action_button(self):
         table = re.search(r'<table [^>]*id="dyng-devices".*?</table>', self.pool_devices, re.S).group(0)
-        start = lambda s: re.search(rf'<tr [^>]*data-device="r-br:agent:{s}".*?<button [^>]*data-start[^>]*>',
-                                    table, re.S).group(0).rsplit("<button", 1)[1]
-        self.assertIn("disabled", start("a-1"))       # no frida-server
-        self.assertIn("disabled", start("a-2"))       # no Frida client, auto install off
-        self.assertNotIn("disabled", start("a-3"))    # the client installs on the first session
+        self.assertNotIn("data-start", table)
+        self.assertNotIn("Start session", table)
         self.assertIn("Needs attention", table)
 
     def test_preflight_panel_marks_checks_for_the_selected_device(self):
@@ -202,7 +204,8 @@ class DynamicPageTests(unittest.TestCase):
         self.assertRegex(plan, r"\d+ of \d+ open rules? can be verified")
         start = re.search(r'<button [^>]*id="dyn-start"[^>]*>', plan).group(0)
         self.assertIn("disabled", start)   # no runner is connected in this test
-        self.assertIn("Create runner token", self.launcher)
+        self.assertIn("#/config/advanced", self.launcher)
+        self.assertNotIn("Create runner token", self.launcher)
 
     def test_launcher_offers_manual_and_guided_mode_with_manual_first(self):
         modes = re.findall(r'<input type="radio" name="dyn-mode" value="([a-z]+)"( checked)?', self.launcher)

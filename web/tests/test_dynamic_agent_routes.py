@@ -45,6 +45,7 @@ class AgentRouteTests(unittest.TestCase):
         for p in (patch.object(settings, "dynamic_enabled", True),
                   patch.object(settings, "scan_dir", self.scans),
                   patch.object(settings, "api_key", ""),
+                  patch.object(settings, "dynamic_budget_config_path", str(root / "dynamic-budget.json")),
                   patch.object(settings, "dynamic_probes_user_dir", str(root / "user-probes"))):
             p.start()
             self.addCleanup(p.stop)
@@ -110,6 +111,21 @@ class AgentRouteTests(unittest.TestCase):
                 self.assertEqual(getattr(self.client, method)(url).status_code, 404, url)
             self.assertEqual(self.client.put(f"/api/v1/scans/{SCAN}/dynamic/sessions/s-1/agent/mode",
                                              json={"mode": "plan"}).status_code, 404)
+
+    def test_config_dynamic_budget_get_put_and_delete(self):
+        r = self.client.get("/api/v1/config/dynamic-budget")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["source"], "default")
+        put = self.client.put("/api/v1/config/dynamic-budget", json={"max_actions": 300, "max_minutes": 480})
+        self.assertEqual(put.status_code, 200)
+        self.assertEqual((put.json()["max_actions"], put.json()["max_minutes"], put.json()["source"]), (300, 480.0, "ui"))
+        actions_body = self.client.get(f"/api/v1/scans/{SCAN}/dynamic/agent/actions").json()
+        self.assertEqual(actions_body["budget"]["max_actions"], 300)
+        self.assertEqual(actions_body["budget"]["max_minutes"], 480.0)
+        self.assertEqual(self.client.put("/api/v1/config/dynamic-budget", json={"max_actions": 0, "max_minutes": 60}).status_code, 422)
+        reset = self.client.delete("/api/v1/config/dynamic-budget")
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(reset.json()["source"], "default")
 
 
 if __name__ == "__main__":

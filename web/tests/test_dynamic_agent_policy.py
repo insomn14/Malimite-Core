@@ -19,9 +19,13 @@ PKG = "io.malimite.sample.wallet"
 
 class DecideTests(unittest.TestCase):
     def setUp(self):
-        p = patch.object(settings, "dynamic_enabled", True)
-        p.start()
-        self.addCleanup(p.stop)
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        for p in (patch.object(settings, "dynamic_enabled", True),
+                  patch.object(settings, "dynamic_budget_config_path",
+                               str(Path(self._tmp.name) / "dynamic-budget.json"))):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_reads_are_allowed_in_every_mode(self):
         for mode in policy.MODES:
@@ -181,6 +185,16 @@ class DecideTests(unittest.TestCase):
             for tool in policy.TIERS:
                 self.assertEqual(policy.decide(tool, {}, mode="accept").decision, policy.DENY, tool)
 
+    def test_budget_override_persists_and_enforces_decide_limits(self):
+        policy.set_budget_override(250, 360)
+        eff = policy.budget_limits()
+        self.assertEqual((eff["max_actions"], eff["max_minutes"], eff["source"]), (250, 360.0, "ui"))
+        self.assertEqual(policy.decide("dynamic_start_session", {}, mode="ask", actions_used=160).decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_start_session", {}, mode="ask", actions_used=250).decision, policy.DENY)
+        policy.clear_budget_override()
+        eff2 = policy.budget_limits()
+        self.assertEqual((eff2["max_actions"], eff2["source"]), (settings.dynamic_agent_max_actions, "default"))
+
 
 class AuditAndModeTests(ASYNC):
     async def asyncSetUp(self):
@@ -188,9 +202,11 @@ class AuditAndModeTests(ASYNC):
         self.scan_dir = Path(self.tmp.name) / "scan-1"
         self.scan_dir.mkdir(parents=True)
         self.addCleanup(self.tmp.cleanup)
-        p = patch.object(settings, "dynamic_enabled", True)
-        p.start()
-        self.addCleanup(p.stop)
+        for p in (patch.object(settings, "dynamic_enabled", True),
+                  patch.object(settings, "dynamic_budget_config_path",
+                               str(Path(self.tmp.name) / "dynamic-budget.json"))):
+            p.start()
+            self.addCleanup(p.stop)
 
     async def _session(self, session_id="s-1", agent_mode=None, created_at=1, state="running",
                        device_id="emulator-5554", device_label="Pixel_7"):

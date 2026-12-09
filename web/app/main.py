@@ -28,7 +28,7 @@ from .agent.llm import (PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, Ll
 from .agent import subagents as agent_subagents, tools as agent_tools
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
-from .dynamic import agent_hub, report_opts, routes as dynamic_routes, sessions as dynamic_sessions
+from .dynamic import agent_hub, policy as dynamic_policy, report_opts, routes as dynamic_routes, sessions as dynamic_sessions
 from .models import ScanDetail, ScanMeta
 
 _ACCEPTED_EXTENSIONS = (".ipa", ".apk", ".xapk")   # .xapk = split-APK bundle, merged into one APK by the CLI
@@ -1264,6 +1264,11 @@ async def set_config_provider(request: Request, provider: str, req: LlmProviderC
 @app.delete("/api/v1/config/providers/{provider}", status_code=204)
 async def delete_config_provider(request: Request, provider: str):
     _check_auth(request)
+    if provider == "claude-oauth":
+        anthropic_oauth.clear()
+        if llm_config.load().get("default_provider") == "claude-oauth":
+            llm_config.set_default("", "")
+        return
     if llm_config.get_custom(provider):
         llm_config.delete_custom(provider)
         return
@@ -1281,6 +1286,32 @@ async def set_config_default(request: Request, req: LlmDefaultRequest):
         raise HTTPException(status_code=422, detail=f"Unknown provider '{req.provider}'.")
     data = llm_config.set_default(req.provider, req.model)
     return {"ok": True, "default_provider": data["default_provider"], "default_model": data["default_model"]}
+
+
+class DynamicBudgetRequest(BaseModel):
+    max_actions: int = Field(..., ge=dynamic_policy.BUDGET_MIN_ACTIONS, le=dynamic_policy.BUDGET_MAX_ACTIONS)
+    max_minutes: float = Field(..., ge=dynamic_policy.BUDGET_MIN_MINUTES, le=dynamic_policy.BUDGET_MAX_MINUTES)
+
+
+@app.get("/api/v1/config/dynamic-budget")
+async def get_config_dynamic_budget(request: Request):
+    _check_auth(request)
+    return dynamic_policy.budget_limits()
+
+
+@app.put("/api/v1/config/dynamic-budget")
+async def put_config_dynamic_budget(request: Request, req: DynamicBudgetRequest):
+    _check_auth(request)
+    try:
+        return {"ok": True, **dynamic_policy.set_budget_override(req.max_actions, req.max_minutes)}
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.delete("/api/v1/config/dynamic-budget")
+async def delete_config_dynamic_budget(request: Request):
+    _check_auth(request)
+    return {"ok": True, **dynamic_policy.clear_budget_override()}
 
 
 # ── file downloads ────────────────────────────────────────────────────────────

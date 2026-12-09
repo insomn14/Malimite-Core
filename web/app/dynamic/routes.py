@@ -385,10 +385,11 @@ async def agent_actions(scan_id: str, chat_session_id: str | None = Query(None, 
     # The budget is per chat session; without one named, report what the whole scan has spent so a
     # reviewer looking at the card is not told "0 of 30" while the log below shows actions.
     used, minutes = await policy.spent(scan_dir, chat_session_id)
+    eff = policy.budget_limits()
     return {"mode": mode, "mode_from_session": session_id,
             "scope": "chat" if chat_session_id else "scan",
-            "budget": {"actions_used": used, "max_actions": settings.dynamic_agent_max_actions,
-                       "minutes_used": round(minutes, 1), "max_minutes": settings.dynamic_agent_max_minutes},
+            "budget": {"actions_used": used, "max_actions": eff["max_actions"],
+                       "minutes_used": round(minutes, 1), "max_minutes": eff["max_minutes"]},
             "actions": await policy.actions(scan_dir, chat_session_id, limit)}
 
 
