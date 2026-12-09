@@ -32,7 +32,8 @@ nav a.nav-link:hover,nav a.nav-link.active{color:var(--text);background:var(--bg
 .nav-rec.is-paused:hover{background:#fef3c7}
 .nav-rec-txt{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .nav-rec-icpt{flex:none;padding:0 .4rem;border-radius:4px;border:1px solid #1d4ed8;color:#1d4ed8;background:#eff6ff;font-size:.68rem;letter-spacing:.02em}
-@media (prefers-reduced-motion:no-preference){.nav-rec:not(.is-paused)::before{animation:navrec 1.6s ease-in-out infinite}}
+.nav-bypass{background:#b91c1c;color:#fff;border-color:#b91c1c}.nav-bypass:hover{background:#991b1b;color:#fff}
+@media (prefers-reduced-motion:no-preference){.nav-rec:not(.is-paused):not(.nav-bypass)::before{animation:navrec 1.6s ease-in-out infinite}}
 @keyframes navrec{50%{opacity:.3}}
 .nav-apikey{display:flex;align-items:center;gap:.5rem;min-width:0;font-size:.8rem;color:var(--muted)}
 .nav-apikey input{min-width:0;padding:.3rem .5rem;border:1px solid var(--border);border-radius:4px;font-size:.8rem;width:160px;max-width:100%}
@@ -1540,6 +1541,11 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-src-logcat{color:#374151;border-color:#9ca3af}
 .dyn-src-fsdiff{color:#92400e;border-color:#f59e0b;background:#fffbeb}
 .dyn-src-runner{color:#4b5563}
+.dynlc-main .dyn-logs{border:0;border-radius:0;max-height:420px;overflow:auto}
+.dyn-log-lvl{display:inline-block;min-width:1.4rem;text-align:center;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;font-weight:700;padding:.05rem .25rem;border:1px solid var(--border);background:#f9fafb;color:#374151}
+.dyn-log-lvl-E,.dyn-log-lvl-F,.dyn-log-lvl-A{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
+.dyn-log-lvl-W{border-color:#fcd34d;background:#fffbeb;color:#92400e}
+.dyn-log-lvl-I{border-color:#bfdbfe;background:#eff6ff;color:#1d4ed8}
 .dyn-pv{display:inline-flex;align-items:center;gap:.3rem;margin-top:.3rem;padding:.12rem .55rem;border-radius:999px;font-size:.7rem;font-weight:700;letter-spacing:.02em;border:1px solid currentColor;background:#fff}
 .dyn-pv-confirmed{color:#b91c1c;background:#fef2f2}
 .dyn-pv-refuted{color:#166534;background:#f0fdf4}
@@ -1908,6 +1914,7 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
     <span class="nav-rec-icpt" id="nav-rec-icpt" aria-hidden="true" hidden>INTERCEPTING</span>
     <span class="sr-only" id="nav-rec-sr" role="status"></span>
   </a>
+  <a class="nav-rec nav-bypass" id="nav-bypass" href="#/dynamic" hidden aria-label="AI agent is in Bypass mode on a live session. Open dynamic analysis.">AGENT · BYPASS</a>
   <span class="nav-apikey">
     <label for="nav-key">API Key</label>
     <input id="nav-key" type="password" placeholder="required if API_KEY is set" autocomplete="off"/>
@@ -3864,7 +3871,8 @@ function renderAgentsSection() {
     const caps = a.provider ? agentCapsOf(a.provider) : null;
     return `<tr>
       <td><strong>${esc(a.name)}</strong>${a.builtin ? ' <span class="badge badge-info">built-in</span>' : ''}
-          <div class="muted small">${esc(a.description || a.id)}</div></td>
+          <div class="muted small">${esc(a.description || a.id)}</div>
+          ${a.role_hash ? `<div class="muted mono small">role ${esc(a.role_hash)}</div>` : ''}</td>
       <td>${where}${caps && caps.tool_use === 'experimental' ? ' <span class="badge badge-medium">experimental tools</span>' : ''}
           ${fb ? `<div class="muted small">fallback: ${fb}</div>` : ''}</td>
       <td>${esc(a.permission_cap)}</td>
@@ -4747,7 +4755,7 @@ async function renderTab(id, tab, detail, nav = {}) {
       case 'llm':         await tabLlm(el, id, detail); break;
       case 'assistant':   await tabAssistant(el, id, detail); break;
       case 'log':         await tabLog(el, id); break;
-      case 'downloads':   el.innerHTML = tabDownloads(id, detail); break;
+      case 'downloads':   el.innerHTML = tabDownloads(id, detail); loadReportOptions(id, detail); break;
       default:            el.innerHTML = '<div class="empty">Unknown tab.</div>';
     }
   } catch(e) {
@@ -4798,9 +4806,15 @@ async function dynNavRecRefresh() {
 }
 function dynNavRecPaint() {
   const chip = document.getElementById('nav-rec');
+  const bypass = document.getElementById('nav-bypass');
+  const list = dynNavRec.sessions || [];
+  if (bypass) {
+    const bp = list.find(s => s.agent_mode === 'bypass');
+    bypass.hidden = !bp;
+    if (bp) bypass.href = `#/scan/${encodeURIComponent(bp.scan_id)}/dynamic`;
+  }
   if (!chip) return;
   if (dynNavRec.tick) { clearInterval(dynNavRec.tick); dynNavRec.tick = null; }
-  const list = dynNavRec.sessions;
   chip.hidden = !list.length;
   if (!list.length) { dynNavRec.sig = ''; return; }
   const first = list[0], many = list.length > 1;
@@ -5064,7 +5078,7 @@ async function tabDynamic(el, id, detail, nav = {}) {
   dynAgentLoad(id);   // its own fetches; the rest of the tab does not wait for them
   if (launch) {
     const o = pre?.options || {};
-    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-reinstall', o.reinstall]]) {
+    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-logcat', o.capture_logcat], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-reinstall', o.reinstall]]) {
       const box = document.getElementById(k);
       if (box && on) box.checked = true;
     }
@@ -5254,7 +5268,8 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
         <fieldset class="dynl-step" style="margin-bottom:0"><legend><span class="dynl-n">4</span> Capture</legend>
           <div class="dynl-sws">
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-traffic" aria-controls="dyn-traffic-more" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>HTTP(S) traffic (mitmproxy)</label>
-            ${[['Logcat'], ['Filesystem diff'], ['Screenshots every 5 s'], ['Capture raw secret values', 'off = hashed']].map(([t, chip]) => `
+            <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-logcat" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>Device logs (logcat)</label>
+            ${[['Filesystem diff'], ['Screenshots every 5 s'], ['Capture raw secret values', 'off = hashed']].map(([t, chip]) => `
             <label class="dynl-sw is-off"><span class="switch"><input type="checkbox" disabled><span class="switch-track"></span></span>${esc(t)}${chip ? ` <span class="chip">${esc(chip)}</span>` : ''} <span class="chip off">Planned</span></label>`).join('')}
           </div>
           <div class="dynl-subsw" id="dyn-traffic-more" hidden>
@@ -5427,6 +5442,7 @@ async function setAgentMode(scanId, sessionId, mode, showErr) {
       el.dataset.was = applied;
     });
     dynBypassBanner(applied);
+    dynNavRecRefresh();
     return applied;
   } catch (e) {
     showErr(e.message);
@@ -5736,7 +5752,7 @@ function dynConsoleShell(id) {
             <div role="tablist" aria-label="Console view" style="display:flex;gap:.25rem" onkeydown="dynTabKey(event)">
               <button type="button" role="tab" class="dyn-tab" id="dyn-view-events" aria-controls="dyn-pane-events" aria-selected="${dynView.view === 'events'}" tabindex="${dynView.view === 'events' ? 0 : -1}" onclick="dynSetView('${id}','events')">Timeline <span class="tab-n" id="dyn-n-events">0</span></button>
               <button type="button" role="tab" class="dyn-tab" id="dyn-view-traffic" aria-controls="dyn-pane-traffic" aria-selected="${dynView.view === 'traffic'}" tabindex="${dynView.view === 'traffic' ? 0 : -1}" onclick="dynSetView('${id}','traffic')">Traffic <span class="tab-n" id="dyn-n-traffic">0</span></button>
-              <button type="button" class="dyn-tab" disabled title="The runner does not record device logs (logcat) yet. Log events from another source show under the Log filter.">Logs<span class="dyn-planned">Planned</span></button>
+              <button type="button" role="tab" class="dyn-tab" id="dyn-view-logs" aria-controls="dyn-pane-logs" aria-selected="${dynView.view === 'logs'}" tabindex="${dynView.view === 'logs' ? 0 : -1}" onclick="dynSetView('${id}','logs')">Logs <span class="tab-n" id="dyn-n-logs">0</span></button>
             </div>
             <label class="dyn-evopt dyn-evopt-r"><span class="switch"><input type="checkbox" id="dyn-follow" ${dynView.follow ? 'checked' : ''} onchange="dynSetFollow(this.checked)"><span class="switch-track"></span></span> Follow live</label>
           </div>
@@ -5756,6 +5772,18 @@ function dynConsoleShell(id) {
             <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
             <div id="dyn-flow-detail"></div>
             <div id="dyn-net" style="padding:0 1rem"></div>
+          </div>
+          <div id="dyn-pane-logs" role="tabpanel" aria-labelledby="dyn-view-logs" ${dynView.view === 'logs' ? '' : 'hidden'}>
+            <div class="dyn-evbar">
+              <div class="dyn-srcs" id="dyn-log-lvls" role="group" aria-label="Filter logs by level">
+                ${[['all', 'All'], ['E', 'Error'], ['W', 'Warn'], ['I', 'Info'], ['D', 'Debug'], ['V', 'Verbose']].map(([k, l]) =>
+                  `<button type="button" class="dyn-srcchip" data-lvl="${k}" aria-pressed="${(dynView.logLvl || 'all') === k}" onclick="dynSetLogLvl('${k}')">${l}</button>`).join('')}
+              </div>
+              <span class="dyn-evcount" id="dyn-log-count">0 lines</span>
+            </div>
+            <div class="dyn-filter"><input class="ctl" type="search" id="dyn-log-q" aria-label="Filter logs by tag or message" placeholder="Filter by tag, message or pid" value="${escAttr(dynView.logQ || '')}" oninput="dynLogFilter(this.value)"></div>
+            <div id="dyn-logs" class="dyn-logs" aria-label="Device logs"></div>
+            <div id="dyn-log-detail" class="dyn-evd" role="region" aria-label="Log detail"></div>
           </div>
         </section>
         <aside class="card dynlc-side dynlc-rules" aria-labelledby="dyn-rules-h">
@@ -6010,7 +6038,9 @@ function dynChosen() {
   const ids = new Set([...document.querySelectorAll('input[name="dyn-probe"]:checked')].map(i => i.value));
   return {dev, devName: dev ? dev.closest('label').querySelector('strong').textContent : '',
           probes: (dynView.probes || []).filter(p => ids.has(p.id)),
-          traffic: !!document.getElementById('dyn-traffic')?.checked, sysca: !!document.getElementById('dyn-sysca')?.checked,
+          traffic: !!document.getElementById('dyn-traffic')?.checked,
+          logcat: !!document.getElementById('dyn-logcat')?.checked,
+          sysca: !!document.getElementById('dyn-sysca')?.checked,
           tunnel: !!document.getElementById('dyn-tunnel')?.checked,
           reinstall: !!document.getElementById('dyn-reinstall')?.checked,
           agent: dev ? (dynLaunch.devices?.get(dev.value) || {}) : {},
@@ -6086,6 +6116,7 @@ function dynPlanUpdate(id) {
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? dynIntrBadge(maxIntr) : '—'}</dd>
       <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
         c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
+      <dt>Logs</dt><dd>${c.logcat ? (dynIsBridge(c.agent) ? 'Unavailable over Agent bridge (needs adb)' : 'Logcat recorded') : 'Not recorded'}</dd>
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
       ${c.reinstall ? '<dt>Install</dt><dd>Uninstall first (deletes the app\'s data)</dd>' : ''}
     </dl>
@@ -6133,6 +6164,7 @@ async function dynReview(id) {
     c.traffic && dynIsBridge(c.agent) ? `Redirect all of <strong class="mono">${esc(pkg)}</strong>'s TCP connections to the server's proxy with Malimite Agent (root) until the session ends${c.sysca ? ', with the proxy CA mounted as a system CA' : ''}. Other apps and any VPN on the phone are left alone. Secrets are masked before they are stored.` : '',
     c.traffic && c.agent.agent_version && !dynIsBridge(c.agent) ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
     c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
+    c.logcat && !dynIsBridge(c.agent) ? `Record device logs (<span class="mono">logcat</span>) during the session with sensitive tokens redacted` : '',
     `Store the runtime events with this scan, and ${c.traffic ? 'remove the proxy and ' : ''}detach everything when you press <strong>Stop &amp; detach</strong>`,
     c.mode === 'guided' ? `Run in <strong>guided mode</strong>: the console shows a checklist with one step per rule. Tick a step only after you exercised that feature in the app. A rule can be reported as <em>not reproduced</em> only when its step is ticked, its probe recorded an event and the session ran long enough; that is still not proof that the app is safe.` : '',
   ].filter(Boolean);
@@ -6180,7 +6212,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     device_id: c.dev?.value,
     mode: c.mode,
     probes: c.probes.map(p => ({id: p.id})),
-    options: {capture_traffic: c.traffic, system_ca: c.sysca, reinstall: !!c.reinstall,
+    options: {capture_traffic: c.traffic, capture_logcat: !!c.logcat, system_ca: c.sysca, reinstall: !!c.reinstall,
       ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
     ...(c.probes.some(p => p.intrusiveness === 'bypass') ? {confirm_bypass: true} : {}),
@@ -6191,7 +6223,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
     // A session started from here counts as having run here even when it fails before the console is drawn (a missing
     // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
-    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
+    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
       wasLive: true, focusOff: false});
     return true;
   } catch (e) {
@@ -6203,7 +6235,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
 
 function dynOpen(id, sid) {
   abortDynamicStream();
-  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
+  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
     wasLive: false, focusOff: false, scrollToConsole: true});
   goTab(id, 'dynamic');
 }
@@ -6855,13 +6887,17 @@ function dynSetView(id, view) {
   dynView.view = view;
   document.getElementById('dyn-pane-events').hidden = view !== 'events';
   document.getElementById('dyn-pane-traffic').hidden = view !== 'traffic';
-  for (const [k, el] of [['events', 'dyn-view-events'], ['traffic', 'dyn-view-traffic']]) {
+  const logPane = document.getElementById('dyn-pane-logs');
+  if (logPane) logPane.hidden = view !== 'logs';
+  for (const [k, el] of [['events', 'dyn-view-events'], ['traffic', 'dyn-view-traffic'], ['logs', 'dyn-view-logs']]) {
     const t = document.getElementById(el);
+    if (!t) continue;
     t.setAttribute('aria-selected', String(view === k));
     t.tabIndex = view === k ? 0 : -1;
   }
   if (view === 'traffic') dynFlowsStart(id);
   else if (dynView.flowTimer) { clearInterval(dynView.flowTimer); dynView.flowTimer = null; }
+  if (view === 'logs') dynRenderLogs();
 }
 
 async function dynFlowsLoad(id) {
@@ -7139,6 +7175,7 @@ function dynEventSummary(e) {
     case 'net.http': return `${j(d.method)} ${j(d.scheme)}://${j(d.host)}${j(d.path)}${d.status != null ? ' → ' + d.status : ''}${d.cleartext ? ' (cleartext)' : ''}`;
     case 'webview.load': return `${j(d.scheme)}://${j(d.host)}${j(d.path)}${d.has_query ? '?…' : ''}`;
     case 'storage.file.write': case 'storage.prefs.write': return j(d.path || d.file || d.name);
+    case 'log.line': return `${d.level ? '[' + j(d.level) + '] ' : ''}${d.tag ? j(d.tag) + ': ' : ''}${j(d.message)}`.slice(0, 140);
     default: {
       const t = Object.entries(d).filter(([, v]) => v == null || typeof v !== 'object').map(([k, v]) => `${k}=${v}`).join(' ');
       return t.slice(0, 140);
@@ -7185,6 +7222,9 @@ function dynRenderList() {
   if (nE) nE.textContent = String(c.all);
   const nT = document.getElementById('dyn-n-traffic');
   if (nT) nT.textContent = String(dynView.flowSeq >= 0 ? dynView.flows.length : c.mitm);
+  const nL = document.getElementById('dyn-n-logs');
+  if (nL) nL.textContent = String(c.logcat);
+  if (dynView.view === 'logs') dynRenderLogs();
   dynRenderSrcChips(c);
   const box = document.getElementById('dyn-events');
   if (!box) return;
@@ -7234,6 +7274,61 @@ function dynRenderList() {
   else box.scrollTop = keep;
 }
 function dynSetSrc(k) { dynView.src = k; dynRenderList(); }
+function dynLogFilter(v) { dynView.logQ = v || ''; dynRenderLogs(); }
+function dynSetLogLvl(lvl) {
+  dynView.logLvl = lvl || 'all';
+  document.querySelectorAll('#dyn-log-lvls .dyn-srcchip').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.lvl === dynView.logLvl));
+  });
+  dynRenderLogs();
+}
+function dynSelectLog(seq) {
+  dynView.logSel = seq;
+  dynRenderLogs();
+}
+function dynRenderLogs() {
+  const box = document.getElementById('dyn-logs');
+  if (!box) return;
+  const all = dynView.events.filter(e => e.source === 'logcat');
+  const q = (dynView.logQ || '').trim().toLowerCase();
+  const lvl = dynView.logLvl || 'all';
+  const rows = all.filter(e => {
+    const d = e.data || {};
+    if (lvl !== 'all' && String(d.level || '').toUpperCase() !== lvl) return false;
+    if (!q) return true;
+    return `${d.tag || ''} ${d.message || ''} ${d.pid ?? ''}`.toLowerCase().includes(q);
+  });
+  const cnt = document.getElementById('dyn-log-count');
+  if (cnt) cnt.textContent = `${rows.length} line${rows.length === 1 ? '' : 's'}`;
+  if (!rows.length) {
+    box.innerHTML = `<div class="muted" style="padding:.75rem">${all.length ? 'No log lines match these filters.'
+      : dynView.session?.capture_logcat ? 'No logcat lines yet. Use the app on the device.' : 'This session does not record device logs. Turn on "Device logs (logcat)" when starting a session.'}</div>`;
+    const det = document.getElementById('dyn-log-detail');
+    if (det) det.innerHTML = '<p class="dyn-evd-empty" style="margin:0">Select a log line to inspect its full message and metadata.</p>';
+    return;
+  }
+  const shown = rows.slice(-DYN_EV_CAP);
+  box.innerHTML = shown.map(e => {
+    const d = e.data || {}, lv = String(d.level || 'I').toUpperCase();
+    const sel = dynView.logSel === e.seq;
+    return `<button type="button" class="dyn-ev${sel ? ' sel' : ''}" data-seq="${escAttr(e.seq)}" aria-pressed="${sel}" aria-controls="dyn-log-detail" onclick="dynSelectLog(${Number(e.seq)})">
+      <span class="dyn-ev-t mono">${esc(dynTimeMs(e.ts_ms))}</span>
+      <span class="dyn-log-lvl dyn-log-lvl-${escAttr(lv)}">${esc(lv)}</span>
+      <span class="dyn-ev-txt"><span class="dyn-ev-k">${esc(d.tag || e.kind)}</span> <span class="muted">${esc(d.message || '')}</span></span>
+    </button>`;
+  }).join('');
+  if (dynView.follow) box.scrollTop = box.scrollHeight;
+  const det = document.getElementById('dyn-log-detail');
+  if (det) {
+    const cur = all.find(e => e.seq === dynView.logSel);
+    det.innerHTML = cur ? `<h4><span class="mono">${esc((cur.data || {}).tag || cur.kind)}</span></h4>
+      <dl class="dyn-evd-dl"><dt>Time</dt><dd>${esc(dynTime(cur.ts_ms))} <span class="muted">· seq ${esc(cur.seq)}</span></dd>
+        <dt>Level</dt><dd>${esc((cur.data || {}).level || '—')}</dd>
+        ${(cur.data || {}).pid != null ? `<dt>PID / TID</dt><dd class="mono">${esc(cur.data.pid)} / ${esc(cur.data.tid ?? '—')}</dd>` : ''}
+      </dl><pre class="dyn-pre">${esc((cur.data || {}).message || '')}</pre>`
+      : '<p class="dyn-evd-empty" style="margin:0">Select a log line to inspect its full message and metadata.</p>';
+  }
+}
 function dynSetOnly(on) { dynView.only = !!on; dynRenderList(); }
 function dynSetFollow(on) {
   dynView.follow = !!on;
@@ -13397,6 +13492,11 @@ function tabDownloads(id, detail) {
       </div>
       ${avail ? `<a class="btn btn-outline" href="${url}"${newTab ? ' target="_blank" rel="noopener"' : ''}>${ico(newTab ? 'external' : 'download')} ${newTab ? 'Open' : 'Download'}</a>` : ''}
     </div>`).join('')}</div>
+  <div class="card" id="rpt-opts-card" ${detail.has_html ? '' : 'hidden'}>
+    <div class="card-title">${ico('fileText')} HTML Report options</div>
+    <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">Choose which dynamic sections and language defaults are built into <span class="mono">report.html</span>.</p>
+    <div id="rpt-opts-body"><div class="loading"><div class="spinner"></div></div></div>
+  </div>
   <div class="card">
     <div class="card-title" style="justify-content:space-between">
       <span style="display:inline-flex;align-items:center;gap:.5rem">${ico('braces')} Raw API</span>
@@ -13405,6 +13505,63 @@ function tabDownloads(id, detail) {
     <div class="api-list">${api.map(p => `
       <div class="api-row"><span class="m">GET</span><a href="/api/v1/scans/${id}${p}" target="_blank" rel="noopener">/api/v1/scans/${id}${p}</a></div>`).join('')}</div>
   </div>`;
+}
+
+async function loadReportOptions(id, detail) {
+  const box = document.getElementById('rpt-opts-body');
+  if (!box || !detail?.has_html) return;
+  try {
+    const r = await api(`/scans/${id}/report-options`);
+    if (!document.getElementById('rpt-opts-body')) return;
+    const o = r.options || {};
+    const chk = (k, label, desc) => `<label class="ag-check" style="margin:.4rem 0">
+      <input type="checkbox" id="ro-${k}" ${o[k] ? 'checked' : ''}>
+      <span><strong>${esc(label)}</strong><span class="dynl-sub">${esc(desc)}</span></span></label>`;
+    box.innerHTML = `
+      ${r.has_dynamic_summary ? `
+        ${chk('include_dynamic', 'Include dynamic verification section', 'Methodology, verdict summary, per-finding dynamic status and network observations.')}
+        ${chk('include_agent_appendix', 'Include AI agent appendix & data egress', 'Per-agent breakdown (fallback, blocked, tokens) and vendor egress table.')}
+        ${chk('include_action_log', 'Include agent action log', 'Every dynamic tool call with tier, decision, approver and hashed arguments.')}
+        ${chk('include_unreviewed_drafts', 'Include unreviewed probe drafts', 'Draft probes proposed by the assistant that a human has not approved yet.')}
+        ${chk('include_chat_transcript', 'Include chat transcript', 'Off by default. Appends parent AI Assistant message excerpts.')}` : '<p class="muted" style="margin:0 0 .5rem;font-size:.82rem">Finalize a dynamic session to enable dynamic verification sections in the report.</p>'}
+      <label class="ui-dlg-lbl" for="ro-lang" style="margin-top:.6rem">Default language</label>
+      <select class="ctl" id="ro-lang" style="max-width:260px">
+        <option value="both"${o.default_lang === 'both' ? ' selected' : ''}>Bilingual (ID + EN)</option>
+        <option value="id"${o.default_lang === 'id' ? ' selected' : ''}>Bahasa Indonesia</option>
+        <option value="en"${o.default_lang === 'en' ? ' selected' : ''}>English</option>
+      </select>
+      <div style="margin-top:.85rem;display:flex;align-items:center;gap:.65rem;flex-wrap:wrap">
+        <button type="button" class="btn btn-primary" id="ro-save" onclick="saveReportOptions('${escAttr(id)}')">${ico('refresh')} Save &amp; regenerate report</button>
+        <span id="ro-msg" class="muted" role="status" style="font-size:.82rem"></span>
+      </div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+async function saveReportOptions(id) {
+  const btn = document.getElementById('ro-save'), msg = document.getElementById('ro-msg');
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = 'Regenerating report…';
+  const getB = (k, dflt) => { const el = document.getElementById('ro-' + k); return el ? !!el.checked : dflt; };
+  const body = {
+    include_dynamic: getB('include_dynamic', true),
+    include_agent_appendix: getB('include_agent_appendix', true),
+    include_action_log: getB('include_action_log', true),
+    include_unreviewed_drafts: getB('include_unreviewed_drafts', false),
+    include_chat_transcript: getB('include_chat_transcript', false),
+    default_lang: document.getElementById('ro-lang')?.value || 'both',
+  };
+  try {
+    const r = await api(`/scans/${id}/report-options`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    if (msg) msg.textContent = r.report_regenerated ? 'Saved and report regenerated.' : 'Options saved (report regeneration failed).';
+  } catch (e) {
+    if (msg) msg.textContent = e.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 /* ── init ── */

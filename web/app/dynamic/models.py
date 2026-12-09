@@ -222,6 +222,7 @@ class SessionOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capture_traffic: bool = False
+    capture_logcat: bool = False
     system_ca: bool = False   # install the proxy CA as a system CA (rootable emulator only)
     # Malimite Agent on the device: "proxy" routes the app through the system proxy setting, "tunnel" sends all of its
     # TCP through the agent's packet tunnel. None leaves it to the runner (MALIMITE_TRAFFIC_MODE).

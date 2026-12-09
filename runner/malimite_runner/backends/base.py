@@ -98,3 +98,8 @@ class Backend(ABC):
     def proxy_connections(self, serial: str, port: int) -> dict[int, int]:
         """{client port on the device: uid} for the device's connections to the proxy port."""
         return {}
+
+    def open_logcat(self, serial: str, package: str,
+                    emit: Callable[[dict[str, Any]], None]) -> Any:
+        """Start streaming device logcat for `package`. Returns a handle with `.stop()`, or None if unsupported."""
+        return None

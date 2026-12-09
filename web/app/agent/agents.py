@@ -130,17 +130,18 @@ def _save(agents: dict[str, dict]) -> None:
 
 def listing() -> list[dict]:
     """Built-ins first, then the user's own, each with `builtin` set."""
-    out = [{**d, "builtin": True} for d in BUILTIN.values()]
-    out += [{**d, "builtin": False} for _, d in sorted(_load_file().items())]
+    out = [{**d, "builtin": True, "role_hash": role_hash(d)} for d in BUILTIN.values()]
+    out += [{**d, "builtin": False, "role_hash": role_hash(d)} for _, d in sorted(_load_file().items())]
     return out
 
 
 def get(agent_id: str) -> Optional[dict]:
     aid = (agent_id or "").strip()
     if aid in BUILTIN:
-        return {**BUILTIN[aid], "builtin": True}
+        d = BUILTIN[aid]
+        return {**d, "builtin": True, "role_hash": role_hash(d)}
     stored = _load_file().get(aid)
-    return {**stored, "builtin": False} if stored else None
+    return {**stored, "builtin": False, "role_hash": role_hash(stored)} if stored else None
 
 
 def default() -> dict:

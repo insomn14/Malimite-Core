@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from .. import scanner
 from ..config import settings
-from . import flows, probes, runners
+from . import flows, policy, probes, runners
 from .models import EventEnvelope, SessionCreate
 from .store import dynamic_db_path, ensure_dynamic_store
 
@@ -126,6 +126,7 @@ def _row_out(row: dict[str, Any], event_count: int = 0, recorded_count: int = 0)
     out["probes"] = json.loads(row["probes_json"] or "[]")
     out["options"] = json.loads(row["options_json"] or "{}")   # "Start again with the same plan" reuses them
     out["capture_traffic"] = bool(out["options"].get("capture_traffic"))
+    out["capture_logcat"] = bool(out["options"].get("capture_logcat"))
     out["consent"] = json.loads(row["consent_json"] or "null")
     out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
@@ -298,6 +299,7 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
                     "system_ca": body.options.capture_traffic and body.options.system_ca,
                     **({"mode": body.options.traffic_mode}
                        if body.options.capture_traffic and body.options.traffic_mode else {})},
+        "logcat": {"enabled": body.options.capture_logcat},
         "bypass_confirmed": bool(bypass_probes),
         "reinstall": body.options.reinstall,
         "probes": [
@@ -526,7 +528,9 @@ async def active_sessions() -> list[dict[str, Any]]:
         out.append({"session_id": sid, "scan_id": row["scan_id"], "state": row["state"], "mode": row["mode"],
                     "package": row["package"], "device_label": row["device_label"], "started_at": row["started_at"],
                     "created_at": row["created_at"],
-                    "capture_traffic": bool(json.loads(row["options_json"] or "{}").get("capture_traffic"))})
+                    "agent_mode": policy.effective_session_mode(row),
+                    "capture_traffic": bool(json.loads(row["options_json"] or "{}").get("capture_traffic")),
+                    "capture_logcat": bool(json.loads(row["options_json"] or "{}").get("capture_logcat"))})
     return sorted(out, key=lambda s: s["created_at"] or 0)
 
 

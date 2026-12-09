@@ -48,6 +48,7 @@ class _Session:
     traffic_serial: str | None = None
     tracker: Any = None
     sampler: Any = None
+    logcat: Any = None
     starting: bool = False   # while True, _start owns the session's end (until it publishes the handle)
     ended: bool = False
     cancel: threading.Event = field(default_factory=threading.Event)  # for the backend's waits
@@ -137,6 +138,16 @@ class SessionManager:
                                        bool(traffic.get("system_ca")), traffic.get("mode"))
                 if sess.stopping:
                     raise _Stopped()
+            if (cmd.get("logcat") or {}).get("enabled"):
+                lc = await asyncio.to_thread(
+                    self._backend.open_logcat, serial, package,
+                    lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
+                sess.logcat = lc
+                self._loop.call_soon_threadsafe(self._emit_raw, sess, {
+                    "kind": "runner.progress", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                    "data": {"step": "logcat", "state": "recording" if lc is not None else "unavailable"}})
+                if sess.stopping:
+                    raise _Stopped()
             handle = await self._step(
                 sess, self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
@@ -213,6 +224,14 @@ class SessionManager:
         self._loop.call_soon_threadsafe(self._emit_raw, sess, {
             "kind": "runner.traffic", "source": "runner", "probe_id": None, "stack": [], "thread": None,
             "data": {"state": "capturing", "system_ca": system_ca, "notes": notes}})
+
+    def _stop_logcat(self, sess: _Session) -> None:
+        lc, sess.logcat = sess.logcat, None
+        if lc is not None:
+            try:
+                lc.stop()
+            except Exception as exc:
+                log.warning("stopping logcat for %s raised: %s", sess.session_id, exc)
 
     def _teardown_traffic(self, sess: _Session) -> None:
         """Always runs when a session ends, whatever the reason."""
@@ -301,6 +320,7 @@ class SessionManager:
             t = threading.Thread(target=self._stop_handle, args=(handle, sid), daemon=True)
             t.start()
         deadline = time.monotonic() + STOP_TIMEOUT_S
+        self._stop_logcat(sess)
         self._teardown_traffic(sess)
         if t is not None:
             t.join(max(0.0, deadline - time.monotonic()))
@@ -385,6 +405,7 @@ class SessionManager:
                 return
             sess.ended = True
         sess.handle = None
+        self._stop_logcat(sess)
         self._teardown_traffic(sess)
         sess.error = error
         if sess.workdir is not None:

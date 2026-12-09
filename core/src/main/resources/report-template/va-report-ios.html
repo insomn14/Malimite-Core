@@ -537,7 +537,9 @@ const setLang = l => {
 btns.forEach(b=>b.addEventListener("click",()=>setLang(b.dataset.lang)));
 let saved = null; try{ saved = localStorage.getItem("malimite-lang"); }catch(e){}
 const qp = new URLSearchParams(location.search).get("lang");
-setLang(qp || saved || "both");
+const ro = (D.report_options || {}).default_lang;
+const roLang = ro && ["id","en","both"].includes(ro) ? ro : null;
+setLang(qp || (roLang && roLang !== "both" ? roLang : saved) || roLang || "both");
 })();
 </script>
 </body>

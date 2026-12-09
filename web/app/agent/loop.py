@@ -227,6 +227,8 @@ async def _loop(
             except LlmError as e:
                 if spare and not text.strip() and not tool_uses:
                     cfg = spare.pop(0)
+                    with anyio.CancelScope(shield=True):
+                        await store.mark_fallback(chat_db, sid, cfg.provider, cfg.model)
                     yield {"type": "fallback", "provider": cfg.provider, "model": cfg.model,
                            "message": str(e)}
                     continue   # same turn, next provider in the agent's chain

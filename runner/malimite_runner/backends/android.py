@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-from .. import frida_pool, frida_worker, traffic
+from .. import frida_pool, frida_worker, logcat, traffic
 from .base import Backend, ProbeSpec, RunHandle
 
 log = logging.getLogger("malimite_runner")
@@ -644,6 +644,20 @@ class AndroidBackend(Backend):
         except Exception:
             self._guard_off(serial)
             raise
+
+    def open_logcat(self, serial: str, package: str,
+                    emit: Callable[[dict[str, Any]], None]) -> logcat.LogcatProcess:
+        """Stream `adb logcat -v threadtime`, scoped to the app UID on Android 10+ (API 29+)."""
+        cmd = [self._adb, "-s", serial, "logcat", "-T", "1", "-v", "threadtime"]
+        try:
+            sdk = int((self._props.get(serial) or {}).get("ro.build.version.sdk") or 0)
+        except ValueError:
+            sdk = 0
+        if sdk >= 29:
+            uid = self.app_uid(serial, package)
+            if uid is not None:
+                cmd.append(f"--uid={uid}")
+        return logcat.LogcatProcess(cmd, emit)
 
     # ── frida-server port guard (iptables) ─────────────────────────────────────
 

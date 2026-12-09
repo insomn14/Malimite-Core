@@ -252,7 +252,7 @@ const L = {
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
   dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"], aiAgents:["Agen AI yang bekerja pada sesi ini","AI agents used in this session"], aiAgentsNote:["Setiap agen berjalan di vendor LLM yang tercatat di bawah; argumen tool hanya disimpan sebagai hash. Token adalah angka yang dilaporkan vendor, bukan estimasi.","Each agent ran on the LLM vendor recorded below; tool arguments are stored only as hashes. Token counts are what the vendor reported, not an estimate."], agentL:["Agen","Agent"], vendorL:["Vendor / model","Vendor / model"], actionsL:["Aksi (izin/tanya/tolak)","Actions (allow/ask/deny)"], tokensL:["Token masuk/keluar","Tokens in/out"], evMarked:["Bukti dari lalu lintas yang ditandai peninjau","Evidence marked by a reviewer from captured traffic"],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"], aiAgents:["Agen AI yang bekerja pada sesi ini","AI agents used in this session"], aiAgentsNote:["Setiap agen berjalan di vendor LLM yang tercatat di bawah; argumen tool hanya disimpan sebagai hash. Token adalah angka yang dilaporkan vendor, bukan estimasi.","Each agent ran on the LLM vendor recorded below; tool arguments are stored only as hashes. Token counts are what the vendor reported, not an estimate."], agentL:["Agen","Agent"], vendorL:["Vendor / model","Vendor / model"], fbL:["Fallback","Fallback"], fbUsed:["Dipakai","Used"], fbNone:["Tidak dipakai","Not used"], actionsL:["Aksi (izin/tanya/tolak)","Actions (allow/ask/deny)"], tokensL:["Token masuk/keluar","Tokens in/out"], blockedL:["Diblok","Blocked"], egressTitle:["Egress data: vendor yang menerima konteks","Data egress: vendors that received context"], egressNote:["Konteks yang dikirim: keluaran tool yang sudah disamarkan. Argumen disimpan sebagai hash.","Context sent: redacted tool output only. Arguments are stored only as hashes."], policyL:["Kebijakan data","Data policy"], reviewerCrossOk:["Independent Reviewer memakai provider/model yang berbeda dari Orchestrator (cross-check).","The Independent Reviewer used a different provider/model than the Orchestrator (cross-check)."], reviewerCrossSame:["Catatan: Independent Reviewer memakai provider/model yang sama dengan Orchestrator.","Note: The Independent Reviewer used the same provider/model as the Orchestrator."], actionLogTitle:["Log aksi agen","Agent action log"], actionLogTime:["Waktu","Time"], actionLogDecision:["Keputusan","Decision"], actionLogApprover:["Penyetuju","Approver"], draftsTitle:["Draft probe belum direview","Unreviewed probe drafts"], draftsNote:["Draft berikut belum disetujui oleh peninjau manusia dan tidak dijalankan.","These drafts have not been approved by a human reviewer and were not executed."], transcriptTitle:["Transkrip chat AI","AI chat transcript"], evMarked:["Bukti dari lalu lintas yang ditandai peninjau","Evidence marked by a reviewer from captured traffic"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -472,7 +472,27 @@ const details = `
 </section>`;
 
 const DY = D.dynamic || null;
-const dynamicSec = DY ? `
+const RO = D.report_options || (DY && DY.report_options) || {};
+const agentEgress = agents => {
+  if ((DY && DY.egress) && DY.egress.length) return DY.egress;
+  const g = new Map();
+  for (const a of agents || []) {
+    const prov = a.provider || "—", model = a.model || "—", k = prov + "\0" + model;
+    if (!g.has(k)) g.set(k, {provider: prov, model, agents: [], local_only: false});
+    const row = g.get(k), nm = a.name || a.agent_id || "AI Assistant";
+    if (!row.agents.includes(nm)) row.agents.push(nm);
+    if (a.data_policy === "local_only") row.local_only = true;
+  }
+  return [...g.values()];
+};
+const reviewerCrossNote = agents => {
+  const orch = (agents || []).find(a => a.agent_id === "orchestrator" || a.name === "Orchestrator");
+  const rev = (agents || []).find(a => a.agent_id === "independent-reviewer" || a.name === "Independent Reviewer");
+  if (!orch || !rev) return "";
+  const diff = (orch.provider || "") !== (rev.provider || "") || (orch.model || "") !== (rev.model || "");
+  return `<div class="note">${diff ? t("reviewerCrossOk") : t("reviewerCrossSame")}</div>`;
+};
+const dynamicSec = (DY && RO.include_dynamic !== false) ? `
 <section class="page flow">
   ${H("dynamic")}
   <p class="small muted">${t("dynNote")}</p>
@@ -490,10 +510,26 @@ const dynamicSec = DY ? `
   ${(DY.network||[]).length ? `<h3>${t("netObs")}</h3><div class="tw"><table><thead><tr><th>${t("level")}</th><th>${t("title")}</th><th>${t("detail")}</th></tr></thead><tbody>
   ${DY.network.map(c=>`<tr><td>${sev(c.severity)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.summary)}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
-  ${(DY.agents||[]).length ? `<h3>${t("aiAgents")}</h3><p class="small muted">${t("aiAgentsNote")}</p>
-  <div class="tw"><table><thead><tr><th>${t("agentL")}</th><th>${t("vendorL")}</th><th class="c">${t("actionsL")}</th><th class="c">${t("tokensL")}</th></tr></thead><tbody>
-  ${DY.agents.map(a=>`<tr><td>${esc(a.name||a.agent_id||"—")}${a.role_hash?`<div class="mono small muted">role ${esc(a.role_hash)}</div>`:""}</td><td class="small">${esc(a.provider||"—")}${a.model?` / <span class="mono">${esc(a.model)}</span>`:""}</td><td class="c small">${esc(a.allowed||0)} / ${esc(a.asked||0)} / ${esc(a.denied||0)}</td><td class="c small">${a.tokens_in||a.tokens_out?`${esc(a.tokens_in||0)} / ${esc(a.tokens_out||0)}`:"—"}</td></tr>`).join("")}
+  ${(RO.include_agent_appendix !== false && (DY.agents||[]).length) ? `<h3>${t("aiAgents")}</h3><p class="small muted">${t("aiAgentsNote")}</p>
+  <div class="tw"><table><thead><tr><th>${t("agentL")}</th><th>${t("vendorL")}</th><th>${t("fbL")}</th><th class="c">${t("actionsL")}</th><th class="c">${t("tokensL")}</th><th class="c">${t("blockedL")}</th></tr></thead><tbody>
+  ${DY.agents.map(a=>`<tr><td>${esc(a.name||a.agent_id||"—")}${a.role_hash?`<div class="mono small muted">role ${esc(a.role_hash)}</div>`:""}</td><td class="small">${esc(a.provider||"—")}${a.model?` / <span class="mono">${esc(a.model)}</span>`:""}</td><td class="small">${a.fallback_used?`${t("fbUsed")} (${esc(a.fallback_used)})`:t("fbNone")}</td><td class="c small">${esc(a.allowed||0)} / ${esc(a.asked||0)} / ${esc(a.denied||0)}</td><td class="c small">${a.tokens_in||a.tokens_out?`${esc(a.tokens_in||0)} / ${esc(a.tokens_out||0)}`:"—"}</td><td class="c small">${esc(a.denied||0)}</td></tr>`).join("")}
+  </tbody></table></div>
+  ${reviewerCrossNote(DY.agents)}
+  <h3>${t("egressTitle")}</h3><p class="small muted">${t("egressNote")}</p>
+  <div class="tw"><table><thead><tr><th>Vendor</th><th>Model</th><th>${t("agentL")}</th><th>${t("policyL")}</th></tr></thead><tbody>
+  ${agentEgress(DY.agents).map(e=>`<tr><td class="small">${esc(e.provider||"—")}</td><td class="mono small">${esc(e.model||"—")}</td><td class="small">${esc((e.agents||[]).join(", "))}</td><td class="small">${e.local_only?"local_only":"redacted_only"}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
+  ${(RO.include_action_log && (DY.agent_actions||[]).length) ? `<h3>${t("actionLogTitle")}</h3>
+  <div class="tw"><table><thead><tr><th>${t("actionLogTime")}</th><th>${t("agentL")}</th><th>Tool</th><th>Tier</th><th>${t("actionLogDecision")}</th><th>${t("actionLogApprover")}</th></tr></thead><tbody>
+  ${DY.agent_actions.map(a=>`<tr><td class="mono small">${esc(a.ts_ms?new Date(a.ts_ms).toISOString().slice(11,19)+"Z":"—")}</td><td class="small">${esc(a.agent_id||"—")}</td><td class="mono small">${esc(a.tool)}</td><td class="small">${esc(a.tier)}</td><td class="small">${esc(a.decision)}${a.reason?` <span class="muted">(${esc(a.reason)})</span>`:""}</td><td class="small">${esc(a.approver||"—")}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(RO.include_unreviewed_drafts && (DY.unreviewed_drafts||[]).length) ? `<h3>${t("draftsTitle")}</h3><p class="small muted">${t("draftsNote")}</p>
+  <div class="tw"><table><thead><tr><th>Probe</th><th>${t("title")}</th><th>Intrusiveness</th><th>SHA-256</th></tr></thead><tbody>
+  ${DY.unreviewed_drafts.map(d=>`<tr><td class="mono small">${esc(d.probe_id)}</td><td class="small">${esc(d.title)}${d.rationale?`<div class="muted">${esc(d.rationale)}</div>`:""}</td><td class="small">${esc(d.intrusiveness)}</td><td class="mono small">${esc(String(d.sha256||"").slice(0,16))}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(RO.include_chat_transcript && (DY.chat_transcript||[]).length) ? `<h3>${t("transcriptTitle")}</h3>
+  ${DY.chat_transcript.map(s=>`<div class="f-sec"><div class="h">${esc(s.title||s.session_id)} <span class="muted small">(${esc(s.agent_id||"orchestrator")} · ${esc(s.provider||"—")})</span></div>
+  ${(s.messages||[]).map(m=>`<p class="small"><b>${esc(m.role)}:</b> ${esc(m.text)}</p>`).join("")}</div>`).join("")}` : ""}
   <p class="small muted">${esc(DY.disclaimer||"")}</p>
 </section>` : "";
 
@@ -616,7 +652,8 @@ const setLang = l => {
 btns.forEach(b=>b.addEventListener("click",()=>setLang(b.dataset.lang)));
 let saved = null; try{ saved = localStorage.getItem("malimite-lang"); }catch(e){}
 const qp = new URLSearchParams(location.search).get("lang");
-setLang(qp || saved || "both");
+const roLang = RO.default_lang && ["id","en","both"].includes(RO.default_lang) ? RO.default_lang : null;
+setLang(qp || (roLang && roLang !== "both" ? roLang : saved) || roLang || "both");
 })();
 </script>
 </body>

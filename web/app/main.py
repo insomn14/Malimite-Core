@@ -28,7 +28,7 @@ from .agent.llm import (PROVIDERS as LLM_PROVIDERS, VISION_CAPABLE_PROVIDERS, Ll
 from .agent import subagents as agent_subagents, tools as agent_tools
 from .agent.tools import Ctx, valid_class_name
 from .config import settings
-from .dynamic import agent_hub, routes as dynamic_routes, sessions as dynamic_sessions
+from .dynamic import agent_hub, report_opts, routes as dynamic_routes, sessions as dynamic_sessions
 from .models import ScanDetail, ScanMeta
 
 _ACCEPTED_EXTENSIONS = (".ipa", ".apk", ".xapk")   # .xapk = split-APK bundle, merged into one APK by the CLI
@@ -1323,6 +1323,36 @@ async def get_report(request: Request, scan_id: str):
     if not p.exists():
         raise HTTPException(status_code=404, detail="HTML report not generated yet")
     return HTMLResponse(p.read_text())
+
+
+@app.get("/api/v1/scans/{scan_id}/report-options")
+async def get_report_options(request: Request, scan_id: str):
+    _check_auth(request)
+    detail = scanner.get_scan_detail(scan_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan_dir = settings.scan_dir / scan_id
+    return {
+        "options": report_opts.load_options(scan_dir),
+        "has_dynamic_summary": (scan_dir / "dynamic_summary.json").is_file(),
+    }
+
+
+@app.put("/api/v1/scans/{scan_id}/report-options")
+async def set_report_options(request: Request, scan_id: str, body: report_opts.ReportOptionsIn):
+    _check_auth(request)
+    detail = scanner.get_scan_detail(scan_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    scan_dir = settings.scan_dir / scan_id
+    opts = report_opts.save_options(scan_dir, body.model_dump())
+    await report_opts.stamp_summary(scan_dir)
+    regenerated = await scanner.regenerate_report(scan_id)
+    return {
+        "options": opts,
+        "report_regenerated": regenerated,
+        "report_warning": scanner.report_warning(scan_id) if regenerated else None,
+    }
 
 
 # Must match HtmlReporter.TEMPLATE_VERSION — bump both when the HTML layout changes (kept in scanner.py).

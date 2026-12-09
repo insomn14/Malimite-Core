@@ -56,7 +56,7 @@ added without breaking v1.
 | `ipc` | `ipc.intent.recv`, `ipc.urlscheme.open` |
 | `detect` | `detect.root`, `detect.jailbreak`, `detect.frida`, `detect.debug`, `detect.emulator` |
 | `clipboard` | `clipboard.write` |
-| `log` | `log.leak` |
+| `log` | `log.line`, `log.leak` |
 | `biometric` | `biometric.prompt` |
 | `runtime` | `runtime.error` |
 | `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts), `runner.launch` (`data`: `state` = `attaching` or `spawning` (sent in attach mode: Android 15+ or `MALIMITE_FRIDA_SPAWN=never`, or when the port guard is weaker than `token+iptables`; with `spawn`, `frida_guard`, `frida_guard_reason`, `notes`) or `waiting` (open the app now; `timeout_s`, `reason`, `notes`) or `attached` (attach mode: the probes are loaded and the app is observed from now on; `package`, `pid`, `notes`)) |
@@ -241,8 +241,8 @@ API key when the server has one, like every other `/api/v1` route.
 
 ## 7. Traffic capture (D2)
 
-Opt-in per session: `options: {capture_traffic, system_ca, traffic_mode, reinstall}` (`reinstall`: strict bool, see the start command) on `POST /scans/{id}/dynamic/sessions`.
-The start command then carries `"traffic": {"enabled": true, "system_ca": false}`, plus `"mode": "proxy" | "tunnel"`
+Opt-in per session: `options: {capture_traffic, capture_logcat, system_ca, traffic_mode, reinstall}` (`reinstall`: strict bool, see the start command) on `POST /scans/{id}/dynamic/sessions`.
+The start command then carries `"traffic": {"enabled": true, "system_ca": false}`, `"logcat": {"enabled": true}`, plus `"mode": "proxy" | "tunnel"`
 when the session chose one (only with capture on). Without `mode` the runner uses `MALIMITE_TRAFFIC_MODE`. `system_ca` is only sent when capture
 is on.
 

@@ -367,7 +367,7 @@ def delete_scan(scan_id: str) -> bool:
 
 
 # Must match HtmlReporter.TEMPLATE_VERSION. Bump both when the HTML layout changes.
-HTML_REPORT_TEMPLATE_VERSION = "16"
+HTML_REPORT_TEMPLATE_VERSION = "17"
 _TEMPLATE_META = re.compile(r'<meta name="malimite-report-template" content="(\d+)">')
 
 

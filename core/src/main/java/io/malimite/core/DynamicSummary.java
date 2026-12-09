@@ -105,7 +105,8 @@ final class DynamicSummary {
     JSONObject reportBlock() {
         JSONObject out = new JSONObject();
         for (String key : new String[]{"session", "verdict_counts", "verdicts", "network", "agents",
-                                       "disclaimer"}) {
+                                       "egress", "agent_actions", "unreviewed_drafts", "chat_transcript",
+                                       "report_options", "disclaimer"}) {
             if (json.has(key)) out.put(key, json.get(key));
         }
         return out;

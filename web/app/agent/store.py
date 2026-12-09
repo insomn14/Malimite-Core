@@ -27,7 +27,8 @@ CREATE INDEX IF NOT EXISTS ix_agent_runs_parent ON AgentRuns(parent_session_id);
 CREATE TABLE IF NOT EXISTS AgentUsage(
     session_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
     tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
-    rounds INTEGER NOT NULL DEFAULT 0, updated REAL,
+    rounds INTEGER NOT NULL DEFAULT 0, fallback_used INTEGER NOT NULL DEFAULT 0,
+    updated REAL,
     PRIMARY KEY(session_id, provider, model));
 CREATE TABLE IF NOT EXISTS ChatMessages(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,6 +59,10 @@ async def _conn(path: str):
         for col in ("agent_id", "parent_id"):
             if col not in have:
                 await db.execute(f"ALTER TABLE ChatSessions ADD COLUMN {col} TEXT")
+        async with db.execute("PRAGMA table_info(AgentUsage)") as c:
+            uhave = {row[1] for row in await c.fetchall()}
+        if "fallback_used" not in uhave:
+            await db.execute("ALTER TABLE AgentUsage ADD COLUMN fallback_used INTEGER NOT NULL DEFAULT 0")
         yield db
 
 
@@ -268,16 +273,29 @@ async def add_usage(path: str, sid: str, provider: str, model: str, tokens_in: i
         await db.commit()
 
 
-async def usage(path: str, sid: str) -> dict:
-    """{tokens_in, tokens_out, rounds, by: [{provider, model, tokens_in, tokens_out, rounds}]} for
-    one chat session. Empty counts mean the providers used never reported any."""
+async def mark_fallback(path: str, sid: str, provider: str, model: str) -> None:
+    """Record that a round switched to this fallback provider/model, even when it reports no tokens."""
     async with _conn(path) as db:
-        async with db.execute("SELECT provider,model,tokens_in,tokens_out,rounds FROM AgentUsage "
+        await db.execute(
+            "INSERT INTO AgentUsage(session_id,provider,model,tokens_in,tokens_out,rounds,fallback_used,updated) "
+            "VALUES (?,?,?,0,0,0,1,?) ON CONFLICT(session_id,provider,model) DO UPDATE SET "
+            "fallback_used=fallback_used+1, updated=excluded.updated",
+            (sid, provider or "", model or "", time.time()))
+        await db.commit()
+
+
+async def usage(path: str, sid: str) -> dict:
+    """{tokens_in, tokens_out, rounds, fallback_used, by: [{provider, model, tokens_in, tokens_out, rounds}]}
+    for one chat session. Empty counts mean the providers used never reported any."""
+    async with _conn(path) as db:
+        async with db.execute("SELECT provider,model,tokens_in,tokens_out,rounds,fallback_used FROM AgentUsage "
                               "WHERE session_id=? ORDER BY tokens_in DESC", (sid,)) as c:
             rows = await c.fetchall()
-    by = [{"provider": p, "model": m, "tokens_in": i, "tokens_out": o, "rounds": r} for p, m, i, o, r in rows]
+    by = [{"provider": p, "model": m, "tokens_in": i, "tokens_out": o, "rounds": r}
+          for p, m, i, o, r, _ in rows]
     return {"tokens_in": sum(b["tokens_in"] for b in by), "tokens_out": sum(b["tokens_out"] for b in by),
-            "rounds": sum(b["rounds"] for b in by), "by": by}
+            "rounds": sum(b["rounds"] for b in by), "fallback_used": sum(f for _, _, _, _, _, f in rows),
+            "by": by}
 
 
 async def usage_many(path: str, sids: list[str]) -> dict[str, dict]:

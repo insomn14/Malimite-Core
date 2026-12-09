@@ -95,7 +95,7 @@ class DynamicResultsTests(unittest.TestCase):
         self.assertEqual((tiles["CONFIRMED"], tiles["INCONCLUSIVE"]), (0, 2))
 
     def test_the_console_has_planned_items_and_no_toggles(self):
-        self.assertRegex(self.dom, r'<button type="button" class="dyn-tab" disabled="" [^>]*>Logs<span class="dyn-planned">Planned')
+        self.assertRegex(self.dom, r'<button type="button" role="tab" class="dyn-tab" id="dyn-view-logs"[^>]*>Logs <span class="tab-n" id="dyn-n-logs">0</span></button>')
         self.assertRegex(self.dom, r'disabled="" title="An AI agent[^"]*">.*?AI agent<span class="dyn-planned">Planned', )
         probes = re.search(r'<div class="dynlc-body" id="dyn-side-probes">.*?</div></aside>', self.dom, re.S).group(0)
         self.assertNotIn('type="checkbox"', probes)

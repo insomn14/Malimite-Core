@@ -13,7 +13,7 @@ import aiosqlite
 from .. import scanner
 from ..config import settings
 from ..agent import agents as agent_defs, store as chat_store
-from . import correlate, dyn_findings, evidence, flows, occurrences, overrides, policy, probes, sessions
+from . import correlate, dyn_findings, evidence, flows, occurrences, overrides, policy, probes, report_opts, sessions
 from .store import ensure_dynamic_store
 
 
@@ -39,17 +39,18 @@ async def _agent_appendix(scan_dir) -> list[dict[str, Any]]:
     chat_db = chat_store.path_for(scan_dir)
     out = []
     for r in rows:
-        used = {"tokens_in": 0, "tokens_out": 0, "rounds": 0}
+        used = {"tokens_in": 0, "tokens_out": 0, "rounds": 0, "fallback_used": 0}
         for sid in r.pop("sessions", []):
             try:
                 u = await chat_store.usage(chat_db, sid)
             except Exception:   # a chat database that is gone must not fail a finalize
                 continue
             for k in used:
-                used[k] += u[k]
+                used[k] += u.get(k, 0)
         definition = agent_defs.get(r["agent_id"]) if r["agent_id"] else None
         out.append({**r, "name": (definition or {}).get("name") or r["agent_id"] or "AI Assistant",
-                    "role_hash": agent_defs.role_hash(definition) if definition else None, **used})
+                    "role_hash": agent_defs.role_hash(definition) if definition else None,
+                    "data_policy": (definition or {}).get("data_policy") or "redacted_only", **used})
     return out
 
 
@@ -182,6 +183,7 @@ async def _finalize_locked(scan_id: str, session_id: str) -> dict[str, Any]:
         await overrides.reapply(scan_dir, detail.db_path)
         # write_summary wrote a fresh summary without the reviewer's evidence; fold it back in before the report.
         await evidence.stamp_summary(scan_dir)
+        await report_opts.stamp_summary(scan_dir)
     report_ok = await scanner.regenerate_report(scan_id)
     return {"session_id": session_id, "verdict_counts": counts, "verdicts": verdicts,
             "findings_updated": updated, "network_findings": net, "verdict_findings": own, "network_candidates": len(candidates),

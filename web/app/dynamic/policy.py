@@ -233,6 +233,18 @@ async def agents_seen(scan_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def effective_session_mode(row: dict[str, Any] | tuple[Any, ...]) -> str:
+    """Derive a session's active agent mode, dropping Bypass to Plan unless the session is live on a lab device."""
+    if isinstance(row, dict):
+        raw, state, dev_id, dev_lbl = row.get("agent_mode"), row.get("state"), row.get("device_id"), row.get("device_label")
+    else:
+        raw, state, dev_id, dev_lbl = row[1], row[2], row[3], row[4]
+    mode = normalize_mode(raw)
+    if mode == "bypass" and not (state in _BYPASS_LIVE and is_lab_device(dev_id, dev_lbl)):
+        return "plan"
+    return mode
+
+
 async def session_mode(scan_dir: Path) -> tuple[str, str | None]:
     """The agent mode in force for this scan: the newest session's, else the default. Returns
     (mode, session_id) so the audit row can name the session the mode came from.
@@ -251,10 +263,7 @@ async def session_mode(scan_dir: Path) -> tuple[str, str | None]:
             row = await cur.fetchone()
     if row is None:
         return DEFAULT_MODE, None
-    mode = normalize_mode(row[1])
-    if mode == "bypass" and not (row[2] in _BYPASS_LIVE and is_lab_device(row[3], row[4])):
-        return "plan", row[0]
-    return mode, row[0]
+    return effective_session_mode(row), row[0]
 
 
 async def set_mode(scan_dir: Path, session_id: str, mode: str, *, acknowledged: bool = False) -> bool:

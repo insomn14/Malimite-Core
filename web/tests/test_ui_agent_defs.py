@@ -11,13 +11,13 @@ AGENTS = {
     "agents": [
         {"id": "orchestrator", "name": "Orchestrator", "description": "The default assistant",
          "provider": "", "model": "", "fallback": [], "permission_cap": "accept",
-         "tools_allowlist": [], "data_policy": "redacted_only", "role_prompt": "", "builtin": True},
+         "tools_allowlist": [], "data_policy": "redacted_only", "role_prompt": "", "role_hash": "e3b0c44298fc1c14", "builtin": True},
         {"id": "traffic", "name": "Traffic Analyst", "description": "Reads flows only",
          "provider": "ollama", "model": "llama3.1",
          "fallback": [{"provider": "claude", "model": "claude-sonnet-5"}], "permission_cap": "plan",
          "tools_allowlist": ["dynamic_get_events", "dynamic_list_sessions"],
-         "data_policy": "local_only", "role_prompt": "Focus on traffic.", "can_spawn": True,
-         "builtin": False},
+         "data_policy": "local_only", "role_prompt": "Focus on traffic.", "role_hash": "1234567890abcdef",
+         "can_spawn": True, "builtin": False},
     ],
     "caps": ["plan", "ask", "accept"],
     "data_policies": ["redacted_only", "local_only"],
@@ -59,7 +59,8 @@ class AgentSectionTests(unittest.TestCase):
     def test_the_table_names_each_agent_its_vendor_cap_and_scope(self):
         html = self._run("renderAgentsSection()")
         for text in ("Orchestrator", "built-in", "Traffic Analyst", "ollama", "llama3.1",
-                     "fallback: claude", "plan", "2 tools", "local only", "all tools"):
+                     "fallback: claude", "plan", "2 tools", "local only", "all tools",
+                     "role 1234567890abcdef"):
             self.assertIn(text, html)
 
     def test_a_builtin_can_be_copied_but_not_edited_or_deleted(self):
