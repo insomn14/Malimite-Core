@@ -118,6 +118,8 @@ class SessionManager:
             self._set_paused(sid, False)
         elif op == "reattach":
             await self._reattach(sid)
+        elif op == "reload_probes":
+            await self._reload_probes(sid, cmd)
         elif op == "ui_rpc":
             req_id = str(cmd.get("request_id") or "")
             try:
@@ -142,6 +144,23 @@ class SessionManager:
             return self._backend.ui_act(sess.serial, str(params.get("action") or ""), params, pkg)
         raise ValueError(f"unknown ui_rpc method {method!r}")
 
+    @staticmethod
+    def _parse_probes(cmd: dict[str, Any]) -> list[ProbeSpec]:
+        probes = [ProbeSpec(id=p["id"], version=p["version"], sha256=p["sha256"], lib=p["lib"], body=p["body"],
+                            params=dict(p.get("params") or {}),
+                            intrusiveness=str(p.get("intrusiveness") or "passive"))
+                  for p in cmd.get("probes") or []]
+        if not probes:
+            raise RuntimeError("the command carried no probes")
+        bypass_confirmed = bool(cmd.get("bypass_confirmed"))
+        for spec in probes:
+            if not spec.verified():
+                raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
+            if spec.intrusiveness == "bypass" and not bypass_confirmed:
+                raise RuntimeError(f"probe {spec.pinned_id} is a bypass probe; refusing to load it without "
+                                   "the human confirmation (bypass_confirmed)")
+        return probes
+
     async def _start(self, sid: str, cmd: dict[str, Any]) -> None:
         if sid in self._sessions and self._sessions[sid].state not in FINAL:
             return  # a duplicate start for a live session is ignored
@@ -150,19 +169,7 @@ class SessionManager:
         self._state(sess, "preparing")
         handle = None
         try:
-            probes = [ProbeSpec(id=p["id"], version=p["version"], sha256=p["sha256"], lib=p["lib"], body=p["body"],
-                                params=dict(p.get("params") or {}),
-                                intrusiveness=str(p.get("intrusiveness") or "passive"))
-                      for p in cmd.get("probes") or []]
-            if not probes:
-                raise RuntimeError("the start command carried no probes")
-            bypass_confirmed = bool(cmd.get("bypass_confirmed"))
-            for spec in probes:
-                if not spec.verified():
-                    raise RuntimeError(f"probe {spec.pinned_id} does not match its pinned hash; refusing to load it")
-                if spec.intrusiveness == "bypass" and not bypass_confirmed:
-                    raise RuntimeError(f"probe {spec.pinned_id} is a bypass probe; refusing to load it without "
-                                       "the human confirmation (bypass_confirmed)")
+            probes = self._parse_probes(cmd)
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
             sess.serial, sess.package, sess.probes = serial, package, probes
@@ -509,27 +516,33 @@ class SessionManager:
                     self._state(sess, "running")
                 return
 
-    async def _reattach(self, sid: str) -> None:
-        sess = self._sessions.get(sid)
-        if sess is None or sess.state in FINAL or sess.stopping or sess.reattaching or not sess.probes:
-            return
+    async def _swap_run_handle(self, sess: _Session, probes: list[ProbeSpec], attach_note: str) -> None:
+        sid = sess.session_id
         with self._lock:
             sess.reattaching = True
             old_handle, sess.handle = sess.handle, None
             sess.paused = False
-        if old_handle is not None and hasattr(old_handle, "kill"):
+            sess.probes = probes
+        if old_handle is not None:
+            def _close_old() -> None:
+                if hasattr(old_handle, "send"):
+                    try:
+                        old_handle.send({"op": "stop"})
+                    except Exception:
+                        pass
+                if hasattr(old_handle, "kill"):
+                    old_handle.kill()
             try:
-                await asyncio.to_thread(old_handle.kill)
+                await asyncio.to_thread(_close_old)
             except Exception as exc:
-                log.warning("killing prior run of %s before reattach raised: %s", sid, exc)
+                log.warning("closing prior run of %s raised: %s", sid, exc)
         self._emit_raw(sess, {
             "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
-            "data": {"state": "attaching", "package": sess.package,
-                     "notes": [f"Reattaching probes to {sess.package}. Open or restart the app on the phone now."]}})
+            "data": {"state": "attaching", "package": sess.package, "notes": [attach_note]}})
         handle = None
         try:
             handle = await self._step(
-                sess, self._backend.open_run, sess.serial, sess.package, sess.probes,
+                sess, self._backend.open_run, sess.serial, sess.package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
                 lambda reason: self._loop.call_soon_threadsafe(self._on_run_end, sid, reason),
                 cancel=sess.cancel)
@@ -538,18 +551,43 @@ class SessionManager:
                 sess.reattaching = False
             if not sess.stopping:
                 err = str(exc) or exc.__class__.__name__
-                log.warning("reattach of %s failed: %s", sid, err)
+                log.warning("probe attach/reload of %s failed: %s", sid, err)
                 self._state(sess, "paused")
                 self._emit_raw(sess, {
                     "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
                     "data": {"state": "detached", "package": sess.package, "reason": err,
-                             "notes": [f"Could not reattach to {sess.package}: {err}. Open the app and click Reattach again, or Stop & detach."]}})
+                             "notes": [f"Could not attach to {sess.package}: {err}. Open the app and click Reattach again, or Stop & detach."]}})
                 return
         if not sess.stopping:
             self._finish_attach_handle(sess, handle, is_reattach=True)
             return
         await asyncio.to_thread(self._finish_stop, sess, handle, *(
             ("done", None) if handle is not None else ("aborted", STOPPED_WHILE_PREPARING)))
+
+    async def _reattach(self, sid: str) -> None:
+        sess = self._sessions.get(sid)
+        if sess is None or sess.state in FINAL or sess.stopping or sess.reattaching or not sess.probes:
+            return
+        await self._swap_run_handle(
+            sess, sess.probes,
+            f"Reattaching probes to {sess.package}. Open or restart the app on the phone now.")
+
+    async def _reload_probes(self, sid: str, cmd: dict[str, Any]) -> None:
+        sess = self._sessions.get(sid)
+        if sess is None or sess.state in FINAL or sess.stopping or sess.reattaching:
+            return
+        try:
+            new_probes = self._parse_probes(cmd)
+        except Exception as exc:
+            err = str(exc) or exc.__class__.__name__
+            log.warning("refusing reload_probes for %s: %s", sid, err)
+            self._emit_raw(sess, {
+                "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                "data": {"state": "reload_refused", "package": sess.package, "reason": err, "notes": [err]}})
+            return
+        await self._swap_run_handle(
+            sess, new_probes,
+            f"Reloading {len(new_probes)} Frida probe(s) on {sess.package}.")
 
     def _on_run_end(self, sid: str, reason: str | None) -> None:
         sess = self._sessions.get(sid)

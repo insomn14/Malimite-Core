@@ -104,6 +104,27 @@ class LoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hist[-1]["role"], "assistant")   # visible and persisted, not silently dropped
         self.assertIn("tidak mengirim balasan", hist[-1]["content"][0]["text"])
 
+    async def test_empty_truncated_round_does_not_carry_fallback_into_continuation(self):
+        # Regression: when a reasoning model exhausts max_tokens on thinking and returns 0 visible
+        # text + finish_reason="length", the empty-stream fallback must NOT be treated as cut-off
+        # model text and re-fed into a `continue` round (which left the UI in "Writing answer"
+        # while displaying the error and persisted the fallback alongside later tool_use calls).
+        with patch.object(loop.settings, "chat_max_turns", 5), \
+             patch.object(loop.settings, "chat_max_continuations", 5):
+            evs = await self._run(scripted(
+                [{"type": "stop", "reason": "length"}],
+                [TOOL],
+                [{"type": "text", "text": "should never run"}]), None)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([e["type"] for e in evs], ["token", "done"])
+        self.assertIn("tidak mengirim balasan", evs[0]["text"])
+        self.assertIn("thinking", evs[0]["text"])
+        hist = await store.history(self.db, self.sid)
+        self.assertEqual(len(hist), 2)
+        self.assertEqual(hist[-1]["role"], "assistant")
+        self.assertEqual(len(hist[-1]["content"]), 1)
+        self.assertEqual(hist[-1]["content"][0]["type"], "text")
+
     async def test_conversation_continues_after_a_wrapped_up_message(self):
         async def run(ctx, name, args):
             return True, "x"

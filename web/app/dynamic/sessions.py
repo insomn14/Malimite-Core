@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from .. import scanner
 from ..config import settings
 from . import flows, policy, probes, runners
-from .models import EventEnvelope, SessionCreate
+from .models import EventEnvelope, ProbeRequest, SessionCreate, SessionProbesUpdate
 from .store import dynamic_db_path, ensure_dynamic_store
 
 log = logging.getLogger("malimite")
@@ -344,6 +344,41 @@ def issue_apk_token(scan_dir: Path, apk_path: Path | None = None) -> str:
     return token
 
 
+def _resolve_probe_specs(body_probes: list[ProbeRequest], confirm_bypass: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    catalog = probes.load_catalog()
+    seen: set[str] = set()
+    probe_rows: list[dict[str, Any]] = []
+    for req in body_probes:
+        if req.id in seen:
+            continue
+        seen.add(req.id)
+        defn = catalog.get(req.id)
+        if defn is None:
+            raise InvalidRequest(f"unknown probe: {req.id}")
+        try:
+            params = probes.resolve_params(defn, req.params)
+        except ValueError as exc:
+            raise InvalidRequest(str(exc)) from exc
+        probe_rows.append({"id": defn.manifest.id, "version": defn.manifest.version,
+                           "sha256": defn.sha256, "params": params})
+
+    # Double confirmation for a bypass probe: the consent gate is the first, confirm_bypass the second. The runner
+    # checks it again (defense in depth), so a bypass probe cannot load without a human saying so here.
+    bypass_probes = [r["id"] for r in probe_rows if catalog[r["id"]].manifest.intrusiveness == "bypass"]
+    if bypass_probes and not confirm_bypass:
+        raise InvalidRequest(
+            "This selection includes a bypass probe (" + ", ".join(bypass_probes) + ") that disables a security "
+            "control. Set confirm_bypass=true to proceed; it is recorded in the consent.")
+
+    probe_specs = [
+        {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
+         "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
+         "intrusiveness": defn.manifest.intrusiveness}
+        for row in probe_rows for defn in [catalog[row["id"]]]
+    ]
+    return probe_rows, probe_specs, bypass_probes
+
+
 def resolve_apk_token(token: str) -> Path | None:
     entry = _apk.get(token)
     if entry is None or entry[1] < time.time():
@@ -387,26 +422,7 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
     if blocked:
         raise Conflict(blocked)
 
-    catalog = probes.load_catalog()
-    probe_rows: list[dict[str, Any]] = []
-    for req in body.probes:
-        defn = catalog.get(req.id)
-        if defn is None:
-            raise InvalidRequest(f"unknown probe: {req.id}")
-        try:
-            params = probes.resolve_params(defn, req.params)
-        except ValueError as exc:
-            raise InvalidRequest(str(exc)) from exc
-        probe_rows.append({"id": defn.manifest.id, "version": defn.manifest.version,
-                           "sha256": defn.sha256, "params": params})
-
-    # Double confirmation for a bypass probe: the consent gate is the first, confirm_bypass the second. The runner
-    # checks it again (defense in depth), so a bypass probe cannot load without a human saying so here.
-    bypass_probes = [r["id"] for r in probe_rows if catalog[r["id"]].manifest.intrusiveness == "bypass"]
-    if bypass_probes and not body.confirm_bypass:
-        raise InvalidRequest(
-            "This selection includes a bypass probe (" + ", ".join(bypass_probes) + ") that disables a security "
-            "control. Set confirm_bypass=true to proceed; it is recorded in the consent.")
+    probe_rows, probe_specs, bypass_probes = _resolve_probe_specs(body.probes, body.confirm_bypass)
 
     session_id = uuid.uuid4().hex
     created = int(time.time())
@@ -446,11 +462,7 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
         "bypass_confirmed": bool(bypass_probes),
         "reinstall": body.options.reinstall,
         "skip_if_installed": bool(body.options.skip_if_installed) and not body.options.reinstall,
-        "probes": [
-            {"id": defn.manifest.id, "version": defn.manifest.version, "sha256": defn.sha256,
-             "lib": defn.lib, "body": defn.body, "params": row["params"], "emits": defn.manifest.emits,
-             "intrusiveness": defn.manifest.intrusiveness}
-            for row in probe_rows for defn in [catalog[row["id"]]]],
+        "probes": probe_specs,
     }
     # 'preparing' is written before the command leaves, so the runner's own replies (preparing, running,
     # done) can only arrive after it. A late write from here could otherwise undo them.
@@ -505,6 +517,43 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
     if op == "stop":
         _stop_sent.setdefault(session_id, time.monotonic())
     return _row_out(row, 0)
+
+
+async def update_session_probes(scan_id: str, session_id: str, body: SessionProbesUpdate) -> dict[str, Any]:
+    """Update a running/paused session's probe selection and ask its runner to reload Frida."""
+    scan_dir = settings.scan_dir / scan_id
+    if not dynamic_db_path(scan_dir).exists():
+        raise NotFound("session not found")
+    row = await _fetch_row(scan_dir, session_id)
+    if row is None or row["scan_id"] != scan_id:
+        raise NotFound("session not found")
+    if row["state"] not in ("running", "paused"):
+        raise InvalidTransition(f"cannot update probes on a {row['state']} session")
+    conn = runners.get(row["runner_id"]) if row["runner_id"] else None
+    if conn is None:
+        raise Conflict("The runner for this session is offline.")
+
+    consent = json.loads(row.get("consent_json") or "{}")
+    bypass_confirmed = bool(body.confirm_bypass or consent.get("bypass_confirmed"))
+    probe_rows, probe_specs, bypass_probes = _resolve_probe_specs(body.probes, bypass_confirmed)
+    if bypass_probes:
+        consent["bypass_confirmed"] = True
+        consent["bypass_probes"] = bypass_probes
+
+    async with _connect(scan_dir) as db:
+        await db.execute(
+            "UPDATE dyn_sessions SET probes_json = ?, consent_json = ? WHERE session_id = ?",
+            (json.dumps(probe_rows), json.dumps(consent), session_id))
+        await db.commit()
+    await conn.send({
+        "type": "command",
+        "op": "reload_probes",
+        "session_id": session_id,
+        "bypass_confirmed": bool(bypass_probes),
+        "probes": probe_specs,
+    })
+    updated = await _fetch_row(scan_dir, session_id)
+    return _row_out(updated or row, 0)
 
 
 async def ui_command(scan_id: str, session_id: str, method: str,

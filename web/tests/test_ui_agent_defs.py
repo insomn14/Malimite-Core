@@ -42,12 +42,16 @@ class AgentSectionTests(unittest.TestCase):
             "const providerDropdownOptionsHtml = (c, selected, dflt) => "
             "`<option value=''>${dflt}</option><option value='claude'>claude</option>"
             "<option value='ollama'>ollama</option>`;",
+            "const customProviders = () => [];",
+            "const LLM_MODEL_CATALOG = {claude: [{value: 'claude-sonnet-5', label: 'claude-sonnet-5'}, {value: 'claude-opus-5', label: 'claude-opus-5'}], opencode: [{value: 'deepseek-v4.1-flash', label: 'deepseek-v4.1-flash'}]};",
             f"const _agentsCache = {json.dumps(AGENTS)};",
             f"const _configCache = {json.dumps(PROVIDERS)};",
             f"const _agentOpenForm = {json.dumps(open_form)};",
             "const _agentDraft = {};",
+            _function(src, "modelCatalog"),
             _function(src, "agentCapsOf"),
             _function(src, "agentToolWarning"),
+            _function(src, "agentModelControlHtml"),
             _function(src, "renderAgentsSection"),
             _function(src, "renderAgentForm"),
             f"console.log(JSON.stringify({call}));",
@@ -63,13 +67,33 @@ class AgentSectionTests(unittest.TestCase):
                      "role 1234567890abcdef"):
             self.assertIn(text, html)
 
-    def test_a_builtin_can_be_copied_but_not_edited_or_deleted(self):
+    def test_a_builtin_is_read_only_gray_box_without_table_copy_button(self):
         html = self._run("renderAgentsSection()")
-        self.assertIn("copyAgent('orchestrator')", html)
-        self.assertNotIn("editAgent('orchestrator')", html)
+        self.assertIn("editAgent('orchestrator')", html)
+        self.assertNotIn("copyAgent('orchestrator')", html)
         self.assertNotIn("deleteAgent('orchestrator')", html)
         self.assertIn("editAgent('traffic')", html)
+        self.assertNotIn("copyAgent('traffic')", html)
         self.assertIn("deleteAgent('traffic')", html)
+        form = self._run("renderAgentForm()", open_form="orchestrator")
+        self.assertIn("built-in · read-only", form)
+        self.assertIn("is-locked", form)
+        self.assertNotIn("saveAgent()", form)
+        self.assertNotIn("agAllowAllTools()", form)
+        self.assertIn('value="scan_overview" checked disabled', form)
+        self.assertIn("copyAgent('orchestrator')", form)
+        self.assertIn('<select class="ctl" id="ag-model" disabled', form)
+        edit_traffic = self._run("renderAgentForm()", open_form="traffic")
+        self.assertNotIn("is-locked", edit_traffic)
+        self.assertIn("agAllowAllTools()", edit_traffic)
+        self.assertIn("agClearTools()", edit_traffic)
+        self.assertIn("saveAgent()", edit_traffic)
+        self.assertIn('<select class="ctl" id="ag-fb-model">', edit_traffic)
+        self.assertIn('<option value="claude-sonnet-5" selected>', edit_traffic)
+        self.assertIn("agentFallbackProviderChanged()", edit_traffic)
+        self.assertIn("Copy as new", form)
+        self.assertNotIn("Save changes", form)
+        self.assertIn("Save changes", edit_traffic)
 
     def test_an_experimental_provider_is_flagged_in_the_table_and_the_form(self):
         self.assertIn("experimental tools", self._run("renderAgentsSection()"))
@@ -93,9 +117,8 @@ class AgentSectionTests(unittest.TestCase):
         """D4c: can_spawn is a real setting the analyst makes, and a sub-agent never inherits it."""
         self.assertIn("may delegate", self._run("renderAgentsSection()"))
         form = self._run("renderAgentForm()", open_form="traffic")
-        self.assertIn('id="ag-spawn"', form)
-        self.assertIn("checked", form)
-        self.assertNotIn("checked", self._run("renderAgentForm()", open_form="__new__"))
+        self.assertIn('id="ag-spawn" checked', form)
+        self.assertNotIn('id="ag-spawn" checked', self._run("renderAgentForm()", open_form="__new__"))
 
     def test_the_new_form_offers_every_cap_and_tool_without_preselecting_one(self):
         html = self._run("renderAgentForm()", open_form="__new__")

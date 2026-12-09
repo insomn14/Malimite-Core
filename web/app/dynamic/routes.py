@@ -18,7 +18,7 @@ from . import (agent_hub, agents, drafts, evidence, flows, overrides, policy, pr
                runners, sessions)
 from .models import (AgentModeIn, AgentPairIn, AgentPairingIn, AgentStatusIn, ChecklistTick, DeviceOut,
                      DraftDecisionIn, DynamicStatus, EvidenceIn, FridaPromptIn, ProbeOut, RunnerTokenIn,
-                     RunnerTokenOut, SessionCreate, VerdictOverrideIn, validate_rule_id)
+                     RunnerTokenOut, SessionCreate, SessionProbesUpdate, VerdictOverrideIn, validate_rule_id)
 
 router = APIRouter(prefix="/api/v1/dynamic", tags=["dynamic"])
 scan_router = APIRouter(prefix="/api/v1", tags=["dynamic"])
@@ -274,6 +274,15 @@ async def resume_session(scan_id: str, session_id: str) -> dict[str, Any]:
 @scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/reattach")
 async def reattach_session(scan_id: str, session_id: str) -> dict[str, Any]:
     return await _control(scan_id, session_id, "reattach")
+
+
+@scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/probes")
+async def update_session_probes(scan_id: str, session_id: str, body: SessionProbesUpdate) -> dict[str, Any]:
+    _gate()
+    try:
+        return await sessions.update_session_probes(scan_id, session_id, body)
+    except sessions.SessionError as exc:
+        _raise(exc)
 
 
 @scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/checklist/{rule_id}")

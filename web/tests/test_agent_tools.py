@@ -691,8 +691,13 @@ class WriteToolTests(unittest.IsolatedAsyncioTestCase):
 
     def test_read_only_tools_do_not_require_confirmation(self):
         # The dynamic tools that touch a device or store a draft are gated the same way (D4a).
-        confirm_tools = {"propose_finding", "apply_triage", "dynamic_start_session",
-                         "dynamic_stop_session", "dynamic_propose_probe"}
+        confirm_tools = {
+            "propose_finding", "apply_triage",
+            "dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
+            "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
+            "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
+            "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe",
+        }
         for spec in tools.TOOLS:
             if spec["name"] not in confirm_tools:
                 self.assertFalse(spec.get("requires_confirmation"), spec["name"])

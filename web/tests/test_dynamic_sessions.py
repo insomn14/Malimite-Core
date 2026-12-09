@@ -803,6 +803,59 @@ class D6CompareAndArtifactsTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_update_session_probes_mid_session_reloads_runner_and_gates_bypass(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            r = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions", json=_body(f"{runner_id}:emu-5554"))
+            self.assertEqual(r.status_code, 201, r.text)
+            sid = r.json()["session_id"]
+            ws.receive_json()  # start
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            self._wait_state(sid, "running")
+
+            # Add a second passive probe while session is running.
+            upd = self.client.put(
+                f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/probes",
+                json={"probes": [
+                    {"id": "android.crypto.cipher-trace", "params": {}},
+                    {"id": "android.storage.prefs-write", "params": {}},
+                ]},
+            )
+            self.assertEqual(upd.status_code, 200, upd.text)
+            self.assertEqual(
+                [p["id"] for p in upd.json()["probes"]],
+                ["android.crypto.cipher-trace", "android.storage.prefs-write"],
+            )
+            cmd = ws.receive_json()
+            self.assertEqual(cmd["op"], "reload_probes")
+            self.assertEqual(
+                [p["id"] for p in cmd["probes"]],
+                ["android.crypto.cipher-trace", "android.storage.prefs-write"],
+            )
+
+            # Adding a bypass probe mid-session requires confirm_bypass=true.
+            denied = self.client.put(
+                f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/probes",
+                json={"probes": [
+                    {"id": "android.crypto.cipher-trace", "params": {}},
+                    {"id": "android.net.pinning-bypass", "params": {}},
+                ]},
+            )
+            self.assertEqual(denied.status_code, 400)
+            ok_bp = self.client.put(
+                f"/api/v1/scans/{SCAN}/dynamic/sessions/{sid}/probes",
+                json={"probes": [
+                    {"id": "android.crypto.cipher-trace", "params": {}},
+                    {"id": "android.net.pinning-bypass", "params": {}},
+                ], "confirm_bypass": True},
+            )
+            self.assertEqual(ok_bp.status_code, 200, ok_bp.text)
+            cmd2 = ws.receive_json()
+            self.assertTrue(cmd2["bypass_confirmed"])
+        finally:
+            cm.__exit__(None, None, None)
+
 
 if __name__ == "__main__":
     unittest.main()

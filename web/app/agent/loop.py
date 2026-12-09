@@ -236,20 +236,6 @@ async def _loop(
                 return
             if spent["in"] or spent["out"]:
                 yield {"type": "usage", "provider": cfg.provider, "model": cfg.model, **spent}
-            if not tool_uses and not (carry + text).strip():
-                # A round with neither visible text nor a tool call is not "nothing to do" — it is the
-                # provider's stream coming back empty (seen with claude-oauth: 200 OK, no exception, zero
-                # text/tool_use events). Leaving this silent drops the user's turn with no sign anything
-                # went wrong; surface it on every round, not just the forced-wrap-up last one.
-                text = (
-                    "Batas putaran tool tercapai sebelum jawaban akhir tersusun. Balas \"lanjutkan\" dan saya "
-                    "teruskan dari data yang sudah dikumpulkan."
-                ) if last else (
-                    "Model tidak mengirim balasan untuk giliran ini (kemungkinan gangguan stream). "
-                    "Coba kirim ulang pesan Anda."
-                )
-                yield {"type": "token", "text": text}
-
             if stop in TRUNCATED and not tool_uses and text.strip():
                 if conts < settings.chat_max_continuations:
                     carry, conts, defer = carry + text, conts + 1, True   # keep going; one message gets saved at the end
@@ -258,6 +244,28 @@ async def _loop(
                 note = ("\n\n[Jawaban terpotong oleh batas panjang output. Balas \"lanjutkan\" untuk meneruskan.]")
                 text += note
                 yield {"type": "token", "text": note}
+            elif not tool_uses and not (carry + text).strip():
+                # A round with neither visible text nor a tool call is not "nothing to do" — either the
+                # provider's stream came back empty (200 OK, no exception, zero text/tool_use events), or a
+                # reasoning model spent all output tokens on hidden thinking (stop in TRUNCATED with empty
+                # visible text). Surface it once and finish cleanly; never let a fallback string fall into
+                # the TRUNCATED carry-over loop above as if the model had written a partial answer.
+                if last:
+                    text = (
+                        "Batas putaran tool tercapai sebelum jawaban akhir tersusun. Balas \"lanjutkan\" dan saya "
+                        "teruskan dari data yang sudah dikumpulkan."
+                    )
+                elif stop in TRUNCATED:
+                    text = (
+                        "Model tidak mengirim balasan untuk giliran ini (batas token output/thinking habis "
+                        "sebelum jawaban tertulis). Coba kirim ulang pesan Anda atau naikkan batas token output."
+                    )
+                else:
+                    text = (
+                        "Model tidak mengirim balasan untuk giliran ini (kemungkinan gangguan stream). "
+                        "Coba kirim ulang pesan Anda."
+                    )
+                yield {"type": "token", "text": text}
 
             needs_confirm = [tu for tu in tool_uses if await needs_confirmation(ctx, tu["name"], tu["input"])]
             if needs_confirm:

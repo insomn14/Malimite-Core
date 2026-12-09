@@ -140,6 +140,12 @@ class DynamicResultsTests(unittest.TestCase):
         for cid in ("dyn-ev-sort", "dyn-ev-dir", "dyn-flow-sort", "dyn-flow-dir", "dyn-reattach"):
             self.assertIn(f'id="{cid}"', self.dom)
 
+    def test_probes_switches_and_docked_ai_side_panel_dom(self):
+        probes = re.search(r'<div class="dynlc-body" id="dyn-side-probes">.*?</div></aside>', self.dom, re.S).group(0)
+        self.assertIn("dynp-sw is-on", probes)
+        self.assertIn('id="dyn-side-ai"', self.dom)
+        self.assertRegex(self.dom, r'id="dyn-side-ai"[^>]*\bhidden\b')
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TrafficInspectorTests(unittest.TestCase):
@@ -391,6 +397,221 @@ console.log(JSON.stringify({{sByDev, sByNum, rByTitle, rBySev, rByEv, rByRule}})
         self.assertEqual(out["rBySev"], ["MASTG-TEST-0221"])
         self.assertEqual(out["rByEv"], ["MASTG-TEST-0221"])
         self.assertEqual(out["rByRule"], ["MASTG-TEST-0232"])
+
+    def test_docked_ai_side_panel_and_probe_filter_transitions(self):
+        src = INDEX.read_text(encoding="utf-8")
+        # Extract dynFilterProbe, dynEvMatches, and dynToggleAiSide/dynConsoleAgent to verify JS state transitions in node.
+        idx = src.find("function dynAgentModeKey()")
+        end = src.find("function dynFlowAskAi(", idx)
+        fns = src[idx:end]
+        idx_f = src.find("function dynEvMatches(e)")
+        end_f = src.find("// One line per event", idx_f)
+        match_fn = src[idx_f:end_f]
+        script = f"""
+const dynView = {{scanId: 's1', sid: 'sess1', aiOpen: false, probeFilter: null, filter: '', src: 'all', only: false, agentInfo: {{mode: 'ask', budget: {{actions_used: 2, max_actions: 40, minutes_used: 1, max_minutes: 15}}}}, session: {{session_id: 'sess1', agent_mode: 'ask'}}, detail: {{id: 's1', state: 'done'}}}};
+const dynLaunch = {{package: 'com.alpha', file: 'app.apk', openRules: new Set()}};
+const chatState = {{}};
+const DYN_AGENT_MODES = [['plan','Plan'],['ask','Ask'],['accept','Accept edits'],['bypass','Bypass']];
+const chatSt = id => chatState[id] || (chatState[id] = {{}});
+const esc = s => String(s ?? '');
+const dynSessNo = () => 1;
+let mounted = 0, wentTab = null;
+const mkEl = (extra = {{}}) => {{
+  const s = new Set();
+  return {{hidden: true, innerHTML: '', textContent: '', attrs: {{}}, classes: s, querySelector: () => null, setAttribute(k, v) {{ this.attrs[k] = v; }}, classList: {{toggle(k, v) {{ v ? s.add(k) : s.delete(k); }}, add(k) {{ s.add(k); }}}}, ...extra}};
+}};
+const els = {{
+  'dyn-workbench': mkEl(),
+  'dyn-side-ai': mkEl(),
+  'dyn-ai-chat-host': mkEl(),
+  'dyn-agent-open': mkEl(),
+  'dyn-agent-mode-pill': mkEl(),
+  'dyn-ai-mode-badge': mkEl(),
+  'dyn-ai-meta': mkEl(),
+  'app': mkEl(),
+}};
+const document = {{getElementById: id => els[id] || null}};
+const mountAssistantChat = async () => {{ mounted++; }};
+const goTab = (id, tab) => {{ wentTab = tab; }};
+const dynProbeRules = () => [];
+{fns}
+{match_fn}
+dynConsoleAgent('s1');
+const afterOpen = {{aiOpen: dynView.aiOpen, hidden: els['dyn-side-ai'].hidden, mounted, wentTab, hasPrefill: !!chatSt('s1').prefill, pill: els['dyn-agent-mode-pill'].textContent}};
+dynConsoleAgent('s1', 'Triage flow #9');
+const afterFlowAsk = {{aiOpen: dynView.aiOpen, prefill: chatSt('s1').prefill}};
+dynConsoleAgent('s1');
+const afterClose = {{aiOpen: dynView.aiOpen, hidden: els['dyn-side-ai'].hidden}};
+dynView.probeFilter = 'p.a';
+const mA = dynEvMatches({{kind: 'x', source: 'frida', probe_id: 'p.a@1.0.0'}});
+const mB = dynEvMatches({{kind: 'x', source: 'frida', probe_id: 'p.b@1.0.0'}});
+console.log(JSON.stringify({{afterOpen, afterFlowAsk, afterClose, mA, mB}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["afterOpen"]["aiOpen"])
+        self.assertFalse(out["afterOpen"]["hidden"])
+        self.assertEqual(out["afterOpen"]["mounted"], 1)
+        self.assertIsNone(out["afterOpen"]["wentTab"])
+        self.assertTrue(out["afterOpen"]["hasPrefill"])
+        self.assertEqual(out["afterOpen"]["pill"], "Ask")
+        self.assertTrue(out["afterFlowAsk"]["aiOpen"])
+        self.assertEqual(out["afterFlowAsk"]["prefill"], "Triage flow #9")
+        self.assertFalse(out["afterClose"]["aiOpen"])
+        self.assertTrue(out["afterClose"]["hidden"])
+        self.assertTrue(out["mA"])
+        self.assertFalse(out["mB"])
+
+    def test_composer_stays_editable_and_queues_followups_while_busy(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn("$in.disabled = false;", src)
+        self.assertNotIn("$in.disabled = b;", src)
+        mount_fn = _function(src, "mountAssistantChat")
+        chat_st_fn = _function(src, "chatSt")
+        self.assertIn("enqueuePrompt(", mount_fn)
+        self.assertIn("drainQueue(", mount_fn)
+        self.assertIn("st.queued", mount_fn)
+        script = f"""
+{chat_st_fn}
+const chatState = {{}};
+const st = chatSt('scan-1');
+const hasFields = Array.isArray(st.queued) && st.draft === '' && st.stoppedByUser === false;
+console.log(JSON.stringify({{hasFields}}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        self.assertTrue(json.loads(proc.stdout)["hasFields"])
+
+    def test_frida_probe_draft_shortcuts_and_review_link_exist(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn("cmd: '/probe'", src)
+        self.assertIn("Draft Frida probe", src)
+        self.assertIn("dynOpenProbeDrafts", src)
+        self.assertIn("Review &amp; approve in Probe drafts", src)
+        self.assertIn('onclick="dyngProposeWithAi()"', src)
+        self.assertIn("dynToggleProbe(", src)
+        self.assertIn("dynEnableApprovedInLive(", src)
+        self.assertIn("active · live", src)
+
+    def test_session_meta_and_reclick_detail_toggle(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn(".dyn-pane-split:not(.has-det)>.dyn-pane-det{display:none}", src)
+        self.assertIn('id="chat-session-btn"', src)
+        self.assertIn('id="chat-session-menu"', src)
+        for pid in ("chat-provider-btn", "chat-model-select-btn", "chat-agent-def-btn", "chat-agent-mode-btn", "chat-comp-menu"):
+            self.assertIn(f'id="{pid}"', src)
+        self.assertIn("window.syncChatPickers", src)
+        fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            _function(src, "chatSessionMeta"),
+            _function(src, "dynSelectEvent"),
+            _function(src, "dynSelectLog"),
+            f"async {_function(src, 'dynFlowOpen')}",
+        ])
+        script = f"""
+const splitClasses = {{
+  ev: new Set(),
+  flow: new Set(),
+}};
+const makeSplit = (key) => ({{
+  classList: {{
+    toggle(cls, on) {{ on ? splitClasses[key].add(cls) : splitClasses[key].delete(cls); }}
+  }}
+}});
+const evBox = {{ innerHTML: '', closest: () => makeSplit('ev') }};
+const flowBox = {{ innerHTML: '', closest: () => makeSplit('flow') }};
+const document = {{
+  getElementById: (id) => id === 'dyn-ev-detail' ? evBox : id === 'dyn-flow-detail' ? flowBox : null,
+  querySelectorAll: () => [],
+}};
+const dynView = {{
+  scanId: 'scan-1', sid: 's1', sel: null, flowSel: null, flowDetail: null,
+  flowReveal: false, revealedHdrs: new Set(), logSel: null, follow: false
+}};
+const dynSetFollow = () => {{}};
+let renderedEv = 0, renderedFlow = 0, renderedLogs = 0;
+const dynRenderDetail = () => {{ renderedEv++; evBox.closest().classList.toggle('has-det', !!dynView.sel); }};
+const dynRenderFlows = () => {{ renderedFlow++; }};
+const dynRenderFlowDetail = (id, f) => {{ flowBox.closest().classList.toggle('has-det', !!f); }};
+const dynRenderLogs = () => {{ renderedLogs++; }};
+const dynFlowEvidence = () => {{}};
+const api = async () => ({{ flow_id: 'f1', scheme: 'https', host: 'api.example.com', port: 443, path: '/', method: 'GET', status: 200 }});
+{fns}
+(async () => {{
+  const m1 = chatSessionMeta('[dynamic session 4b36882b27ca4d9badc97bf840e70b03 · flow 5d0');
+  const m2 = chatSessionMeta('[finding #229] MASTG-TEST-0316');
+  const ev = {{ seq: 599, kind: 'storage.file.write' }};
+  dynSelectEvent(ev);
+  const evOpen = dynView.sel === ev && splitClasses.ev.has('has-det');
+  dynSelectEvent(ev);
+  const evClosed = dynView.sel === null && !splitClasses.ev.has('has-det');
+  await dynFlowOpen('scan-1', 'f1');
+  const flowOpen = dynView.flowSel === 'f1' && splitClasses.flow.has('has-det');
+  await dynFlowOpen('scan-1', 'f1');
+  const flowClosed = dynView.flowSel === null && dynView.flowDetail === null && !splitClasses.flow.has('has-det');
+  dynSelectLog(42);
+  const logOpen = dynView.logSel === 42;
+  dynSelectLog(42);
+  const logClosed = dynView.logSel === null;
+  console.log(JSON.stringify({{ m1, m2, evOpen, evClosed, flowOpen, flowClosed, logOpen, logClosed }}));
+}})();
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["m1"]["tag"], "Dynamic")
+        self.assertEqual(out["m1"]["shortId"], "4b36882b")
+        self.assertEqual(out["m1"]["label"], "flow 5d0")
+        self.assertEqual(out["m2"]["tag"], "Finding #229")
+        self.assertTrue(out["evOpen"])
+        self.assertTrue(out["evClosed"])
+        self.assertTrue(out["flowOpen"])
+        self.assertTrue(out["flowClosed"])
+        self.assertTrue(out["logOpen"])
+        self.assertTrue(out["logClosed"])
+
+    def test_human_readable_audit_log_helpers_filter_and_pagination(self):
+        src = INDEX.read_text(encoding="utf-8")
+        fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            src[src.index("const DYN_AGENT_MODES ="):src.index("function dynAgentCard")],
+            src[src.index("const DYN_TOOL_TITLES ="):src.index("async function dynAgentLoad")],
+        ])
+        script = f"""
+const wrapChips = [];
+const countEl = {{ textContent: '' }};
+const bodyEl = {{ innerHTML: '' }};
+const wrapEl = {{ querySelectorAll: () => [] }};
+const document = {{
+  getElementById: (id) => id === 'dyn-audit-wrap' ? wrapEl : id === 'dyn-audit-count' ? countEl : id === 'dyn-audit-body' ? bodyEl : null,
+}};
+const dynView = {{
+  auditState: {{
+    filter: 'all', q: '', page: 1,
+    actions: [
+      {{ ts_ms: 1796846052731, tool: 'dynamic_propose_probe', tier: 'observe', mode: 'accept', decision: 'allow', approver: 'auto_accept', reason: null }},
+      {{ ts_ms: 1796822709810, tool: 'dynamic_start_session', tier: 'modify_device', mode: 'plan', decision: 'deny', approver: null, reason: 'plan_mode: Plan mode denies device control.' }},
+    ]
+  }}
+}};
+{fns}
+dynRenderAuditTable();
+const allHtml = bodyEl.innerHTML;
+dynSetAuditFilter('deny');
+const denyHtml = bodyEl.innerHTML;
+console.log(JSON.stringify({{ allHtml, denyHtml, count: countEl.textContent }}));
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertIn("Draft custom Frida probe", out["allHtml"])
+        self.assertIn("Allowed", out["allHtml"])
+        self.assertIn("Auto (Accept edits)", out["allHtml"])
+        self.assertIn("Blocked", out["denyHtml"])
+        self.assertIn("Plan mode", out["denyHtml"])
+        self.assertNotIn("Draft custom Frida probe", out["denyHtml"])
+        self.assertIn("1", out["count"])
+        for marker in ("dynSetAgentSub(", "dyn-ag-tab-drafts", "dyn-ag-tab-audit", "dyn-draft-modal", "dynCloseDraftModal"):
+            self.assertIn(marker, src)
 
 
 if __name__ == "__main__":

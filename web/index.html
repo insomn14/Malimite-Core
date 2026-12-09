@@ -1007,8 +1007,38 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-tbl th{background:var(--bg);font-weight:600;white-space:nowrap}
 .chat-user p{margin:.1rem 0}
 .chat-card{padding:1rem}
-.chat-bar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.75rem}
+.chat-bar{position:relative;display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.75rem}
 .chat-bar select,.chat-bar input{padding:.3rem .5rem;border:1px solid var(--border);border-radius:4px;font-size:.8rem;max-width:200px}
+.chat-sess-wrap{position:relative;flex:1 1 240px;min-width:160px;max-width:420px}
+.chat-sess-btn{width:100%;height:34px;display:flex;align-items:center;gap:.45rem;padding:0 .65rem;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--text);font:inherit;font-size:.8rem;text-align:left;cursor:pointer;transition:border-color .12s,box-shadow .12s}
+.chat-sess-btn:hover{border-color:#c7cdd6;background:#fafbfd}
+.chat-sess-btn:focus-visible,.chat-sess-btn[aria-expanded="true"]{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,70,229,.15)}
+.chat-sess-btn-txt{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:.35rem;overflow:hidden;white-space:nowrap}
+.chat-sess-btn-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.chat-sess-caret{flex:none;display:inline-flex;color:#6b7280;transition:transform .14s}
+.chat-sess-caret .ico{width:14px;height:14px}
+.chat-sess-btn[aria-expanded="true"] .chat-sess-caret{transform:rotate(180deg);color:var(--accent)}
+.chat-sess-tag{flex:none;display:inline-flex;align-items:center;padding:.05rem .38rem;border-radius:5px;font-size:.67rem;font-weight:700;letter-spacing:.01em;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;line-height:1.35}
+.chat-sess-tag.is-dyn{background:#eef2ff;color:#4338ca;border-color:#c7d2fe}
+.chat-sess-tag.is-find{background:#fff7ed;color:#9a3412;border-color:#fed7aa}
+.chat-sess-tag.is-fork{background:#f0fdf4;color:#15803d;border-color:#bbf7d0}
+.chat-sess-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:45;width:min(460px,90vw);background:var(--surface,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 28px rgba(15,23,42,.14),0 2px 6px rgba(15,23,42,.06);overflow:hidden;display:flex;flex-direction:column}
+.chat-sess-menu[hidden]{display:none}
+.chat-sess-search-wrap{padding:.45rem .5rem;border-bottom:1px solid var(--border);background:#fafbfd}
+.chat-bar input.chat-sess-search{width:100%;max-width:none;height:30px;padding:0 .55rem;border:1px solid var(--border);border-radius:7px;font-size:.78rem;background:#fff;box-sizing:border-box}
+.chat-sess-list{max-height:330px;overflow-y:auto;padding:.3rem;display:flex;flex-direction:column;gap:2px}
+.chat-sess-opt{width:100%;border:0;background:transparent;border-radius:7px;padding:.45rem .55rem;text-align:left;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:.16rem;color:var(--text);transition:background .1s}
+.chat-sess-opt:hover,.chat-sess-opt:focus-visible{background:#f3f4f6;outline:none}
+.chat-sess-opt.is-active{background:#eef2ff}
+.chat-sess-opt.is-child{padding-left:1.35rem}
+.chat-sess-opt.is-new{flex-direction:row;align-items:center;gap:.4rem;font-weight:600;font-size:.8rem;color:var(--accent);border-bottom:1px solid #f1f2f5;border-radius:6px 6px 0 0;margin-bottom:2px;padding:.48rem .55rem}
+.chat-sess-opt-row{display:flex;align-items:flex-start;gap:.38rem;min-width:0}
+.chat-sess-opt-title{flex:1 1 auto;min-width:0;font-size:.8rem;font-weight:550;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chat-sess-opt.is-active .chat-sess-opt-title{font-weight:650;color:#312e81}
+.chat-sess-opt-chk{flex:none;color:var(--accent);display:inline-flex;margin-top:1px}
+.chat-sess-opt-chk .ico{width:14px;height:14px}
+.chat-sess-opt-meta{font-size:.7rem;color:var(--muted);display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+.chat-sess-empty{padding:.75rem;text-align:center;color:var(--muted);font-size:.78rem}
 .chat-msgs{height:min(60vh,560px);overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);padding:.75rem;background:var(--bg);display:flex;flex-direction:column;gap:.6rem}
 .chat-msg{max-width:92%;padding:.55rem .8rem;border-radius:var(--radius);overflow-wrap:anywhere;font-size:.85rem}
 .chat-user{align-self:flex-end;background:var(--accent);color:#fff}
@@ -1024,14 +1054,45 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-input textarea{flex:1;min-width:0;padding:.5rem;border:1px solid var(--border);border-radius:var(--radius);font:inherit;resize:vertical}
 
 /* AI Assistant composer: input card with provider/model pills and a round send button */
-.chat-input{display:block;margin-top:.75rem;padding:.65rem .8rem .55rem;border:1px solid var(--border);border-radius:16px;background:#fff;box-shadow:0 1px 2px rgba(16,24,40,.04);transition:border-color .12s,box-shadow .12s}
+.chat-input{position:relative;display:block;margin-top:.75rem;padding:.65rem .8rem .55rem;border:1px solid var(--border);border-radius:16px;background:#fff;box-shadow:0 1px 2px rgba(16,24,40,.04);transition:border-color .12s,box-shadow .12s}
 .chat-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,70,229,.12)}
-.chat-input textarea{display:block;width:100%;padding:.15rem 0;border:0;border-radius:0;background:transparent;resize:none;min-height:2.6rem}
+.chat-input textarea{display:block;width:100%;padding:.15rem 0;border:0;border-radius:0;background:transparent;resize:vertical;min-height:2.8rem;max-height:42vh;line-height:1.45}
 .chat-input textarea:focus{outline:none;border:0;box-shadow:none}
-.chat-comp-bar{display:flex;align-items:center;gap:.4rem;margin-top:.35rem;flex-wrap:wrap}
+.chat-comp-bar{display:flex;align-items:center;gap:.4rem;margin-top:.4rem;flex-wrap:wrap}
 .chat-comp-bar select,.chat-comp-bar input{height:30px;max-width:190px;border:0;border-radius:8px;background-color:#f3f4f6;font:inherit;font-size:.78rem;color:var(--text);padding:0 .65rem}
 .chat-comp-bar select{appearance:none;-webkit-appearance:none;padding-right:1.7rem;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right .5rem center;background-size:13px}
+.chat-comp-bar select::picker-icon,.chat-bar select::picker-icon,select.ctl::picker-icon,.search-bar select::picker-icon{display:none}
 .chat-comp-bar select:focus,.chat-comp-bar input:focus{outline:none;box-shadow:0 0 0 2px rgba(79,70,229,.25)}
+.chat-sel-wrap{position:relative;flex:0 1 auto;min-width:0;max-width:220px}
+.chat-sel-wrap[hidden]{display:none}
+.chat-sel-wrap>select{display:none!important}
+.chat-sel-btn{width:100%;height:30px;display:inline-flex;align-items:center;justify-content:space-between;gap:.38rem;padding:0 .58rem;border:1px solid #e5e7eb;border-radius:8px;background:#f8f9fb;color:var(--text);font:inherit;font-size:.78rem;font-weight:500;cursor:pointer;transition:background .12s,border-color .12s,box-shadow .12s}
+.chat-sel-btn:hover:not(:disabled){background:#eef0f4;border-color:#d1d5db}
+.chat-sel-btn:focus-visible,.chat-sel-btn[aria-expanded="true"]{outline:none;border-color:var(--accent);background:#eef2ff;color:#312e81;box-shadow:0 0 0 2px rgba(79,70,229,.18)}
+.chat-sel-btn.is-bypass{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
+.chat-sel-btn:disabled{opacity:.55;cursor:not-allowed}
+.chat-sel-btn-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chat-sel-caret{flex:none;display:inline-flex;color:#6b7280;transition:transform .14s}
+.chat-sel-caret .ico{width:13px;height:13px}
+.chat-sel-btn[aria-expanded="true"] .chat-sel-caret{transform:rotate(180deg);color:var(--accent)}
+.chat-comp-menu{position:absolute;bottom:calc(100% + 6px);left:0;z-index:48;width:320px;max-width:100%;background:var(--surface,#fff);border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 28px rgba(15,23,42,.15),0 2px 6px rgba(15,23,42,.06);overflow:hidden;display:flex;flex-direction:column}
+.chat-comp-menu[hidden]{display:none}
+.chat-comp-menu-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;padding:.45rem .65rem;border-bottom:1px solid var(--border);background:#fafbfd}
+.chat-comp-menu-title{font-size:.74rem;font-weight:700;color:var(--text)}
+.chat-comp-menu-hint{font-size:.69rem;color:var(--muted)}
+.chat-comp-menu-search-wrap{padding:.4rem .5rem;border-bottom:1px solid var(--border);background:#fff}
+.chat-comp-bar .chat-comp-menu-search,.chat-comp-menu-search{width:100%;max-width:none;height:28px;padding:0 .5rem;border:1px solid var(--border);border-radius:7px;font:inherit;font-size:.76rem;background:#fff;box-sizing:border-box}
+.chat-comp-menu-search:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(79,70,229,.15)}
+.chat-comp-menu-list{max-height:240px;overflow-y:auto;padding:.28rem;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+.chat-comp-opt{width:100%;border:0;background:transparent;border-radius:7px;padding:.42rem .55rem;text-align:left;font:inherit;cursor:pointer;display:flex;flex-direction:column;gap:.14rem;color:var(--text);transition:background .1s}
+.chat-comp-opt:hover,.chat-comp-opt:focus-visible{background:#f3f4f6;outline:none}
+.chat-comp-opt.is-active{background:#eef2ff}
+.chat-comp-opt-row{display:flex;align-items:center;gap:.4rem;min-width:0}
+.chat-comp-opt-name{flex:1 1 auto;min-width:0;font-size:.79rem;font-weight:550;overflow-wrap:anywhere}
+.chat-comp-opt.is-active .chat-comp-opt-name{font-weight:650;color:#312e81}
+.chat-comp-opt-chk{flex:none;color:var(--accent);display:inline-flex}
+.chat-comp-opt-chk .ico{width:14px;height:14px}
+.chat-comp-opt-desc{font-size:.7rem;color:var(--muted);line-height:1.3}
 .chat-icon-btn{width:30px;height:30px;border:0;border-radius:8px;background:none;color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer}
 .chat-icon-btn:hover{background:#f3f4f6;color:var(--text)}
 .chat-send-btn{width:34px;height:34px;border:0;border-radius:10px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:opacity .12s}
@@ -1040,6 +1101,13 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-input:has(textarea:placeholder-shown) #chat-send{opacity:.45}
 .chat-note{margin-top:.5rem;font-size:.7rem;color:var(--muted)}
 .chat-attachments{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
+.chat-queue{display:flex;flex-direction:column;gap:.25rem;margin-top:.45rem;padding:.4rem .55rem;border:1px solid #c7d2fe;border-radius:8px;background:#eef2ff;font-size:.76rem}
+.chat-queue[hidden]{display:none}
+.chat-queue-row{display:flex;align-items:center;gap:.4rem;min-width:0}
+.chat-queue-row .q-tag{font-weight:700;color:#4338ca;flex:none}
+.chat-queue-row .q-txt{flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.chat-queue-row button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:.72rem;font-weight:600;padding:0 .25rem;flex:none}
+.chat-queue-row button:hover{color:var(--red)}
 .chat-subagents{margin-top:.5rem;padding:.5rem .6rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.8rem}
 .chat-sub-title{font-weight:600;margin-bottom:.3rem}
 .ag-check{display:flex;gap:.5rem;align-items:flex-start;font-size:.8rem;color:var(--muted)}
@@ -1530,6 +1598,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynlc-h h4{margin:0;font-size:.92rem;display:flex;align-items:center;gap:.4rem}
 .dynlc-h .muted{margin-left:auto;font-size:.76rem;text-align:right}
 .dynlc-body{padding:.6rem 1rem .9rem;max-height:640px;overflow:auto}
+.dynlc-main{container-type:inline-size;min-width:0}
 .dynlc-main .dyn-tabs{display:flex;align-items:flex-end;gap:.35rem;padding:.15rem .85rem 0;border-bottom:1px solid var(--border);background:#fafbfd;flex-wrap:wrap}
 .dyn-tab{background:none;border:0;border-bottom:2px solid transparent;padding:.7rem .75rem .6rem;font:inherit;font-size:.88rem;font-weight:600;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;transition:color .12s,border-color .12s}
 .dyn-tab:hover{color:var(--text)}
@@ -1546,21 +1615,61 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-sort{display:inline-flex;align-items:center;gap:.3rem;flex:none}
 .dyn-sort select{height:32px;font-size:.8rem;padding:0 .5rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text)}
 .dyn-sort-dir{height:32px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .55rem;font-size:.78rem;font-weight:600;white-space:nowrap}
+.dynlc.has-ai{grid-template-columns:250px minmax(0,1fr) 390px}
+.dynlc.has-ai>.dynlc-rules{display:none}
 .dynlc.is-wide{grid-template-columns:minmax(0,1fr)}
-.dynlc.is-wide>.dynlc-side{display:none}
+.dynlc.is-wide>.dynlc-side:not(.dynlc-ai){display:none}
+.dynlc.is-wide.has-ai{grid-template-columns:minmax(0,1fr) 390px}
+.dyn-mode-pill{display:inline-flex;align-items:center;padding:.08rem .42rem;border-radius:999px;font-size:.7rem;font-weight:700;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;line-height:1.2}
+.btn-primary .dyn-mode-pill{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.35)}
+.dynlc-ai{display:flex;flex-direction:column;min-height:540px;max-height:calc(100vh - 110px);background:var(--surface)}
+.dynlc-ai .dynlc-h{background:#fafbfd;flex-wrap:wrap;gap:.35rem;padding:.6rem .75rem}
+.dynlc-ai .dynlc-h .btn-sm{height:26px;padding:0 .48rem;font-size:.72rem;white-space:nowrap}
+.dyn-ai-mode-badge{display:inline-flex;align-items:center;padding:.1rem .48rem;border-radius:999px;font-size:.7rem;font-weight:650;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;white-space:nowrap}
+.dyn-ai-mode-badge.is-bypass{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
+.dyn-ai-meta{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.4rem .75rem;border-bottom:1px solid var(--border);background:#fcfcfd;font-size:.72rem;color:var(--muted)}
+.dyn-ai-bbar{width:54px;height:5px;border-radius:999px;background:#e5e7eb;overflow:hidden;display:inline-block;vertical-align:middle}
+.dyn-ai-bbar>i{display:block;height:100%;background:var(--accent)}
+.dynlc-ai .chat-card.is-docked{border:0;box-shadow:none;margin:0;padding:.5rem .65rem .65rem;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;min-width:0}
+.dynlc-ai .chat-card.is-docked .chat-bar{position:relative;margin-bottom:.45rem;gap:.35rem;flex-wrap:nowrap}
+.dynlc-ai .chat-card.is-docked .chat-bar select{flex:1 1 110px;min-width:0;max-width:none;height:30px;font-size:.76rem}
+.dynlc-ai .chat-card.is-docked .chat-sess-wrap{position:static;flex:1 1 0;min-width:0;max-width:none}
+.dynlc-ai .chat-card.is-docked .chat-sess-btn{height:30px;padding:0 .5rem;font-size:.76rem}
+.dynlc-ai .chat-card.is-docked .chat-sess-menu{left:0;right:0;width:auto;max-width:100%}
+.dynlc-ai .chat-card.is-docked .chat-sess-list{max-height:280px}
+.dynlc-ai .chat-card.is-docked .chat-bar .btn{height:30px;padding:0 .5rem;font-size:.74rem;flex:none;white-space:nowrap}
+.dynlc-ai .chat-card.is-docked .chat-msgs{flex:1 1 280px;height:360px;min-height:180px;max-height:none;padding:.55rem;gap:.45rem;font-size:.82rem;overflow-x:hidden}
+.dynlc-ai .chat-card.is-docked .chat-msg{max-width:100%;font-size:.81rem}
+.dynlc-ai .chat-card.is-docked .chat-tool{max-width:100%;overflow:hidden}
+.dynlc-ai .chat-card.is-docked .chat-tool summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dynlc-ai .chat-card.is-docked .chat-input{flex:none;margin-top:.5rem;padding:.45rem .6rem;border-radius:12px}
+.dynlc-ai .chat-card.is-docked .chat-input textarea{min-height:2.6rem;max-height:260px;resize:vertical;font-size:.82rem}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar{gap:.3rem .35rem;flex-wrap:wrap;align-items:center}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar .chat-icon-btn{flex:none}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar .nav-spacer{display:none}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar select,.dynlc-ai .chat-card.is-docked .chat-comp-bar .chat-sel-wrap{flex:1 1 36%;min-width:0;max-width:100%}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar select{height:28px;line-height:28px;font-size:.73rem;padding:0 1.4rem 0 .48rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar .chat-sel-btn{width:100%;height:28px;font-size:.73rem;padding:0 .48rem}
+.dynlc-ai .chat-card.is-docked .chat-comp-menu{left:0!important;right:0!important;width:auto!important;max-width:100%}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar .chat-send-btn{flex:none;margin-left:auto}
+.dynlc-ai .chat-card.is-docked .chat-comp-bar .chat-send-btn+.chat-send-btn{margin-left:0}
+.dynlc-ai .chat-card.is-docked .chat-note{font-size:.67rem;margin-top:.35rem}
 .dyn-pane-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,1.05fr);align-items:stretch;min-width:0}
 .dyn-pane-split.is-traffic{grid-template-columns:minmax(270px,.38fr) minmax(0,.62fr)}
+.dyn-pane-split:not(.has-det),.dyn-pane-split.is-traffic:not(.has-det){grid-template-columns:minmax(0,1fr)}
+.dyn-pane-split:not(.has-det)>.dyn-pane-det{display:none}
 .dyn-pane-list{display:flex;flex-direction:column;min-width:0;min-height:0}
 .dyn-pane-det{border-left:1px solid var(--border);background:#fcfcfd;min-width:0;height:620px;max-height:70vh;overflow:auto}
 .dynlc-main .dyn-evbar{padding:0;margin:0;border:0;flex:1 1 auto;gap:.45rem}
 .dynlc-main .dyn-events,.dynlc-main .dyn-flows,.dynlc-main .dyn-logs{border:0;border-radius:0;height:620px;max-height:70vh;overflow:auto;flex:1 1 auto}
+.dynlc-main .dyn-pane-split:not(.has-det) .dyn-events,.dynlc-main .dyn-pane-split:not(.has-det) .dyn-flows,.dynlc-main .dyn-pane-split:not(.has-det) .dyn-logs{height:620px;max-height:70vh}
 .dynlc-main .dyn-evd{border:0;border-radius:0;margin:0;padding:.95rem 1.1rem;background:transparent;min-height:100%}
 .dynlc-main .dyn-cap{padding:.45rem .85rem;border-top:1px solid var(--border);margin:0;background:#fafbfd}
-.dyn-det-head{display:flex;flex-direction:column;gap:.5rem;padding-bottom:.65rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
-.dyn-det-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.dyn-det-head{display:flex;flex-direction:column;gap:.5rem;padding-bottom:.65rem;border-bottom:1px solid var(--border);margin-bottom:.75rem;min-width:0}
+.dyn-det-top{display:flex;align-items:center;justify-content:space-between;gap:.45rem;flex-wrap:wrap;min-width:0}
 .dyn-det-url{width:100%;background:#f8f9fc;border:1px solid var(--border);border-radius:6px;padding:.35rem .55rem;overflow-wrap:anywhere;word-break:break-all;max-height:72px;overflow:auto;line-height:1.4}
-.dyn-det-head h4{margin:0;display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
-.dyn-det-acts{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap;flex:none}
+.dyn-det-head h4{margin:0;display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;min-width:0}
+.dyn-det-acts{display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;flex:0 1 auto;min-width:0;max-width:100%}
 .dyn-ev-size{flex:none;white-space:nowrap}
 .dyn-evd-empty-box{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:360px;padding:1.5rem;color:var(--muted);gap:.45rem}
 .dyn-evd-empty-box .ico{width:28px;height:28px;opacity:.45}
@@ -1584,17 +1693,17 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-burp-tabs button.active{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(16,24,40,.1)}
 .dyn-burp-grid{display:grid;grid-template-columns:1fr;gap:.75rem}
 .dyn-burp-grid.is-split{grid-template-columns:repeat(2,minmax(0,1fr))}
-@container (max-width:520px){.dyn-burp-grid.is-split{grid-template-columns:1fr}}
+@container (max-width:700px){.dyn-burp-grid.is-split{grid-template-columns:1fr}}
 .dyn-burp-pane{border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden;display:flex;flex-direction:column;min-width:0}
 .dyn-burp-ph{display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding:.45rem .7rem;background:#f8f9fc;border-bottom:1px solid var(--border);font-size:.78rem;font-weight:700}
 .dyn-burp-ph-meta{display:inline-flex;align-items:center;gap:.35rem;font-weight:500;color:var(--muted);font-size:.72rem}
 .dyn-burp-body{padding:.6rem .75rem;display:flex;flex-direction:column;gap:.55rem;min-width:0}
 .dyn-burp-line{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;font-weight:650;color:var(--text);background:#f3f4f6;padding:.35rem .55rem;border-radius:6px;overflow-wrap:anywhere;word-break:break-all;max-height:76px;overflow:auto}
-.dyn-burp-hdrs{width:100%;border-collapse:collapse;font-size:.75rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.dyn-burp-hdrs td{padding:.2rem .3rem;border-bottom:1px solid #f1f2f4;vertical-align:top;overflow-wrap:anywhere}
+.dyn-burp-hdrs{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.74rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.dyn-burp-hdrs td{padding:.22rem .3rem;border-bottom:1px solid #f1f2f4;vertical-align:top;overflow-wrap:anywhere}
 .dyn-burp-hdrs tr:last-child td{border-bottom:0}
-.dyn-burp-hdrs td:first-child{color:#4338ca;font-weight:600;width:1%;white-space:nowrap;padding-right:.75rem}
-.dyn-burp-hdrs td:last-child{word-break:break-word}
+.dyn-burp-hdrs td:first-child{color:#4338ca;font-weight:600;width:36%;white-space:normal;padding-right:.6rem}
+.dyn-burp-hdrs td:last-child{width:64%;word-break:break-word}
 .dyn-burp-subh{display:flex;align-items:center;justify-content:space-between;gap:.4rem;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .dyn-burp-pre{background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:.55rem .65rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;line-height:1.48;white-space:pre-wrap;word-break:break-word;margin:0;max-height:290px;overflow:auto}
 .dyn-burp-raw{max-height:400px;background:#0f172a;color:#e2e8f0;border-color:#1e293b}
@@ -1626,8 +1735,25 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynlc-rule:first-child{border-top:0}
 .dynlc-rule .rid{display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;color:#4b5563}
 .dynlc-rule .rt{display:block;margin-top:.1rem;color:var(--text)}
-.dynlc-probe{display:grid;grid-template-columns:minmax(0,1fr) auto 1.5rem;gap:.5rem;align-items:center;padding:.4rem 0;font-size:.84rem}
-.dynlc-probe .n{text-align:right;font-variant-numeric:tabular-nums;color:#374151}
+.dynlc-probe{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.5rem;align-items:start;width:100%;border-radius:8px;padding:.45rem .45rem;font:inherit;font-size:.8rem;color:var(--text);transition:background .12s}
+.dynlc-probe:hover{background:#f3f4f6}
+.dynlc-probe.is-filtered{background:#eef2ff;box-shadow:inset 0 0 0 1px #c7d2fe}
+.dynlc-probe.is-off{opacity:.68}
+.dynp-sw-btn{border:0;background:none;padding:0;margin:0;cursor:pointer;display:inline-flex;align-items:center}
+.dynp-sw-btn:disabled{cursor:default;opacity:.85}
+.dynp-main{border:0;background:none;padding:0;margin:0;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;min-width:0}
+.dynp-main:disabled{cursor:default}
+.dynp-sw{width:30px;height:17px;border-radius:999px;background:#d1d5db;position:relative;flex:none;margin-top:.14rem;transition:background .15s}
+.dynp-sw::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);transition:transform .15s}
+.dynp-sw.is-on{background:var(--accent)}
+.dynp-sw.is-on::after{transform:translateX(13px)}
+.dynp-sw-btn:not(:disabled):focus-visible .dynp-sw{box-shadow:0 0 0 3px rgba(79,70,229,.28)}
+.dynp-info{min-width:0;display:flex;flex-direction:column;gap:.24rem}
+.dynp-t{font-weight:550;line-height:1.3;overflow-wrap:anywhere}
+.dynp-meta{display:flex;align-items:center;justify-content:space-between;gap:.4rem;min-width:0}
+.dynp-sub{font-size:.69rem;color:var(--muted);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dynp-r{display:inline-flex;align-items:center;gap:.35rem;flex:none}
+.dynlc-probe .n{text-align:right;font-variant-numeric:tabular-nums;font-weight:600;color:#374151;font-size:.76rem;min-width:1rem}
 .dyn-results{display:flex;flex-direction:column;gap:1rem}
 .dynr-head{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
 .dynr-head h2{margin:0;font-size:1.5rem;margin-right:auto}
@@ -1665,8 +1791,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynr-table td.t{white-space:normal;min-width:10rem}
 .dynr-table .sub{display:block;font-size:.72rem;color:#4b5563;margin-top:.15rem;white-space:normal}
 .dyn-stack{container-type:inline-size}
+@container (max-width:1240px){.dynlc.has-ai{grid-template-columns:240px minmax(0,1fr)}.dynlc.has-ai>.dynlc-ai{grid-column:1/-1;max-height:none}}
 @container (max-width:1150px){.dynlc{grid-template-columns:240px minmax(0,1fr)}.dynlc>.dynlc-rules{grid-column:1/-1}}
-@container (max-width:720px){.dynlc,.dynlc.no-rules,.dynr{grid-template-columns:minmax(0,1fr)}.dynlc>.dynlc-main{order:-1}.dynr-dh .btn{margin-left:0}.dynlc-body{max-height:none}}
+@container (max-width:720px){.dynlc,.dynlc.no-rules,.dynlc.has-ai,.dynlc.is-wide.has-ai,.dynr{grid-template-columns:minmax(0,1fr)}.dynlc>.dynlc-main{order:-1}.dynr-dh .btn{margin-left:0}.dynlc-body,.dynlc-ai{max-height:none}}
 .dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
 .dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
 .dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
@@ -1765,17 +1892,53 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-probe-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .dyn-probe-id{font-size:.76rem}
 .dyn-probe-rules{font-size:.78rem;color:var(--accent-h)}
-/* AI Assistant on dynamic analysis (D4a): the mode row, the safety floor and probe drafts. */
+/* AI Assistant on dynamic analysis (D4a): overview cards, budget meters, safety floor, drafts, audit log. */
 .dyn-agent-head{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.5rem}
 .dyn-agent-head label{display:flex;align-items:center;gap:.4rem;font-size:.85rem}
 .dyn-agent-head select{height:30px;border:1px solid var(--border);border-radius:8px;background:var(--card);font:inherit;font-size:.82rem;padding:0 .5rem}
-.dyn-floor summary{cursor:pointer;font-size:.85rem;color:var(--muted)}
-.dyn-floor ol{margin:.4rem 0 0;padding-left:1.3rem;font-size:.82rem;color:var(--muted)}
-.dyn-floor li{margin:.15rem 0}
-.dyn-draft{border:1px solid var(--border);border-radius:10px;padding:.6rem .7rem;margin-bottom:.5rem}
+.dyn-ag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.85rem;margin-bottom:.75rem}
+@media (max-width:760px){.dyn-ag-grid{grid-template-columns:1fr}}
+.dyn-ag-panel{border:1px solid var(--border);border-radius:12px;background:#fafbfd;padding:.85rem 1rem;display:flex;flex-direction:column;gap:.55rem;min-width:0}
+.dyn-ag-ph{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.dyn-ag-pt{font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.dyn-ag-mode-row{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.dyn-ag-mode-row select{height:34px;min-width:165px;border:1px solid var(--border);border-radius:8px;background:#fff;font:inherit;font-size:.84rem;font-weight:600;padding:0 .65rem;color:var(--text)}
+.dyn-ag-mode-desc{font-size:.79rem;color:var(--muted);line-height:1.45;margin:0}
+.dyn-ag-meter{display:flex;flex-direction:column;gap:.25rem}
+.dyn-ag-meter-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem;font-size:.8rem}
+.dyn-ag-meter-top strong{font-variant-numeric:tabular-nums}
+.dyn-ag-track{height:7px;border-radius:999px;background:#e5e7eb;overflow:hidden}
+.dyn-ag-track>span{display:block;height:100%;border-radius:999px;background:var(--accent);transition:width .2s}
+.dyn-ag-track.is-warn>span{background:#d97706}
+.dyn-ag-track.is-over>span{background:#dc2626}
+.dyn-ag-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6rem;margin-bottom:.75rem}
+@media (max-width:760px){.dyn-ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.dyn-ag-stat{border:1px solid var(--border);border-radius:10px;background:#fff;padding:.55rem .75rem;display:flex;flex-direction:column;gap:.12rem}
+.dyn-ag-stat-v{font-size:1.15rem;font-weight:750;font-variant-numeric:tabular-nums;color:var(--text);line-height:1.2}
+.dyn-ag-stat-k{font-size:.73rem;color:var(--muted)}
+.dyn-floor{border:1px solid var(--border);border-radius:10px;background:#fafbfd;padding:.55rem .8rem}
+.dyn-floor summary{cursor:pointer;font-size:.82rem;font-weight:600;color:var(--text);display:flex;align-items:center;gap:.4rem;list-style:none}
+.dyn-floor summary::-webkit-details-marker{display:none}
+.dyn-floor ol{margin:.55rem 0 .15rem;padding-left:1.3rem;font-size:.8rem;color:var(--muted);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.3rem 1.25rem}
+@media (max-width:760px){.dyn-floor ol{grid-template-columns:1fr}}
+.dyn-floor li{margin:0;line-height:1.4}
+.dyn-draft{border:1px solid var(--border);border-radius:10px;padding:.7rem .85rem;margin-bottom:.55rem;background:#fff}
 .dyn-draft-head{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .dyn-draft-src pre{margin:.5rem 0 0;max-height:320px;overflow:auto}
-/* The refusal reason is a sentence, not a value: let it wrap instead of widening the table. */
+.dyn-ag-tabs{display:flex;align-items:flex-end;gap:.35rem;border-bottom:1px solid var(--border);margin:.95rem 0 .8rem;flex-wrap:wrap}
+.dyn-draft-modal{width:min(840px,96vw);max-height:88vh}
+.dyn-draft-modal .cm-body{gap:.85rem}
+.dyn-draft-codeh{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.3rem;font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.dyn-draft-modal pre.chat-code{margin:0;max-height:340px;font-size:.77rem}
+.dyn-audit-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin:0 0 .55rem}
+.dyn-audit-head h4{margin:0;font-size:.96rem}
+.dyn-audit-bar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin-bottom:.6rem}
+.dyn-audit-tbl td{vertical-align:top}
+.dyn-audit-act{font-weight:650;color:var(--text);font-size:.83rem;line-height:1.3}
+.dyn-audit-id{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.71rem;color:var(--muted);margin-top:.12rem}
+.dyn-audit-meta{font-size:.74rem;color:var(--muted);margin-top:.22rem}
+.dyn-audit-reason{white-space:normal!important;max-width:28rem;min-width:12rem;line-height:1.4;font-size:.8rem}
+.dyn-reason-tag{display:inline-block;padding:.05rem .4rem;border-radius:5px;font-size:.68rem;font-weight:700;background:#f3f4f6;color:#374151;border:1px solid #e5e7eb;margin-right:.35rem;vertical-align:1px}
 #dyn-agent-card .dyn-table td:last-child{white-space:normal;max-width:30rem;min-width:12rem}
 .dyn-table-wrap{overflow-x:auto}
 #agents-table td:first-child{white-space:normal;min-width:15rem}
@@ -1812,6 +1975,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .ag-tool-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.73rem}
 .ag-foot{align-items:center}
 .ag-foot .cfgp-note{margin-right:auto;margin-top:0}
+.ag-body.is-locked .ag-sec{background:#f3f4f6;border-color:#e5e7eb}
+.ag-body.is-locked input,.ag-body.is-locked select,.ag-body.is-locked textarea,.ag-body.is-locked .ag-tool-chip,.ag-body.is-locked .ag-check-card{background:#e9ecf0!important;color:#6b7280!important;border-color:#d1d5db!important;cursor:not-allowed!important}
+.ag-body.is-locked .ag-tool-chip:has(input:checked){background:#e2e6ee!important;border-color:#cbd5e1!important;color:#475569!important}
 @media(max-width:640px){.ag-sec .cfgp-row2,.ag-tools-grid{grid-template-columns:1fr}}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
@@ -2218,6 +2384,7 @@ window.onChatProviderChange = function() {
   const catalog = modelCatalog(provider);
   modelSelect.innerHTML = (catalog || []).map(m => `<option value="${escAttr(m.value)}">${esc(m.label)}</option>`).join('');
   modelSelect.hidden = !catalog;
+  window.syncChatPickers?.();
 };
 
 /* ── Claude OAuth status/import (provider = claude-oauth) ──
@@ -2574,6 +2741,7 @@ const ICONS = {
   copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
   layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
   braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
 };
 function ico(name, cls = '') {
   return `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -4025,6 +4193,23 @@ function agentToolWarning(provider) {
        + `tool definitions, but this build has not verified that its models honor them. Give this agent a fallback provider.</div>`;
 }
 
+function agentModelControlHtml(fieldId, provider, selected, emptyLabel, disabled = false) {
+  const cat = provider && typeof modelCatalog === 'function' ? modelCatalog(provider) : null;
+  const disAttr = disabled ? ' disabled' : '';
+  if (cat && cat.length) {
+    const hasSel = selected && cat.some(m => m.value === selected);
+    return `<select class="ctl" id="${fieldId}"${disAttr}>`
+      + `<option value=""${selected ? '' : ' selected'}>${esc(emptyLabel)}</option>`
+      + (!hasSel && selected ? `<option value="${escAttr(selected)}" selected>${esc(selected)}</option>` : '')
+      + cat.map(m => `<option value="${escAttr(m.value)}"${m.value === selected ? ' selected' : ''}>${esc(m.label)}</option>`).join('')
+      + `</select>`;
+  }
+  if (!provider) {
+    return `<select class="ctl" id="${fieldId}" disabled title="Select a provider first"><option value="">${esc(emptyLabel)}</option></select>`;
+  }
+  return `<input class="ctl" id="${fieldId}" value="${escAttr(selected || '')}" placeholder="${escAttr(emptyLabel)}"${disAttr}>`;
+}
+
 function renderAgentsSection() {
   const d = _agentsCache;
   if (!d) return '';
@@ -4033,7 +4218,7 @@ function renderAgentsSection() {
     const fb = (a.fallback || []).map(f => esc(providerLabel(f.provider))).join(', ');
     const caps = a.provider ? agentCapsOf(a.provider) : null;
     return `<tr>
-      <td><strong>${esc(a.name)}</strong>${a.builtin ? ' <span class="badge badge-info">built-in</span>' : ''}
+      <td><button type="button" class="btn-link" onclick="editAgent('${escAttr(a.id)}')" style="font-weight:700;color:var(--text);text-align:left;padding:0;text-decoration:none" title="${a.builtin ? 'Inspect built-in agent (read-only)' : 'Edit ' + escAttr(a.name)}">${esc(a.name)}</button>${a.builtin ? ' <span class="badge badge-info">built-in</span>' : ''}
           <div class="muted small">${esc(a.description || a.id)}</div>
           ${a.role_hash ? `<div class="muted mono small">role ${esc(a.role_hash)}</div>` : ''}</td>
       <td>${where}${caps && caps.tool_use === 'experimental' ? ' <span class="badge badge-medium">experimental tools</span>' : ''}
@@ -4043,8 +4228,7 @@ function renderAgentsSection() {
           ${a.data_policy === 'local_only' ? '<div class="muted small">local only</div>' : ''}
           ${a.can_spawn ? '<div class="muted small">may delegate</div>' : ''}</td>
       <td>
-        ${a.builtin ? '' : `<button class="btn btn-ghost btn-sm" onclick="editAgent('${escAttr(a.id)}')">Edit</button>`}
-        <button class="btn btn-ghost btn-sm" onclick="copyAgent('${escAttr(a.id)}')">Copy</button>
+        <button class="btn btn-ghost btn-sm" onclick="editAgent('${escAttr(a.id)}')">${a.builtin ? 'View' : 'Edit'}</button>
         ${a.builtin ? '' : `<button class="btn btn-ghost btn-sm" onclick="deleteAgent('${escAttr(a.id)}')">Delete</button>`}
       </td></tr>`;
   }).join('');
@@ -4066,8 +4250,10 @@ function renderAgentsSection() {
 
 function renderAgentForm() {
   const d = _agentsCache;
-  const creating = _agentOpenForm === '__new__' || !d.agents.some(a => a.id === _agentOpenForm && !a.builtin);
+  const creating = _agentOpenForm === '__new__' || !d.agents.some(a => a.id === _agentOpenForm);
   const a = (creating ? _agentDraft : d.agents.find(x => x.id === _agentOpenForm)) || {};
+  const locked = !creating && !!a.builtin;
+  const dis = locked ? ' disabled' : '';
   const copySource = creating && a._copyFrom ? a._copyFrom : '';
   const sel = (v, x) => v === x ? ' selected' : '';
   const allow = new Set(a.tools_allowlist || []);
@@ -4081,22 +4267,25 @@ function renderAgentForm() {
     </div>` : '';
   const title = copySource
     ? `Duplicate AI Agent <span class="badge badge-info">from ${esc(copySource)}</span>`
-    : (creating ? 'Create AI Agent' : `Edit ${esc(a.name || a.id)}`);
+    : (creating ? 'Create AI Agent' : (locked ? `${esc(a.name || a.id)} <span class="badge badge-info">built-in · read-only</span>` : `Edit ${esc(a.name || a.id)}`));
   const subtitle = copySource
     ? 'Adjust the ID, role, or safety scope for this copy. Changes will not affect the original agent.'
     : (creating
       ? 'Configure a specialized assistant with its own model, permission cap, and tool access.'
-      : `Editing definition "${esc(a.id)}". Server safety limits still enforce every call.`);
+      : (locked
+        ? 'Built-in agent definitions are read-only templates. Click Copy as new below to customize your own version.'
+        : `Editing definition "${esc(a.id)}". Server safety limits still enforce every call.`));
   const tools = d.tools || [];
+  const allowAll = allow.size === 0;
   const toolsHtml = tools.map(t =>
-    `<label class="ag-tool-chip" title="${escAttr(t)}"><input type="checkbox" class="ag-tool" value="${escAttr(t)}"${allow.has(t) ? ' checked' : ''} onchange="agToolsChanged()"><span>${esc(t)}</span></label>`
+    `<label class="ag-tool-chip" title="${escAttr(t)}"><input type="checkbox" class="ag-tool" value="${escAttr(t)}"${(allowAll || allow.has(t)) ? ' checked' : ''}${dis} onchange="agToolsChanged()"><span>${esc(t)}</span></label>`
   ).join('');
   return `
     <div class="ae-overlay" id="agent-form" onclick="if(event.target===this)closeAgentForm()">
       <div class="cm-modal ag-modal" role="dialog" aria-modal="true" aria-labelledby="ag-dlg-title">
         <div class="ag-head">
           <div class="ag-head-main">
-            <div class="ag-head-ico">${ico(copySource ? 'copy' : 'sparkles')}</div>
+            <div class="ag-head-ico">${ico(copySource ? 'copy' : locked ? 'shield' : 'sparkles')}</div>
             <div>
               <h3 id="ag-dlg-title">${title}</h3>
               <p>${subtitle}</p>
@@ -4104,61 +4293,62 @@ function renderAgentForm() {
           </div>
           <button type="button" class="ag-close" onclick="closeAgentForm()" aria-label="Close dialog">${ico('x')}</button>
         </div>
-        <div class="cm-body ag-body">
+        <div class="cm-body ag-body${locked ? ' is-locked' : ''}">
           ${tplHtml}
           <div class="ag-sec">
             <div class="ag-sec-head"><span class="ag-sec-title">Identity</span><span class="ag-sec-hint">Name shown in the assistant picker</span></div>
             <div class="cfgp-row2">
-              <label>Name<input class="ctl" id="ag-name" value="${escAttr(a.name || '')}" placeholder="e.g. API Security Reviewer" oninput="agNameInput(this.value)"></label>
+              <label>Name<input class="ctl" id="ag-name" value="${escAttr(a.name || '')}"${dis} placeholder="e.g. API Security Reviewer" oninput="agNameInput(this.value)"></label>
               <label>Agent ID<input class="ctl" id="ag-id" value="${escAttr(a.id || '')}" ${creating ? '' : 'disabled'} placeholder="e.g. api-reviewer" oninput="this.dataset.touched='1'" autocomplete="off" spellcheck="false"></label>
             </div>
-            <label>Description<input class="ctl" id="ag-desc" value="${escAttr(a.description || '')}" placeholder="Short summary of what this agent focuses on"></label>
+            <label>Description<input class="ctl" id="ag-desc" value="${escAttr(a.description || '')}"${dis} placeholder="Short summary of what this agent focuses on"></label>
           </div>
 
           <div class="ag-sec">
             <div class="ag-sec-head"><span class="ag-sec-title">Model &amp; Fallback</span><span class="ag-sec-hint">Defaults to the scan provider when left blank</span></div>
             <div class="cfgp-row2">
-              <label>Provider<select class="ctl" id="ag-provider" onchange="agentProviderChanged()">${providerDropdownOptionsHtml(_configCache, a.provider || '', 'Scan default')}</select></label>
-              <label>Model<input class="ctl" id="ag-model" value="${escAttr(a.model || '')}" placeholder="provider default"></label>
+              <label>Provider<select class="ctl" id="ag-provider"${dis} onchange="agentProviderChanged()">${providerDropdownOptionsHtml(_configCache, a.provider || '', 'Scan default')}</select></label>
+              <label>Model<span id="ag-model-wrap" style="display:block;width:100%">${typeof agentModelControlHtml === 'function' ? agentModelControlHtml('ag-model', a.provider || '', a.model || '', 'Provider default', locked) : `<input class="ctl" id="ag-model" value="${escAttr(a.model || '')}"${dis} placeholder="provider default">`}</span></label>
             </div>
             <div id="ag-caps">${agentToolWarning(a.provider || '')}</div>
             <div class="cfgp-row2">
-              <label>Fallback provider<select class="ctl" id="ag-fb-provider">${providerDropdownOptionsHtml(_configCache, (a.fallback || [])[0]?.provider || '', 'None')}</select></label>
-              <label>Fallback model<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}" placeholder="optional"></label>
+              <label>Fallback provider<select class="ctl" id="ag-fb-provider"${dis} onchange="agentFallbackProviderChanged()">${providerDropdownOptionsHtml(_configCache, (a.fallback || [])[0]?.provider || '', 'None')}</select></label>
+              <label>Fallback model<span id="ag-fb-model-wrap" style="display:block;width:100%">${typeof agentModelControlHtml === 'function' ? agentModelControlHtml('ag-fb-model', (a.fallback || [])[0]?.provider || '', (a.fallback || [])[0]?.model || '', 'Optional (provider default)', locked) : `<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}"${dis} placeholder="optional">`}</span></label>
             </div>
           </div>
 
           <div class="ag-sec">
             <div class="ag-sec-head"><span class="ag-sec-title">Permissions &amp; Safety</span><span class="ag-sec-hint">Can only narrow the session limits</span></div>
             <div class="cfgp-row2">
-              <label>Permission cap<select class="ctl" id="ag-cap" title="The most this agent may ever do. It only narrows the session's own mode, never raises it: 'bypass' means it adds no limit of its own.">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c === 'bypass' ? 'bypass (no extra limit)' : c)}</option>`).join('')}</select></label>
-              <label>Data policy<select class="ctl" id="ag-policy">${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
+              <label>Permission cap<select class="ctl" id="ag-cap"${dis} title="The most this agent may ever do. It only narrows the session's own mode, never raises it: 'bypass' means it adds no limit of its own.">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c === 'bypass' ? 'bypass (no extra limit)' : c)}</option>`).join('')}</select></label>
+              <label>Data policy<select class="ctl" id="ag-policy"${dis}>${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
             </div>
             <div class="cfgp-row2">
-              <label>Max device actions<input class="ctl" id="ag-actions" type="number" min="1" value="${escAttr((a.budget || {}).max_actions || '')}" placeholder="server limit"></label>
-              <label>Max tool rounds<input class="ctl" id="ag-turns" type="number" min="1" value="${escAttr((a.budget || {}).max_turns || '')}" placeholder="server limit"></label>
+              <label>Max device actions<input class="ctl" id="ag-actions" type="number" min="1" value="${escAttr((a.budget || {}).max_actions || '')}"${dis} placeholder="server limit"></label>
+              <label>Max tool rounds<input class="ctl" id="ag-turns" type="number" min="1" value="${escAttr((a.budget || {}).max_turns || '')}"${dis} placeholder="server limit"></label>
             </div>
-            <label class="ag-check-card"><input type="checkbox" id="ag-spawn" ${a.can_spawn ? 'checked' : ''}>
+            <label class="ag-check-card"><input type="checkbox" id="ag-spawn" ${a.can_spawn ? 'checked' : ''}${dis}>
               <span><strong>Allow sub-agent delegation</strong><br><span class="muted small">May call spawn_agent / await_agents. Spawned sub-agents can never delegate further or exceed this agent's permissions.</span></span></label>
           </div>
 
           <div class="ag-sec">
             <div class="ag-sec-head"><span class="ag-sec-title">Role Prompt</span><span class="ag-sec-hint">Appended to system prompt (max 4 KB)</span></div>
-            <textarea class="ctl" id="ag-role" rows="4" style="height:auto;padding:.55rem .75rem" placeholder="Focus on network traffic, certificate pinning, and insecure storage...">${esc(a.role_prompt || '')}</textarea>
+            <textarea class="ctl" id="ag-role" rows="4" style="height:auto;padding:.55rem .75rem"${dis} placeholder="Focus on network traffic, certificate pinning, and insecure storage...">${esc(a.role_prompt || '')}</textarea>
           </div>
 
           <div class="ag-sec">
             <div class="ag-sec-head">
               <span class="ag-sec-title">Allowed Tools</span>
-              <span class="ag-sec-hint"><span id="ag-tools-count">${allow.size ? `${allow.size} selected` : 'All tools allowed'}</span>${tools.length ? ` · <button type="button" class="btn-link" onclick="agClearTools()">Allow all</button>` : ''}</span>
+              <span class="ag-sec-hint"><span id="ag-tools-count">${allowAll ? `All tools allowed (${tools.length})` : `${allow.size} of ${tools.length} selected`}</span>${tools.length && !locked ? ` · <button type="button" class="btn-link" onclick="agAllowAllTools()">Allow all</button> · <button type="button" class="btn-link" onclick="agClearTools()">Clear</button>` : ''}</span>
             </div>
             <div class="ag-tools-grid" id="ag-tools">${toolsHtml}</div>
           </div>
         </div>
         <div class="cm-foot ag-foot">
+          ${!creating ? `<button type="button" class="btn ${locked ? 'btn-primary' : 'btn-ghost btn-sm'}" onclick="copyAgent('${escAttr(a.id)}')">${ico('copy')} Copy as new</button>` : ''}
           <div id="ag-note" class="cfgp-note"></div>
-          <button type="button" class="btn btn-outline" onclick="closeAgentForm()">Cancel</button>
-          <button type="button" class="btn btn-primary" onclick="saveAgent()">${copySource ? 'Create copy' : (creating ? 'Create agent' : 'Save changes')}</button>
+          <button type="button" class="btn btn-outline" onclick="closeAgentForm()">${locked ? 'Close' : 'Cancel'}</button>
+          ${locked ? '' : `<button type="button" class="btn btn-primary" onclick="saveAgent()">${copySource ? 'Create copy' : (creating ? 'Create agent' : 'Save changes')}</button>`}
         </div>
       </div>
     </div>`;
@@ -4192,13 +4382,23 @@ window.agApplyTemplate = function(sourceId) {
 };
 
 window.agToolsChanged = function() {
-  const n = document.querySelectorAll('#agent-form input.ag-tool:checked').length;
+  const boxes = [...document.querySelectorAll('#agent-form input.ag-tool')];
+  const n = boxes.filter(el => el.checked).length;
   const el = document.getElementById('ag-tools-count');
-  if (el) el.textContent = n ? `${n} selected` : 'All tools allowed';
+  if (el) {
+    el.textContent = !boxes.length ? 'All tools allowed'
+      : n === boxes.length ? `All tools allowed (${n})`
+      : `${n} of ${boxes.length} selected`;
+  }
+};
+
+window.agAllowAllTools = function() {
+  document.querySelectorAll('#agent-form input.ag-tool').forEach(el => { el.checked = true; });
+  agToolsChanged();
 };
 
 window.agClearTools = function() {
-  document.querySelectorAll('#agent-form input.ag-tool:checked').forEach(el => { el.checked = false; });
+  document.querySelectorAll('#agent-form input.ag-tool').forEach(el => { el.checked = false; });
   agToolsChanged();
 };
 
@@ -4229,8 +4429,16 @@ document.addEventListener('keydown', ev => {
   }
 });
 window.agentProviderChanged = function() {
+  const p = document.getElementById('ag-provider')?.value || '';
   const box = document.getElementById('ag-caps');
-  if (box) box.innerHTML = agentToolWarning(document.getElementById('ag-provider')?.value || '');
+  if (box) box.innerHTML = agentToolWarning(p);
+  const mw = document.getElementById('ag-model-wrap');
+  if (mw) mw.innerHTML = agentModelControlHtml('ag-model', p, '', 'Provider default');
+};
+window.agentFallbackProviderChanged = function() {
+  const p = document.getElementById('ag-fb-provider')?.value || '';
+  const fw = document.getElementById('ag-fb-model-wrap');
+  if (fw) fw.innerHTML = agentModelControlHtml('ag-fb-model', p, '', 'Optional (provider default)');
 };
 window.saveAgent = async function() {
   const note = document.getElementById('ag-note');
@@ -4240,10 +4448,16 @@ window.saveAgent = async function() {
   const budget = {};
   if (num('ag-actions')) budget.max_actions = num('ag-actions');
   if (num('ag-turns')) budget.max_turns = num('ag-turns');
+  const allTools = [...document.querySelectorAll('#agent-form input.ag-tool')];
+  const checkedTools = allTools.filter(o => o.checked).map(o => o.value);
+  if (allTools.length && !checkedTools.length) {
+    if (note) { note.textContent = 'Select at least one tool, or click Allow all.'; note.className = 'cfgp-note err'; }
+    return;
+  }
   const fbp = val('ag-fb-provider');
   const body = {
     name: val('ag-name'), description: val('ag-desc'), role_prompt: document.getElementById('ag-role')?.value || '',
-    tools_allowlist: [...document.querySelectorAll('#agent-form input.ag-tool:checked')].map(o => o.value),
+    tools_allowlist: allTools.length && checkedTools.length === allTools.length ? [] : checkedTools,
     provider: val('ag-provider'), model: val('ag-model'),
     fallback: fbp ? [{provider: fbp, model: val('ag-fb-model')}] : [],
     permission_cap: val('ag-cap'), budget, data_policy: val('ag-policy'),
@@ -5036,11 +5250,12 @@ async function renderTab(id, tab, detail, nav = {}) {
    Shown only when the server reports DYNAMIC_ENABLED and the scan is a finished .apk. Every
    request goes through api() or headers(), so the X-Api-Key check applies here too. */
 const dynGlobal = { enabled: false };
-const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
-                  session: null, verdicts: null, overrides: null, recTimer: null, focusOff: false,
+const dynView = { scanId: null, detail: null, sid: null, events: [], seen: new Set(), lastSeq: -1, state: null,
+                  session: null, verdicts: null, overrides: null, agentInfo: null, draftsPending: 0, recTimer: null, focusOff: false,
                   wasLive: false,          // the open session ran while this page was open: keep the focus view once it ends
                   scrollToConsole: false,  // a session picked from the table: bring its console into view
                   sub: 'sessions', pendingSub: null,
+                  aiOpen: false, probeFilter: null,
                   error: null, filter: '', ctl: null, probes: null,
                   src: 'all', only: false, follow: true, sel: null, evr: null, cnt: null, progAt: 0, panelsHidden: false, evSort: 'time', evDir: 'asc',   // the event list
                   view: 'events', flows: [], flowSeq: -1, flowSel: null, flowFilter: 'all', flowSort: 'time', flowDir: 'asc', flowPane: 'split', flowFmt: 'pretty', flowDetail: null, flowReveal: false, revealedHdrs: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
@@ -5364,12 +5579,15 @@ async function tabDynamic(el, id, detail, nav = {}) {
   }
   if (dynView.scanId !== id) {
     abortDynamicStream();
-    Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, evidence: null,
-      sub: dynView.pendingSub || 'sessions', pendingSub: null, prov: null, match: null, matchSig: '', resF: 'all', resQ: '',
+    Object.assign(dynView, {scanId: id, detail, sid: null, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, evidence: null,
+      sub: dynView.pendingSub || 'sessions', pendingSub: null, aiOpen: false, probeFilter: null, agentInfo: null, draftsPending: 0, prov: null, match: null, matchSig: '', resF: 'all', resQ: '',
       sessPage: 1, sessQ: '', resPage: 1, verdPage: 1, verdF: 'all', verdQ: ''});
-  } else if (dynView.pendingSub) {
-    dynView.sub = dynView.pendingSub;
-    dynView.pendingSub = null;
+  } else {
+    dynView.detail = detail;
+    if (dynView.pendingSub) {
+      dynView.sub = dynView.pendingSub;
+      dynView.pendingSub = null;
+    }
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   const [devices, probes, sessions, findings, agents, hist, runnerList] = await Promise.all([
@@ -5693,6 +5911,8 @@ function dynApplySub() {
     const el = document.getElementById(elId);
     if (el) el.hidden = !show;
   }
+  const inFocus = !!stack.classList.contains('is-focus');
+  document.getElementById('app')?.classList.toggle('main-wide', active === 'console' || inFocus);
 }
 
 function dynSetSub(sub) {
@@ -5743,10 +5963,173 @@ const DYN_AGENT_FLOOR = [
 function dynAgentCard(id) {
   return `
       <div class="card" id="dyn-agent-card">
-        <h3>AI Assistant</h3>
-        <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">What the assistant may do with this scan\u2019s dynamic analysis, and what it has done. The mode is enforced on the server, so nothing said in the chat can widen it.</p>
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:.75rem">
+          <div>
+            <h3 style="margin:0">AI Assistant &amp; Guardrails</h3>
+            <p class="muted" style="margin:.25rem 0 0;font-size:.84rem">Control what the assistant can perform on your device and review every tool decision enforced by the server.</p>
+          </div>
+        </div>
         <div id="dyn-agent-body"><div class="loading"><div class="spinner"></div></div></div>
       </div>`;
+}
+
+const DYN_TOOL_TITLES = {
+  dynamic_list_sessions: 'List dynamic sessions',
+  dynamic_get_events: 'Read runtime timeline events',
+  dynamic_get_flows: 'List HTTP traffic flows',
+  dynamic_get_flow_detail: 'Inspect HTTP flow detail',
+  dynamic_get_verdicts: 'Read finding verdicts',
+  dynamic_triage_session: 'Triage dynamic session',
+  dynamic_list_overrides: 'List verdict overrides',
+  dynamic_plan_session: 'Plan dynamic test run',
+  dynamic_propose_probe: 'Draft custom Frida probe',
+  dynamic_start_session: 'Start dynamic session on device',
+  dynamic_pause_session: 'Pause active session',
+  dynamic_resume_session: 'Resume paused session',
+  dynamic_reattach_session: 'Reattach Frida probes',
+  dynamic_stop_session: 'Stop & detach session',
+  dynamic_finalize_session: 'Finalize session & correlate verdicts',
+  dynamic_ui_dump: 'Inspect device UI hierarchy',
+  dynamic_ui_act: 'Perform UI action on device',
+  dynamic_mark_evidence: 'Attach evidence to finding',
+  dynamic_unmark_evidence: 'Remove attached evidence',
+  dynamic_set_override: 'Override finding verdict',
+  dynamic_tick_checklist: 'Update verification checklist',
+};
+const DYN_TIER_META = {
+  read: ['Read-only', 'badge'],
+  observe: ['Session record', 'badge badge-info'],
+  modify_device: ['Device control', 'badge badge-medium'],
+};
+const DYN_DECISION_META = {
+  allow: ['Allowed', 'badge-done'],
+  ask: ['Asked user', 'badge-medium'],
+  deny: ['Blocked', 'badge-high'],
+};
+const DYN_APPROVER_LABEL = {
+  user: 'Approved by analyst',
+  auto_accept: 'Auto (Accept edits)',
+  bypass_mode: 'Auto (Bypass mode)',
+};
+function dynHumanTool(tool) {
+  if (!tool) return 'Unknown action';
+  if (DYN_TOOL_TITLES[tool]) return DYN_TOOL_TITLES[tool];
+  const s = String(tool).replace(/^dynamic_/, '').replace(/_/g, ' ').trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : String(tool);
+}
+function dynHumanModeLabel(mode) {
+  const m = DYN_AGENT_MODES.find(x => x[0] === mode);
+  return m ? m[1] : (mode || 'Ask');
+}
+function dynHumanReason(a) {
+  const raw = String(a?.reason || '').trim();
+  if (!raw) {
+    if (a?.decision === 'ask') return {tag: '', text: 'Paused for analyst approval before running.'};
+    if (a?.decision === 'allow') return {tag: '', text: 'Executed under active policy.'};
+    return {tag: '', text: '\u2014'};
+  }
+  const m = /^([a-z0-9_]+):\s*(.+)$/i.exec(raw);
+  if (!m) return {tag: '', text: raw};
+  const tagMap = {
+    plan_mode: 'Plan mode',
+    ask_mode: 'Ask mode',
+    accept_mode: 'Accept edits',
+    budget_exhausted: 'Budget reached',
+    scope_locked: 'Out of scope',
+    rate_limited: 'Rate limit',
+  };
+  const tag = tagMap[m[1]] || m[1].replace(/_/g, ' ');
+  return {tag, text: m[2]};
+}
+function dynAuditTime(ms) {
+  if (!ms) return {short: '\u2014', full: ''};
+  const d = new Date(ms);
+  return {
+    short: d.toLocaleString([], {month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false}),
+    full: d.toLocaleString(),
+  };
+}
+function dynSetAuditFilter(f) {
+  dynView.auditState = {...(dynView.auditState || {}), filter: f || 'all', page: 1};
+  dynRenderAuditTable();
+}
+function dynSetAuditQuery(q) {
+  dynView.auditState = {...(dynView.auditState || {}), q: q || '', page: 1};
+  dynRenderAuditTable();
+}
+function dynSetAuditPage(p) {
+  dynView.auditState = {...(dynView.auditState || {}), page: Math.max(1, Number(p) || 1)};
+  dynRenderAuditTable();
+}
+function dynRenderAuditTable() {
+  const wrap = document.getElementById('dyn-audit-wrap');
+  if (!wrap) return;
+  const st = dynView.auditState || (dynView.auditState = {filter: 'all', q: '', page: 1, actions: []});
+  const all = st.actions || [];
+  const f = st.filter || 'all';
+  const q = (st.q || '').trim().toLowerCase();
+  const counts = {all: all.length, allow: 0, ask: 0, deny: 0};
+  all.forEach(a => { if (a.decision in counts) counts[a.decision]++; });
+  const rows = all.filter(a => {
+    if (f !== 'all' && a.decision !== f) return false;
+    if (!q) return true;
+    const hr = dynHumanReason(a);
+    return `${a.tool} ${dynHumanTool(a.tool)} ${a.tier} ${a.mode} ${a.decision} ${a.approver || ''} ${hr.tag} ${hr.text}`.toLowerCase().includes(q);
+  });
+  const perPage = 15;
+  const totalPages = Math.max(1, Math.ceil(rows.length / perPage));
+  const page = Math.min(Math.max(1, st.page || 1), totalPages);
+  st.page = page;
+  const slice = rows.slice((page - 1) * perPage, page * perPage);
+  const startN = rows.length ? (page - 1) * perPage + 1 : 0;
+  const endN = Math.min(page * perPage, rows.length);
+
+  wrap.querySelectorAll('.dyn-srcchip[data-af]').forEach(b => {
+    const k = b.dataset.af;
+    b.setAttribute('aria-pressed', String(k === f));
+    const n = b.querySelector('.n');
+    if (n) n.textContent = String(counts[k] ?? 0);
+  });
+  const cnt = document.getElementById('dyn-audit-count');
+  if (cnt) cnt.textContent = rows.length ? `Showing ${startN}\u2013${endN} of ${rows.length}` : '0 entries';
+
+  const body = document.getElementById('dyn-audit-body');
+  if (!body) return;
+  if (!all.length) {
+    body.innerHTML = `<p class="muted" style="font-size:.85rem;margin:.25rem 0 0">The assistant has not called any dynamic tool on this scan yet.</p>`;
+    return;
+  }
+  if (!slice.length) {
+    body.innerHTML = `<p class="muted" style="font-size:.85rem;margin:.25rem 0 0">No audit entries match your current filter.</p>`;
+    return;
+  }
+  body.innerHTML = `
+    <div class="dyn-table-wrap"><table class="dyn-table dyn-audit-tbl">
+      <thead><tr><th>When</th><th>Action</th><th>Access level</th><th>Mode &amp; outcome</th><th>Details</th></tr></thead>
+      <tbody>${slice.map(a => {
+        const tm = dynAuditTime(a.ts_ms);
+        const [tierLbl, tierCls] = DYN_TIER_META[a.tier] || [a.tier || 'Unknown', 'badge'];
+        const [decLbl, decCls] = DYN_DECISION_META[a.decision] || [a.decision || 'Unknown', 'badge'];
+        const modeLbl = dynHumanModeLabel(a.mode);
+        const appLbl = a.approver ? (DYN_APPROVER_LABEL[a.approver] || a.approver) : '';
+        const hr = dynHumanReason(a);
+        return `<tr>
+          <td class="mono small" title="${escAttr(tm.full)}" style="white-space:nowrap">${esc(tm.short)}</td>
+          <td><div class="dyn-audit-act">${esc(dynHumanTool(a.tool))}</div><div class="dyn-audit-id">${esc(a.tool)}</div></td>
+          <td><span class="${tierCls}">${esc(tierLbl)}</span></td>
+          <td>
+            <span class="badge ${decCls}">${esc(decLbl)}</span>
+            <div class="dyn-audit-meta">${esc(modeLbl)}${appLbl ? ' \u00b7 ' + esc(appLbl) : ''}</div>
+          </td>
+          <td class="dyn-audit-reason">${hr.tag ? `<span class="dyn-reason-tag">${esc(hr.tag)}</span>` : ''}<span class="muted">${esc(hr.text)}</span></td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    ${totalPages > 1 ? `<div class="dyn-pager" style="display:flex;align-items:center;justify-content:flex-end;gap:.45rem;margin-top:.65rem;font-size:.8rem">
+      <button type="button" class="btn btn-ghost btn-sm" ${page <= 1 ? 'disabled' : ''} onclick="dynSetAuditPage(${page - 1})">Previous</button>
+      <span class="muted">Page ${page} of ${totalPages}</span>
+      <button type="button" class="btn btn-ghost btn-sm" ${page >= totalPages ? 'disabled' : ''} onclick="dynSetAuditPage(${page + 1})">Next</button>
+    </div>` : ''}`;
 }
 
 async function dynAgentLoad(id) {
@@ -5757,69 +6140,196 @@ async function dynAgentLoad(id) {
     api(`/scans/${id}/dynamic/probe-drafts`).catch(() => [])]);
   if (!document.getElementById('dyn-agent-body') || dynView.scanId !== id) return;
   if (log.error) { box.innerHTML = `<div class="alert alert-error">${esc(log.error)}</div>`; return; }
+  dynView.agentInfo = log;
+  dynView.draftsPending = (drafts || []).filter(d => d.status === 'draft').length;
+  dynSyncAiBadges();
   const b = log.budget || {};
+  const actUsed = Number(b.actions_used ?? 0), actMax = Math.max(1, Number(b.max_actions ?? 30));
+  const minUsed = Number(b.minutes_used ?? 0), minMax = Math.max(1, Number(b.max_minutes ?? 60));
+  const actPct = Math.min(100, Math.round((actUsed / actMax) * 100));
+  const minPct = Math.min(100, Math.round((minUsed / minMax) * 100));
+  const actCls = actUsed >= actMax ? 'is-over' : actPct >= 80 ? 'is-warn' : '';
+  const minCls = minUsed >= minMax ? 'is-over' : minPct >= 80 ? 'is-warn' : '';
+  const curModeInfo = DYN_AGENT_MODES.find(x => x[0] === log.mode) || DYN_AGENT_MODES[1];
+  const actions = log.actions || [];
+  const allowN = actions.filter(a => a.decision === 'allow').length;
+  const askN = actions.filter(a => a.decision === 'ask').length;
+  const denyN = actions.filter(a => a.decision === 'deny').length;
+  dynView.auditState = {...(dynView.auditState || {filter: 'all', q: '', page: 1}), actions};
+
   box.innerHTML = `
-    <div class="dyn-agent-head">
-      <label>Mode
-        <select id="dyn-agent-mode" data-scan="${escAttr(id)}" data-sid="${escAttr(log.mode_from_session || '')}" data-was="${escAttr(log.mode || 'ask')}" ${log.mode_from_session ? '' : 'disabled'}>
-          ${DYN_AGENT_MODES.map(([k, label]) => `<option value="${k}" ${k === log.mode ? 'selected' : ''}>${esc(label)}</option>`).join('')}
-        </select>
-      </label>
-      <span class="muted" style="font-size:.82rem">${log.mode_from_session
-        ? `In force for session ${esc(dynSessNo(log.mode_from_session) ? '#' + dynSessNo(log.mode_from_session) : log.mode_from_session)} and for the chat.`
-        : 'The default until this scan has a session to set it on.'}</span>
-      <span class="nav-spacer"></span>
-      <span class="muted" style="font-size:.82rem">Budget ${log.scope === 'chat' ? 'for this chat' : 'across this scan'}: ${esc(String(b.actions_used ?? 0))}/${esc(String(b.max_actions ?? 0))} device actions, ${esc(String(b.minutes_used ?? 0))}/${esc(String(b.max_minutes ?? 0))} min <span title="A chat that spends its own budget drops back to reading and proposing until you continue it.">\u24d8</span></span>
+    <div class="dyn-ag-grid">
+      <div class="dyn-ag-panel">
+        <div class="dyn-ag-ph">
+          <span class="dyn-ag-pt">Permission mode</span>
+          <span class="badge ${log.mode === 'bypass' ? 'badge-high' : log.mode_from_session ? 'badge-info' : 'badge'}">${log.mode_from_session
+            ? esc(dynSessNo(log.mode_from_session) ? `Session #${dynSessNo(log.mode_from_session)}` : 'Active session')
+            : 'Default (pre-session)'}</span>
+        </div>
+        <div class="dyn-ag-mode-row">
+          <select id="dyn-agent-mode" data-scan="${escAttr(id)}" data-sid="${escAttr(log.mode_from_session || '')}" data-was="${escAttr(log.mode || 'ask')}" ${log.mode_from_session ? '' : 'disabled'}>
+            ${DYN_AGENT_MODES.map(([k, label]) => `<option value="${k}" ${k === log.mode ? 'selected' : ''}>${esc(label)}</option>`).join('')}
+          </select>
+          <span class="muted small">${log.mode_from_session ? 'Applies to session &amp; chat.' : 'Start a session to change live.'}</span>
+        </div>
+        <p class="dyn-ag-mode-desc">${esc(curModeInfo[2])}</p>
+      </div>
+      <div class="dyn-ag-panel">
+        <div class="dyn-ag-ph">
+          <span class="dyn-ag-pt">Safety budget (${log.scope === 'chat' ? 'this chat' : 'across this scan'})</span>
+          ${(actUsed >= actMax || minUsed >= minMax)
+            ? '<span class="badge badge-high">Limit reached \u2014 device control paused</span>'
+            : '<span class="badge badge-done">Within limit</span>'}
+        </div>
+        <div class="dyn-ag-meter">
+          <div class="dyn-ag-meter-top"><span>Device actions</span><strong>${esc(actUsed)} / ${esc(b.max_actions ?? 0)}</strong></div>
+          <div class="dyn-ag-track ${actCls}"><span style="width:${actPct}%"></span></div>
+        </div>
+        <div class="dyn-ag-meter">
+          <div class="dyn-ag-meter-top"><span>Session time budget</span><strong>${esc(minUsed)} / ${esc(b.max_minutes ?? 0)} min</strong></div>
+          <div class="dyn-ag-track ${minCls}"><span style="width:${minPct}%"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="dyn-ag-stats">
+      <div class="dyn-ag-stat"><span class="dyn-ag-stat-v">${actions.length}</span><span class="dyn-ag-stat-k">Total tool calls</span></div>
+      <div class="dyn-ag-stat"><span class="dyn-ag-stat-v" style="color:#15803d">${allowN}</span><span class="dyn-ag-stat-k">Allowed</span></div>
+      <div class="dyn-ag-stat"><span class="dyn-ag-stat-v" style="color:#b45309">${askN}</span><span class="dyn-ag-stat-k">Asked confirmation</span></div>
+      <div class="dyn-ag-stat"><span class="dyn-ag-stat-v" style="color:#b91c1c">${denyN}</span><span class="dyn-ag-stat-k">Blocked by policy</span></div>
     </div>
     <div id="dyn-agent-msg"></div>
-    <details class="dyn-floor"><summary>Safety floor (applies in every mode)</summary>
+    <details class="dyn-floor"><summary>${ico('shield')} Server safety guardrails (8 rules enforced in every mode)</summary>
       <ol>${DYN_AGENT_FLOOR.map(t => `<li>${esc(t)}</li>`).join('')}</ol></details>
-    ${dynDraftsHtml(id, drafts)}
-    <h4 style="margin:1rem 0 .35rem;font-size:.9rem">Audit log</h4>
-    ${(log.actions || []).length ? `<div class="dyn-table-wrap"><table class="dyn-table">
-      <thead><tr><th>When</th><th>Tool</th><th>Tier</th><th>Mode</th><th>Decision</th><th>Approved by</th><th>Reason</th></tr></thead>
-      <tbody>${log.actions.map(a => `<tr>
-        <td>${esc(new Date(a.ts_ms).toLocaleString())}</td>
-        <td class="mono">${esc(a.tool)}</td><td>${esc(a.tier)}</td><td>${esc(a.mode)}</td>
-        <td><span class="badge ${a.decision === 'deny' ? 'badge-high' : a.decision === 'ask' ? 'badge-medium' : 'badge-done'}">${esc(a.decision)}</span></td>
-        <td>${esc(a.approver || '\u2014')}</td><td class="muted">${esc(a.reason || '')}</td></tr>`).join('')}</tbody></table></div>`
-      : '<p class="muted" style="font-size:.85rem;margin:0">The assistant has not called a dynamic tool for this scan yet.</p>'}`;
+    ${(() => {
+      const agSub = dynView.agSub || (dynView.draftsPending > 0 ? 'drafts' : 'audit');
+      const dCount = (drafts || []).length;
+      return `
+        <div class="dyn-ag-tabs" role="tablist" aria-label="AI Assistant sections">
+          <button type="button" role="tab" class="dyn-tab${agSub === 'drafts' ? ' active' : ''}" id="dyn-ag-tab-drafts" data-agsub="drafts" aria-selected="${agSub === 'drafts'}" aria-controls="dyn-ag-pane-drafts" onclick="dynSetAgentSub('drafts')">Probe drafts <span class="tab-n">${dCount}${dynView.draftsPending ? ` \u00b7 ${dynView.draftsPending} pending` : ''}</span></button>
+          <button type="button" role="tab" class="dyn-tab${agSub === 'audit' ? ' active' : ''}" id="dyn-ag-tab-audit" data-agsub="audit" aria-selected="${agSub === 'audit'}" aria-controls="dyn-ag-pane-audit" onclick="dynSetAgentSub('audit')">Audit logs <span class="tab-n">${actions.length}</span></button>
+        </div>
+        <div id="dyn-ag-pane-drafts" role="tabpanel" aria-labelledby="dyn-ag-tab-drafts"${agSub === 'drafts' ? '' : ' hidden'}>
+          ${dynDraftsHtml(id, drafts)}
+        </div>
+        <div id="dyn-ag-pane-audit" role="tabpanel" aria-labelledby="dyn-ag-tab-audit"${agSub === 'audit' ? '' : ' hidden'}>
+          <div id="dyn-audit-wrap">
+            <div class="dyn-audit-head">
+              <h4>Audit log</h4>
+              <span class="muted small" id="dyn-audit-count"></span>
+            </div>
+            <div class="dyn-audit-bar">
+              <div class="dyn-srcs" role="group" aria-label="Filter audit log by decision">
+                <button type="button" class="dyn-srcchip" data-af="all" aria-pressed="true" onclick="dynSetAuditFilter('all')">All <span class="n">0</span></button>
+                <button type="button" class="dyn-srcchip" data-af="allow" aria-pressed="false" onclick="dynSetAuditFilter('allow')">Allowed <span class="n">0</span></button>
+                <button type="button" class="dyn-srcchip" data-af="ask" aria-pressed="false" onclick="dynSetAuditFilter('ask')">Asked <span class="n">0</span></button>
+                <button type="button" class="dyn-srcchip" data-af="deny" aria-pressed="false" onclick="dynSetAuditFilter('deny')">Blocked <span class="n">0</span></button>
+              </div>
+              <div class="dyn-filter" style="margin:0;padding:0;border:0;min-width:220px;flex:1 1 240px;max-width:340px">
+                <input type="search" class="ctl" id="dyn-audit-q" placeholder="Filter by action, mode, or reason\u2026" value="${escAttr(dynView.auditState?.q || '')}" oninput="dynSetAuditQuery(this.value)" style="width:100%;height:32px;font-size:.8rem">
+              </div>
+            </div>
+            <div id="dyn-audit-body"></div>
+          </div>
+        </div>`;
+    })()}`;
+  dynRenderAuditTable();
   dynBypassBanner(log.mode);   // a mode already in force when the tab opens, not only one just set
+}
+
+function dynSetAgentSub(sub) {
+  const next = sub === 'drafts' ? 'drafts' : 'audit';
+  dynView.agSub = next;
+  document.querySelectorAll('.dyn-ag-tabs [role="tab"]').forEach(t => {
+    const on = t.dataset.agsub === next;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+  });
+  const dPane = document.getElementById('dyn-ag-pane-drafts');
+  const aPane = document.getElementById('dyn-ag-pane-audit');
+  if (dPane) dPane.hidden = next !== 'drafts';
+  if (aPane) aPane.hidden = next !== 'audit';
 }
 
 function dynDraftsHtml(id, drafts) {
   const open = (drafts || []).filter(d => d.status === 'draft');
   const decided = (drafts || []).filter(d => d.status !== 'draft');
-  if (!drafts || !drafts.length) return '';
+  if (!drafts || !drafts.length) {
+    return `<p class="muted" id="dyn-drafts-anchor" style="font-size:.85rem;margin:.25rem 0 0">No Frida probe drafts have been proposed for this scan yet.</p>`;
+  }
   return `
-    <h4 style="margin:1rem 0 .35rem;font-size:.9rem">Probe drafts</h4>
-    <p class="muted" style="margin:0 0 .5rem;font-size:.85rem">A draft is text: it cannot run until you approve it, which copies it into your own probe directory and pins it by hash. Read the script before approving \u2014 it runs inside the app under Frida.</p>
+    <p class="muted" id="dyn-drafts-anchor" style="margin:0 0 .65rem;font-size:.83rem">A draft is text: it cannot run until you approve it, which copies it into your own probe directory and pins it by hash. Use <strong>View source</strong> to inspect the full manifest and Frida script before approving.</p>
     ${open.concat(decided).map(d => `
       <div class="dyn-draft" data-draft="${escAttr(d.id)}">
         <div class="dyn-draft-head">
-          <strong>${esc(d.title)}</strong> <span class="mono muted">${esc(d.probe_id)}</span>
-          <span class="badge ${d.status === 'approved' ? 'badge-done' : d.status === 'rejected' ? 'badge-high' : 'badge-medium'}">${esc(d.status)}</span>
+          <strong>${esc(d.title)}</strong> <span class="mono muted small">${esc(d.probe_id)}</span>
+          <span class="badge ${d.status === 'approved' ? 'badge-done' : d.status === 'rejected' ? 'badge-high' : 'badge-medium'}">${esc(d.status === 'draft' ? 'Pending review' : d.status)}</span>
           <span class="nav-spacer"></span>
-          <button type="button" class="btn btn-ghost btn-sm dyn-draft-view" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}">View source</button>
+          <button type="button" class="btn btn-outline btn-sm dyn-draft-view" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}">${ico('code')} View source</button>
           ${d.status === 'draft' ? `
           <button type="button" class="btn btn-outline btn-sm dyn-draft-act" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}" data-approve="0">Reject</button>
           <button type="button" class="btn btn-primary btn-sm dyn-draft-act" data-scan="${escAttr(id)}" data-draft="${escAttr(d.id)}" data-approve="1">Approve</button>` : ''}
         </div>
-        ${d.rationale ? `<p class="muted" style="margin:.25rem 0 0;font-size:.85rem">${esc(d.rationale)}</p>` : ''}
-        <p class="muted mono" style="margin:.25rem 0 0;font-size:.75rem">sha256 ${esc(d.sha256)}${d.decided_by ? ' \u00b7 ' + esc(d.status) + ' by ' + esc(d.decided_by) : ''}</p>
-        <div class="dyn-draft-src" hidden></div>
+        ${d.rationale ? `<p class="muted" style="margin:.3rem 0 0;font-size:.83rem">${esc(d.rationale)}</p>` : ''}
+        <p class="muted mono" style="margin:.25rem 0 0;font-size:.73rem" title="${escAttr(d.sha256 || '')}">sha256:${esc(String(d.sha256 || '').slice(0, 12))}${d.decided_by ? ' \u00b7 ' + esc(d.status) + ' by ' + esc(d.decided_by) : ''}</p>
       </div>`).join('')}`;
 }
 
+function dynCloseDraftModal() {
+  document.getElementById('dyn-draft-modal')?.remove();
+}
+
 async function dynDraftView(btn) {
-  const wrap = btn.closest('.dyn-draft'), box = wrap.querySelector('.dyn-draft-src');
-  if (!box.hidden) { box.hidden = true; return; }
-  box.hidden = false;
-  box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  const scanId = btn.dataset.scan, draftId = btn.dataset.draft;
+  dynCloseDraftModal();
+  const wrap = document.createElement('div');
+  wrap.className = 'ae-overlay';
+  wrap.id = 'dyn-draft-modal';
+  wrap.onclick = ev => { if (ev.target === wrap) dynCloseDraftModal(); };
+  wrap.innerHTML = `
+    <div class="cm-modal dyn-draft-modal" role="dialog" aria-modal="true" aria-labelledby="dyn-dm-title">
+      <div class="ag-head">
+        <div class="ag-head-main">
+          <div class="ag-head-ico">${ico('code')}</div>
+          <div>
+            <h3 id="dyn-dm-title">Probe draft source</h3>
+            <p class="mono small" id="dyn-dm-sub">Loading ${esc(draftId)}…</p>
+          </div>
+        </div>
+        <button type="button" class="ag-close" onclick="dynCloseDraftModal()" aria-label="Close dialog">${ico('x')}</button>
+      </div>
+      <div class="cm-body" id="dyn-dm-body"><div class="loading"><div class="spinner"></div></div></div>
+      <div class="cm-foot" id="dyn-dm-foot">
+        <button type="button" class="btn btn-outline" onclick="dynCloseDraftModal()">Close</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
   try {
-    const d = await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}`);
-    box.innerHTML = `<pre class="chat-code">${esc(d.manifest_yaml)}</pre><pre class="chat-code">${esc(d.script)}</pre>`;
-  } catch (e) { box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+    const d = await api(`/scans/${scanId}/dynamic/probe-drafts/${encodeURIComponent(draftId)}`);
+    if (!document.getElementById('dyn-draft-modal')) return;
+    document.getElementById('dyn-dm-title').innerHTML = `${esc(d.title || draftId)} <span class="badge ${d.status === 'approved' ? 'badge-done' : d.status === 'rejected' ? 'badge-high' : 'badge-medium'}">${esc(d.status === 'draft' ? 'Pending review' : d.status)}</span>`;
+    document.getElementById('dyn-dm-sub').textContent = `${d.probe_id || draftId} · sha256:${String(d.sha256 || '').slice(0, 16)}`;
+    document.getElementById('dyn-dm-body').innerHTML = `
+      ${d.rationale ? `<div class="cfgp-note" style="background:#f8f9fc;border:1px solid var(--border);border-radius:8px;padding:.55rem .75rem;color:var(--text)">${esc(d.rationale)}</div>` : ''}
+      <div>
+        <div class="dyn-draft-codeh"><span>Manifest (probe.yaml)</span><button type="button" class="btn-link" onclick="dynCopyText(this,'dyn-dm-yaml')">Copy YAML</button></div>
+        <pre class="chat-code" id="dyn-dm-yaml">${esc(d.manifest_yaml || '')}</pre>
+      </div>
+      <div>
+        <div class="dyn-draft-codeh"><span>Frida script (probe.js)</span><button type="button" class="btn-link" onclick="dynCopyText(this,'dyn-dm-js')">Copy script</button></div>
+        <pre class="chat-code" id="dyn-dm-js">${esc(d.script || '')}</pre>
+      </div>`;
+    const foot = document.getElementById('dyn-dm-foot');
+    if (foot) {
+      foot.innerHTML = d.status === 'draft'
+        ? `<button type="button" class="btn btn-outline dyn-draft-act" data-scan="${escAttr(scanId)}" data-draft="${escAttr(draftId)}" data-approve="0">Reject</button>
+           <button type="button" class="btn btn-primary dyn-draft-act" data-scan="${escAttr(scanId)}" data-draft="${escAttr(draftId)}" data-approve="1">Approve</button>
+           <button type="button" class="btn btn-ghost" onclick="dynCloseDraftModal()">Close</button>`
+        : `<button type="button" class="btn btn-outline" onclick="dynCloseDraftModal()">Close</button>`;
+    }
+  } catch (e) {
+    const body = document.getElementById('dyn-dm-body');
+    if (body) body.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
 }
 
 async function dynDraftDecide(btn) {
@@ -5827,10 +6337,38 @@ async function dynDraftDecide(btn) {
   if (approve && !confirm('Approve this probe into your probe directory? It will then be loadable in a session and run inside the app.')) return;
   const msg = document.getElementById('dyn-agent-msg');
   try {
-    await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}/decide`,
+    const res = await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}/decide`,
               {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({approve})});
+    dynCloseDraftModal();
     await dynAgentLoad(btn.dataset.scan);
+    if (approve) {
+      try { dynView.probes = await api('/dynamic/probes'); dynRenderSide(); } catch (_) {}
+      const liveNow = ['running', 'paused'].includes(dynView.state) && dynView.sid;
+      const msg2 = document.getElementById('dyn-agent-msg');
+      if (msg2) msg2.innerHTML = `<div class="alert alert-ok" style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+        <span>Probe <span class="mono">${esc(res.probe_id || '')}</span> approved and added to the hash-pinned Probe Library.</span>
+        ${liveNow ? `<button type="button" class="btn btn-primary btn-sm" onclick="dynEnableApprovedInLive('${escAttr(res.probe_id || '')}')">Enable &amp; reload in live session</button>` : ''}
+      </div>`;
+    }
   } catch (e) { if (msg) msg.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+async function dynEnableApprovedInLive(probeId) {
+  if (!probeId) return;
+  if (dynSetSub) dynSetSub('console');
+  await dynToggleProbe(probeId, true);
+}
+async function dynOpenProbeDrafts(scanId = dynView.scanId) {
+  dynView.agSub = 'drafts';
+  if (!scanId) return;
+  if (document.getElementById('dyns-tab-agent')) {
+    if (document.getElementById('dyn-stack')?.classList.contains('is-focus')) dynFocusOff();
+    dynSetSub('agent');
+    await dynAgentLoad(scanId);
+    document.getElementById('dyn-drafts-anchor')?.scrollIntoView({block: 'start'});
+    return;
+  }
+  dynView.pendingSub = 'agent';
+  goTab(scanId, 'dynamic');
 }
 
 async function dynAgentModeChange(sel) {
@@ -5841,6 +6379,7 @@ async function dynAgentModeChange(sel) {
   if (applied === null) { sel.value = sel.dataset.was || 'ask'; return; }
   sel.value = applied;
   sel.dataset.was = applied;
+  dynAgentLoad(sel.dataset.scan);
 }
 
 /* The one place a mode is written, from the Dynamic card and from the composer pill alike. Bypass
@@ -5858,6 +6397,9 @@ async function setAgentMode(scanId, sessionId, mode, showErr) {
       el.value = applied;
       el.dataset.was = applied;
     });
+    window.syncChatPickers?.('chat-agent-mode');
+    if (dynView.agentInfo) dynView.agentInfo.mode = applied;
+    dynSyncAiBadges();
     dynBypassBanner(applied);
     dynNavRecRefresh();
     return applied;
@@ -5884,6 +6426,12 @@ document.addEventListener('click', e => {
   const view = e.target.closest('.dyn-draft-view'), act = e.target.closest('.dyn-draft-act');
   if (view) dynDraftView(view);
   if (act) dynDraftDecide(act);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && document.getElementById('dyn-draft-modal')) {
+    e.preventDefault();
+    dynCloseDraftModal();
+  }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'dyn-agent-mode') dynAgentModeChange(e.target);
@@ -6292,11 +6840,95 @@ function dynResFilter(k) {
   document.querySelector(`#dyn-res-detail .dynr-bar [data-k="${k}"]`)?.focus();
 }
 function dynReviewRule(rule) { vulnPendingQ = rule; vulnPendingFrom = 'Dynamic'; goTab(dynView.scanId, 'vulnerabilities'); }
+function dynAgentModeKey() {
+  return dynView.agentInfo?.mode || dynView.session?.agent_mode || 'ask';
+}
+function dynAgentModeLabel(k = dynAgentModeKey()) {
+  const m = (DYN_AGENT_MODES || []).find(x => x[0] === k);
+  return m ? m[1] : 'Ask';
+}
+function dynSyncAiBadges() {
+  const modeKey = dynAgentModeKey(), label = dynAgentModeLabel(modeKey);
+  const pill = document.getElementById('dyn-agent-mode-pill');
+  if (pill) pill.textContent = label;
+  const badge = document.getElementById('dyn-ai-mode-badge');
+  if (badge) {
+    badge.textContent = `Session mode: ${label}`;
+    badge.classList.toggle('is-bypass', modeKey === 'bypass');
+  }
+  const btn = document.getElementById('dyn-agent-open');
+  if (btn) {
+    btn.classList.toggle('btn-primary', !!dynView.aiOpen);
+    btn.classList.toggle('btn-ghost', !dynView.aiOpen);
+    btn.setAttribute('aria-expanded', String(!!dynView.aiOpen));
+  }
+  const meta = document.getElementById('dyn-ai-meta');
+  if (meta) {
+    const b = dynView.agentInfo?.budget;
+    const dN = Number(dynView.draftsPending || 0);
+    const dLink = dN > 0 ? `<button type="button" class="btn-link" style="font-size:.72rem;color:#4338ca;font-weight:700" onclick="dynOpenProbeDrafts()">${dN} draft${dN === 1 ? '' : 's'}</button>` : '';
+    if (b && b.max_actions) {
+      const used = Number(b.actions_used || 0), max = Number(b.max_actions || 1);
+      const pct = Math.min(100, Math.round((used / max) * 100));
+      meta.innerHTML = `<span>Budget</span> <span class="dyn-ai-bbar"><i style="width:${pct}%"></i></span> <strong>${used}/${max}</strong> · <strong>${esc(String(b.minutes_used ?? 0))}/${esc(String(b.max_minutes ?? 0))}</strong>m`
+        + (dLink ? ` ${dLink}` : '')
+        + ` <button type="button" class="btn-link" style="margin-left:auto;font-size:.72rem" onclick="dynSetSub('agent')">Agents &amp; audit</button>`;
+      meta.hidden = false;
+    } else {
+      meta.innerHTML = `<span>Docked to Session #${esc(String(dynSessNo(dynView.sid) || '—'))}</span>`
+        + (dLink ? ` ${dLink}` : '')
+        + ` <button type="button" class="btn-link" style="margin-left:auto;font-size:.72rem" onclick="dynSetSub('agent')">Agents &amp; audit</button>`;
+      meta.hidden = false;
+    }
+  }
+}
+async function dynMountAiSide(id, forceReload = false) {
+  const host = document.getElementById('dyn-ai-chat-host');
+  if (!host || !dynView.aiOpen) return;
+  dynSyncAiBadges();
+  const existing = host.querySelector('.chat-card');
+  const st = chatSt(id);
+  if (existing && existing.dataset.chatScan === id && !forceReload) {
+    const $in = document.getElementById('chat-in');
+    if ($in && st.prefill) { $in.value = st.prefill; st.prefill = null; }
+    $in?.focus();
+    return;
+  }
+  const detail = dynView.detail || {id, state: 'done', llm_provider: 'none', bundle_id: dynLaunch.package, filename: dynLaunch.file};
+  await mountAssistantChat(host, id, detail, {compact: true});
+}
+function dynToggleAiSide(id, open) {
+  dynView.aiOpen = open == null ? !dynView.aiOpen : !!open;
+  const wb = document.getElementById('dyn-workbench');
+  const pane = document.getElementById('dyn-side-ai');
+  if (wb) wb.classList.toggle('has-ai', dynView.aiOpen);
+  if (pane) pane.hidden = !dynView.aiOpen;
+  if (dynView.aiOpen) {
+    document.getElementById('app')?.classList.add('main-wide');
+    dynMountAiSide(id);
+  }
+  dynSyncAiBadges();
+}
 function dynConsoleAgent(id, customPrefill = null) {
   const sid = dynView.sid;
-  chatSt(id).prefill = customPrefill || (sid
-    ? `[dynamic session ${sid}] Run continuous triage on this dynamic session (dynamic_triage_session), highlight suspicious flows or runtime findings, and suggest what to verify or mark as evidence next.\n\n`
-    : 'Help me plan and inspect dynamic analysis for this scan.\n\n');
+  if (customPrefill) {
+    chatSt(id).prefill = customPrefill;
+  } else if (!dynView.aiOpen && sid) {
+    chatSt(id).prefill = `[dynamic session ${sid}] Run continuous triage on this dynamic session (dynamic_triage_session), highlight suspicious flows or runtime findings, and suggest what to verify or mark as evidence next.\n\n`;
+  }
+  const wb = document.getElementById('dyn-workbench');
+  if (wb && document.getElementById('dyn-side-ai')) {
+    if (customPrefill) {
+      dynToggleAiSide(id, true);
+      if (wb.querySelector('#chat-in')) {
+        const $in = document.getElementById('chat-in');
+        if ($in && chatSt(id).prefill) { $in.value = chatSt(id).prefill; chatSt(id).prefill = null; $in.focus(); }
+      }
+    } else {
+      dynToggleAiSide(id);
+    }
+    return;
+  }
   goTab(id, 'assistant');
 }
 function dynFlowAskAi(id, flowId) {
@@ -6385,7 +7017,7 @@ function dynConsoleShell(id) {
           <span class="dyn-chip" id="dyn-frida" role="status" hidden></span>
         </div>
         <div class="dync-ctl" role="group" aria-label="Session controls">
-          <button type="button" class="btn btn-ghost" id="dyn-agent-open" onclick="dynConsoleAgent('${id}')" title="Ask the AI Assistant about this dynamic session (prefills session context)">${ico('sparkles')} AI agent</button>
+          <button type="button" class="btn ${dynView.aiOpen ? 'btn-primary' : 'btn-ghost'}" id="dyn-agent-open" onclick="dynConsoleAgent('${id}')" aria-expanded="${!!dynView.aiOpen}" title="Toggle the docked AI Agent side panel beside Timeline, Traffic, and Logs">${ico('sparkles')} AI agent <span class="dyn-mode-pill" id="dyn-agent-mode-pill">${esc(dynAgentModeLabel())}</span></button>
           <button type="button" class="btn btn-ghost" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause capture</button>
           <button type="button" class="btn btn-ghost" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume capture</button>
           <button type="button" class="btn btn-outline" id="dyn-reattach" onclick="dynControl('${id}','reattach')" title="Reattach Frida probes if the app was closed or restarted on the device">Reattach probes</button>
@@ -6396,7 +7028,7 @@ function dynConsoleShell(id) {
       <div id="dyn-attach" class="alert dyn-attach" role="status" aria-live="polite" hidden></div>
       <div id="dyn-ended" class="dync-ended" role="status" hidden></div>
       <div id="dyn-error"></div>
-      <div class="dynlc${dynView.panelsHidden ? ' is-wide' : ''}" id="dyn-workbench">
+      <div class="dynlc${dynView.panelsHidden ? ' is-wide' : ''}${dynView.aiOpen ? ' has-ai' : ''}" id="dyn-workbench">
         <aside class="card dynlc-side" aria-labelledby="dyn-probes-h">
           <div class="dynlc-h"><h4 id="dyn-probes-h">${ico('plug')} Probes</h4><span class="muted" id="dyn-probes-n"></span></div>
           <div class="dynlc-body" id="dyn-side-probes"></div></aside>
@@ -6429,7 +7061,7 @@ function dynConsoleShell(id) {
               </div>
               <span class="dyn-evcount" id="dyn-evcount"></span>
             </div>
-            <div class="dyn-pane-split">
+            <div class="dyn-pane-split${dynView.sel ? ' has-det' : ''}">
               <div class="dyn-pane-list">
                 <div id="dyn-events" class="dyn-events" aria-label="Events"></div>
                 <p class="dyn-cap" id="dyn-ev-cap" hidden></p>
@@ -6458,7 +7090,7 @@ function dynConsoleShell(id) {
               </div>
               <span class="dyn-evcount" id="dyn-flow-count"></span>
             </div>
-            <div class="dyn-pane-split is-traffic">
+            <div class="dyn-pane-split is-traffic${dynView.flowSel ? ' has-det' : ''}">
               <div class="dyn-pane-list">
                 <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
               </div>
@@ -6477,7 +7109,7 @@ function dynConsoleShell(id) {
               <div class="dyn-filter"><input class="ctl" type="search" id="dyn-log-q" aria-label="Filter logs by tag or message" placeholder="Filter by tag, message or pid…" value="${escAttr(dynView.logQ || '')}" oninput="dynLogFilter(this.value)"></div>
               <span class="dyn-evcount" id="dyn-log-count">0 lines</span>
             </div>
-            <div class="dyn-pane-split">
+            <div class="dyn-pane-split${dynView.logSel ? ' has-det' : ''}">
               <div class="dyn-pane-list">
                 <div id="dyn-logs" class="dyn-logs" aria-label="Device logs"></div>
               </div>
@@ -6490,6 +7122,18 @@ function dynConsoleShell(id) {
         <aside class="card dynlc-side dynlc-rules" aria-labelledby="dyn-rules-h">
           <div class="dynlc-h"><h4 id="dyn-rules-h">${ico('shield')} Findings &amp; controls being verified</h4><span class="muted" id="dyn-rules-kind">provisional</span></div>
           <div class="dynlc-body" id="dyn-side-rules"></div></aside>
+        <aside class="card dynlc-side dynlc-ai" id="dyn-side-ai" aria-labelledby="dyn-ai-h"${dynView.aiOpen ? '' : ' hidden'}>
+          <div class="dynlc-h">
+            <h4 id="dyn-ai-h">${ico('sparkles')} AI agents</h4>
+            <span class="dyn-ai-mode-badge${dynAgentModeKey() === 'bypass' ? ' is-bypass' : ''}" id="dyn-ai-mode-badge">Session mode: ${esc(dynAgentModeLabel())}</span>
+            <span class="nav-spacer"></span>
+            <button type="button" class="btn btn-danger-solid btn-sm" id="dyn-ai-stop" hidden onclick="document.getElementById('chat-stop')?.click()" title="Stop the running agent turn">Stop</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="goTab('${id}','assistant')" title="Open full AI Assistant view">Full</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="dynToggleAiSide('${id}',false)" title="Close AI side panel" aria-label="Close AI side panel">&times;</button>
+          </div>
+          <div class="dyn-ai-meta" id="dyn-ai-meta" hidden></div>
+          <div id="dyn-ai-chat-host" style="display:flex;flex-direction:column;flex:1 1 auto;min-height:0"></div>
+        </aside>
       </div>
     </div>`;
 }
@@ -6643,19 +7287,45 @@ function dynRenderSide() {
     const pid = String(e.probe_id || '').split('@')[0];
     if (pid) count.set(pid, (count.get(pid) || 0) + 1);
   }
+  const activeIds = new Set((s.probes || []).map(p => p.id));
   const probes = (s.probes || []).map(p => catalog.get(p.id) || {id: p.id, title: p.id, rules: [], intrusiveness: ''});
-  // Probes are fixed for the session: the runner loads them when the app starts and the runner protocol has no way
-  // to load or unload one later, so the panel shows their state and counts, with no toggles.
+  const canToggle = ['running', 'paused'].includes(dynView.state);
+  const busy = !!dynView.probesBusy;
+  // Show loaded probes and approved catalog probes grouped by phase. While the session is live,
+  // switches enable/disable probes and ask the runner to reload Frida with one combined script.
   if (pBox) {
     const n = document.getElementById('dyn-probes-n');
-    if (n) n.textContent = `${probes.length} loaded · fixed`;
+    const allList = catalog.size
+      ? [...probes, ...[...catalog.values()].filter(p => !activeIds.has(p.id))]
+      : probes;
+    if (n) {
+      if (canToggle) {
+        n.innerHTML = `${probes.length} active · live <button type="button" class="btn-link" onclick="dynRefreshCatalog()" title="Refresh probe catalog to see newly approved drafts" style="font-size:.72rem;margin-left:.25rem">↻</button>`;
+      } else {
+        n.textContent = `${probes.length} loaded · fixed`;
+      }
+      n.title = catalog.size > probes.length ? `${probes.length} of ${catalog.size} catalog probes enabled for this session` : '';
+    }
     const phases = ['ENVIRONMENT', 'TRANSPORT', 'SECRETS', 'SESSION'];
     const by = new Map();
-    for (const p of probes) { const k = String(p.phase || '').toUpperCase(); (by.get(k) || by.set(k, []).get(k)).push(p); }
+    for (const p of allList) { const k = String(p.phase || '').toUpperCase(); (by.get(k) || by.set(k, []).get(k)).push(p); }
     const order = [...phases.filter(k => by.has(k)), ...[...by.keys()].filter(k => !phases.includes(k))];
-    pBox.innerHTML = order.map(k => `<div class="dynlc-grp">${esc(k || 'OTHER')}</div>` + by.get(k).map(p => `
-      <div class="dynlc-probe"><span>${esc(p.title)}</span>${dynIntrBadge(p.intrusiveness)}<span class="n" title="Events from this probe">${count.get(p.id) || 0}</span></div>`).join('')).join('')
-      + (probes.length ? '<p class="dynlc-sub" style="margin-top:.6rem">Loaded when the app started. Start a new session to change them.</p>' : '')
+    pBox.innerHTML = order.map(k => `<div class="dynlc-grp">${esc(k || 'OTHER')}</div>` + by.get(k).map(p => {
+      const on = activeIds.has(p.id);
+      const filtered = dynView.probeFilter === p.id;
+      const hit = count.get(p.id) || 0;
+      const sub = !on ? (canToggle ? 'Click to enable & reload Frida' : 'Not loaded in this session')
+        : (p.rules && p.rules.length ? `${p.rules.length} rule${p.rules.length === 1 ? '' : 's'} · click to filter` : 'Observer');
+      const swDisabled = !canToggle || busy;
+      const mainAction = on
+        ? `onclick="dynFilterProbe('${escAttr(p.id)}')" aria-pressed="${filtered}" title="Filter timeline to ${escAttr(p.title)} events"`
+        : (canToggle && !busy ? `onclick="dynToggleProbe('${escAttr(p.id)}')" title="Enable ${escAttr(p.title)} in this live session"` : 'disabled title="Not loaded when this session started"');
+      return `<span class="dynlc-probe${on ? '' : ' is-off'}${filtered ? ' is-filtered' : ''}">
+        <button type="button" role="switch" aria-checked="${on}" class="dynp-sw-btn" ${swDisabled ? 'disabled title="Start or resume session to toggle probes"' : `onclick="dynToggleProbe('${escAttr(p.id)}')" title="${on ? 'Disable probe & reload Frida' : 'Enable probe & reload Frida'}"`}><span class="dynp-sw ${on ? 'is-on' : 'is-off'}" aria-hidden="true"></span></button>
+        <button type="button" class="dynp-main" ${mainAction}><span class="dynp-info"><span class="dynp-t">${esc(p.title)}</span><span class="dynp-meta"><span class="dynp-sub">${esc(sub)}</span><span class="dynp-r">${dynIntrBadge(p.intrusiveness)}<span class="n" title="${on ? 'Events from this probe' : 'Inactive'}">${on ? hit : '—'}</span></span></span></span></button>
+      </span>`;
+    }).join('')).join('')
+      + (allList.length ? `<p class="dynlc-sub" style="margin-top:.6rem">${canToggle ? 'Flip a switch to enable/disable probes mid-session (reloads Frida).' : 'Locked at launch · click an active probe to filter timeline.'}</p>` : '')
       || '<p class="muted">No probe.</p>';
   }
   if (!rBox) return;
@@ -7467,7 +8137,7 @@ function dyngProbes(view, probes) {
   view.innerHTML = `
     <div class="dy-head"><h2>Probe library</h2>
       <div class="head-actions">
-        <button type="button" class="btn btn-outline" disabled title="Not built yet">${ico('sparkles')} Propose probe with AI</button>
+        <button type="button" class="btn btn-outline" onclick="dyngProposeWithAi()" title="Open AI Assistant on an Android scan to write a custom Frida probe">${ico('sparkles')} Propose probe with AI</button>
         <button type="button" class="btn btn-ghost" disabled title="Not built yet">New custom probe</button>${DYNG_PLANNED}
       </div>
       <p class="sub">Catalog of Frida probes. A probe is reviewed once, then reusable by every session. Script bodies are never shown here.</p></div>
@@ -7524,6 +8194,18 @@ const DYNG_EFFECT = {
   active: 'Alters the calls it hooks. The app may behave differently while it runs.',
   bypass: 'Changes the app\'s behavior: it disables a protection so traffic can be inspected. It is never picked by a preset and needs its own confirmation when you start a session. It can trigger backend alerts.',
 };
+
+async function dyngProposeWithAi() {
+  let list = [];
+  try { list = (await api('/scans')).filter(s => s.state === 'done' && /\.(apk|xapk)$/i.test(String(s.filename || ''))); } catch (_) {}
+  if (!list.length) {
+    await uiDialog({alert: true, icon: 'alert', title: 'No finished Android scan', message: 'Upload and finish an Android (.apk or .xapk) scan first, then ask the AI Assistant there to write a Frida probe.'});
+    return;
+  }
+  const target = list[0];
+  chatSt(target.id).prefill = 'Write a custom Frida probe for this app (use dynamic_propose_probe with Java.perform and Malimite.emit) to hook ';
+  location.hash = `#/scan/${target.id}/assistant`;
+}
 
 function dyngProbeRows(probes) {
   const st = dyngProbeView, q = st.q.trim().toLowerCase();
@@ -7638,7 +8320,7 @@ function dynSetState(state, error) {
     if (dynView.sub === 'console') { dynView.sub = 'sessions'; dynApplySub(); }
   }
   if (active) dynView.wasLive = true;
-  if (dynView.session?.mode === 'guided') dynRenderSide();
+  if (changed || dynView.session?.mode === 'guided') dynRenderSide();
   dynRec(state);
   dynIntercept(state);
   dynAttachBanner();
@@ -7650,8 +8332,9 @@ function dynSetState(state, error) {
   // pushing them far below. "Show the launcher and sessions" leaves it. A past session opened from the table has
   // not run here (wasLive is false), so it opens as before.
   const focus = (active || (!!state && dynView.wasLive)) && !dynView.focusOff;
-  if (focus) { dynView.sub = 'console'; dynApplySub(); }
   document.getElementById('dyn-stack')?.classList.toggle('is-focus', focus);
+  if (focus) { dynView.sub = 'console'; }
+  dynApplySub();
   dynFocusText();
   dynSyncRow();
   // The launcher was drawn while this session held the device: bring it up to date now that the session is over.
@@ -7706,6 +8389,63 @@ async function dynFlowsStart(id) {
   }, 2000);
 }
 
+function dynFilterProbe(pid) {
+  dynView.probeFilter = dynView.probeFilter === pid ? null : pid;
+  if (dynView.probeFilter && dynView.view !== 'events') dynSetView(dynView.scanId, 'events');
+  dynRenderSide();
+  dynRenderList();
+}
+async function dynRefreshCatalog() {
+  try {
+    dynView.probes = await api('/dynamic/probes');
+    dynRenderSide();
+  } catch (e) {
+    const err = document.getElementById('dyn-error');
+    if (err) err.innerHTML = `<div class="alert alert-warn">${esc(e.message)}</div>`;
+  }
+}
+async function dynToggleProbe(probeId, forceOn = null) {
+  const id = dynView.scanId, sid = dynView.sid, s = dynView.session;
+  if (!id || !sid || !s || !['running', 'paused'].includes(dynView.state) || dynView.probesBusy) return;
+  const cur = (s.probes || []).map(p => ({id: p.id, params: p.params || {}}));
+  const exists = cur.some(p => p.id === probeId);
+  const wantOn = forceOn == null ? !exists : !!forceOn;
+  if (wantOn === exists) return;
+  const next = wantOn ? [...cur, {id: probeId, params: {}}] : cur.filter(p => p.id !== probeId);
+  const errBox = document.getElementById('dyn-error');
+  if (!next.length) {
+    if (errBox) errBox.innerHTML = '<div class="alert alert-warn">Keep at least one probe active in the session.</div>';
+    return;
+  }
+  const cat = new Map((dynView.probes || []).map(p => [p.id, p]));
+  const hasBypass = next.some(p => cat.get(p.id)?.intrusiveness === 'bypass');
+  let confirmBypass = !!s.consent?.bypass_confirmed;
+  if (hasBypass && !confirmBypass) {
+    if (!await uiConfirm('Enabling a bypass probe disables protections inside the app on your device and reloads Frida probes. Continue?',
+        {title: 'Enable bypass probe mid-session?', confirmLabel: 'Enable & reload', danger: true})) return;
+    confirmBypass = true;
+  }
+  dynView.probesBusy = true;
+  if (errBox) errBox.innerHTML = '';
+  dynRenderSide();
+  try {
+    const updated = await api(`/scans/${id}/dynamic/sessions/${encodeURIComponent(sid)}/probes`, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({probes: next, confirm_bypass: confirmBypass}),
+    });
+    dynView.session = updated;
+    if (!next.some(p => p.id === dynView.probeFilter)) dynView.probeFilter = null;
+    try { dynView.probes = await api('/dynamic/probes'); } catch (_) {}
+    dynSyncRow();
+    dynConsoleHeader();
+  } catch (e) {
+    if (errBox) errBox.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  } finally {
+    dynView.probesBusy = false;
+    dynRenderSide();
+  }
+}
 function dynTogglePanels() {
   dynView.panelsHidden = !dynView.panelsHidden;
   document.getElementById('dyn-workbench')?.classList.toggle('is-wide', dynView.panelsHidden);
@@ -8001,7 +8741,12 @@ function dynRenderFlowPane(kind, f, fmt) {
 
 function dynRenderFlowDetail(id, f) {
   const box = document.getElementById('dyn-flow-detail');
-  if (!box || !f) return;
+  if (!box) return;
+  box.closest?.('.dyn-pane-split')?.classList.toggle('has-det', !!f);
+  if (!f) {
+    box.innerHTML = `<div class="dyn-evd"><div class="dyn-evd-empty-box">${ico('globe')}<span>Select a request to inspect its URL, headers, and attach evidence.</span></div></div>`;
+    return;
+  }
   const q = dynView.flowReveal && f.query_raw ? f.query_raw : f.query;
   const fullUrl = `${f.scheme}://${f.host}:${f.port}${f.path}${q ? '?' + q : ''}`;
   const stCls = f.status == null ? '' : f.status >= 400 ? 's4' : f.status >= 300 ? 's3' : f.status >= 200 ? 's2' : '';
@@ -8029,6 +8774,7 @@ function dynRenderFlowDetail(id, f) {
             <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-curl')">Copy cURL</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${escAttr(id)}','${escAttr(f.flow_id)}')">◎ Mark as evidence</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="dynFlowAskAi('${escAttr(id)}','${escAttr(f.flow_id)}')">${ico('sparkles')} Triage with AI</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="dynFlowOpen('${escAttr(id)}',null)" title="Hide detail (or click selected request again)" aria-label="Hide request detail">${ico('x')}</button>
           </div>
         </div>
         <div class="dyn-det-url mono small" id="dyn-flow-url">${esc(fullUrl)}</div>
@@ -8053,19 +8799,31 @@ function dynRenderFlowDetail(id, f) {
 }
 
 async function dynFlowOpen(id, flowId) {
+  if (!flowId || dynView.flowSel === flowId) {
+    dynView.flowSel = null;
+    dynView.flowDetail = null;
+    dynView.flowReveal = false;
+    dynView.revealedHdrs = new Set();
+    dynRenderFlows(id);
+    dynRenderFlowDetail(id, null);
+    return;
+  }
   dynView.flowSel = flowId;
   dynView.flowReveal = false;
   dynView.revealedHdrs = new Set();
   dynRenderFlows(id);
   const box = document.getElementById('dyn-flow-detail');
-  if (box) box.innerHTML = `<div class="dyn-evd"><div class="loading"><div class="spinner"></div></div></div>`;
+  if (box) {
+    box.closest?.('.dyn-pane-split')?.classList.toggle('has-det', true);
+    box.innerHTML = `<div class="dyn-evd"><div class="loading"><div class="spinner"></div></div></div>`;
+  }
   try {
     const f = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(flowId)}`);
     dynView.flowDetail = f;
     dynRenderFlowDetail(id, f);
     dynFlowEvidence(id, flowId);
   } catch (e) {
-    box.innerHTML = `<div class="dyn-evd"><div class="alert alert-error">${esc(e.message)}</div></div>`;
+    if (box) box.innerHTML = `<div class="dyn-evd"><div class="alert alert-error">${esc(e.message)}</div></div>`;
   }
 }
 
@@ -8170,6 +8928,8 @@ async function dynOpenConsole(id, sid) {
   dynSetState(row.state, row.error);
   dynRenderEvents();
   dynRenderResults();
+  dynSyncAiBadges();
+  if (dynView.aiOpen) dynMountAiSide(id, true);
   // A session picked from the table opens its console below the launcher: bring it into view (a live one is already
   // in the focus view, at the top).
   if (dynView.scrollToConsole) {
@@ -8259,6 +9019,7 @@ function dynEvMatches(e) {
   const f = dynView.filter.trim().toLowerCase();
   if (f && !String(e.kind).toLowerCase().startsWith(f)) return false;
   if (dynView.src !== 'all' && e.source !== dynView.src) return false;
+  if (dynView.probeFilter && String(e.probe_id || '').split('@')[0] !== dynView.probeFilter) return false;
   if (dynView.only && !dynProbeRules(e).some(r => dynLaunch.openRules.has(r))) return false;
   return true;
 }
@@ -8371,7 +9132,7 @@ function dynRenderList() {
       if (dynView.follow && away) dynSetFollow(false);
     });
   }
-  const sig = `${dynView.src}|${dynView.filter}|${dynView.only}|${dynView.matchSig || ''}|${by}|${dir}`;
+  const sig = `${dynView.src}|${dynView.filter}|${dynView.only}|${dynView.probeFilter || ''}|${dynView.matchSig || ''}|${by}|${dir}`;
   let r = dynView.evr;
   const rebuild = !r || r.sig !== sig || r.arr !== dynView.events || r.idx > dynView.events.length;
   if (rebuild) {
@@ -8419,7 +9180,15 @@ function dynRenderList() {
     box.innerHTML = `<div class="dyn-ev-none muted" style="padding:.75rem">${dynView.events.length ? 'No events match these filters.' : 'No events yet. Interact with the app on the device.'}</div>`;
   }
   const cnt = document.getElementById('dyn-evcount');
-  if (cnt) cnt.textContent = `${r.total} event${r.total === 1 ? '' : 's'}`;
+  if (cnt) {
+    const baseTxt = `${r.total} event${r.total === 1 ? '' : 's'}`;
+    if (dynView.probeFilter) {
+      const pName = ((dynView.probes || []).find(p => p.id === dynView.probeFilter) || {}).title || dynView.probeFilter;
+      cnt.innerHTML = `${esc(baseTxt)} · <button type="button" class="btn-link" onclick="dynFilterProbe(null)" title="Clear probe filter">probe: ${esc(pName)} ×</button>`;
+    } else {
+      cnt.textContent = baseTxt;
+    }
+  }
   const cap = document.getElementById('dyn-ev-cap');
   if (cap) {
     cap.hidden = r.total <= r.shown;
@@ -8444,7 +9213,7 @@ function dynSetLogLvl(lvl) {
   dynRenderLogs();
 }
 function dynSelectLog(seq) {
-  dynView.logSel = seq;
+  dynView.logSel = seq != null && dynView.logSel === seq ? null : seq;
   dynRenderLogs();
 }
 function dynRenderLogs() {
@@ -8465,7 +9234,10 @@ function dynRenderLogs() {
     box.innerHTML = `<div class="muted" style="padding:.75rem">${all.length ? 'No log lines match these filters.'
       : dynView.session?.capture_logcat ? 'No logcat lines yet. Use the app on the device.' : 'This session does not record device logs. Turn on "Device logs (logcat)" when starting a session.'}</div>`;
     const det = document.getElementById('dyn-log-detail');
-    if (det) det.innerHTML = '<p class="dyn-evd-empty" style="margin:0">Select a log line to inspect its full message and metadata.</p>';
+    if (det) {
+      det.closest?.('.dyn-pane-split')?.classList.toggle('has-det', false);
+      det.innerHTML = '<p class="dyn-evd-empty" style="margin:0">Select a log line to inspect its full message and metadata.</p>';
+    }
     return;
   }
   const shown = rows.slice(-DYN_EV_CAP);
@@ -8482,11 +9254,12 @@ function dynRenderLogs() {
   const det = document.getElementById('dyn-log-detail');
   if (det) {
     const cur = all.find(e => e.seq === dynView.logSel);
+    det.closest?.('.dyn-pane-split')?.classList.toggle('has-det', !!cur);
     const curLv = cur ? String((cur.data || {}).level || 'I').toUpperCase() : '';
-    det.innerHTML = cur ? `<div class="dyn-det-head">
+    det.innerHTML = cur ? `<div class="dyn-det-head"><div class="dyn-det-top">
         <h4><span class="dyn-log-lvl dyn-log-lvl-${escAttr(curLv)}">${esc(curLv)}</span><span class="mono">${esc((cur.data || {}).tag || cur.kind)}</span></h4>
-        <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-log-msg')">Copy log</button></div>
-      </div>
+        <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-log-msg')">Copy log</button><button type="button" class="btn btn-ghost btn-sm" onclick="dynSelectLog(null)" title="Hide detail (or click selected row again)" aria-label="Hide log detail">${ico('x')}</button></div>
+      </div></div>
       <dl class="dyn-evd-dl"><dt>Time</dt><dd>${esc(dynTime(cur.ts_ms))} <span class="muted">· seq ${esc(cur.seq)}</span></dd>
         <dt>Level</dt><dd>${esc((cur.data || {}).level || '—')}</dd>
         ${(cur.data || {}).pid != null ? `<dt>PID / TID</dt><dd class="mono">${esc(cur.data.pid)} / ${esc(cur.data.tid ?? '—')}</dd>` : ''}
@@ -8508,6 +9281,7 @@ function dynSetFollow(on) {
   }
 }
 function dynSelectEvent(e) {
+  if (e && dynView.sel === e) e = null;
   dynView.sel = e;
   document.querySelectorAll('#dyn-events .dyn-ev').forEach(b => {
     const on = !!e && b.dataset.seq === String(e.seq);
@@ -8521,6 +9295,7 @@ function dynRenderDetail() {
   const box = document.getElementById('dyn-ev-detail');
   if (!box) return;
   const e = dynView.sel;
+  box.closest?.('.dyn-pane-split')?.classList.toggle('has-det', !!e);
   if (!e) { box.innerHTML = `<div class="dyn-evd-empty-box">${ico('activity')}<span>Select an event in the timeline to inspect its arguments, stack trace, and linked finding.</span></div>`; return; }
   const pid = String(e.probe_id || '').split('@')[0];
   const probe = pid && (dynView.probes || []).find(x => x.id === pid);
@@ -8533,10 +9308,10 @@ function dynRenderDetail() {
     return `<li class="mono ${sys ? 'dyn-frame-sys' : 'dyn-frame-app'}">${esc(fr)}${link}</li>`;
   }).join('');
   box.innerHTML = `
-    <div class="dyn-det-head">
+    <div class="dyn-det-head"><div class="dyn-det-top">
       <h4><span class="mono">${esc(e.kind)}</span> ${e.severity_hint ? sevBadge(e.severity_hint) : ''}</h4>
-      <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-ev-json')">Copy JSON</button><button type="button" class="btn btn-ghost btn-sm" onclick="dynEventAskAi('${escAttr(dynView.scanId)}')">${ico('sparkles')} Ask AI</button></div>
-    </div>
+      <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-ev-json')">Copy JSON</button><button type="button" class="btn btn-ghost btn-sm" onclick="dynEventAskAi('${escAttr(dynView.scanId)}')">${ico('sparkles')} Ask AI</button><button type="button" class="btn btn-ghost btn-sm" onclick="dynSelectEvent(null)" title="Hide detail (or click selected row again)" aria-label="Hide event detail">${ico('x')}</button></div>
+    </div></div>
     <dl class="dyn-evd-dl">
       <dt>Time</dt><dd>${esc(dynTime(e.ts_ms))} <span class="muted">· seq ${esc(e.seq)}</span></dd>
       <dt>Source</dt><dd>${esc(DYN_SRC[e.source] || e.source || '')}</dd>
@@ -8593,6 +9368,7 @@ async function dynStream(id, sid) {
 /* ── AI Assistant tab ── */
 const chatState = {};
 function chatSt(id) { return chatState[id] || (chatState[id] = {sid: null, fresh: false, sessions: [], ctrl: null, busy: false, attachedFiles: [],
+  draft: '', queued: [], stoppedByUser: false,
   // Set from the awaiting_confirmation SSE event while a /add-finding or /triage tool call is
   // paused waiting for the user's Approve/Decline click (see confirmPending) —
   // {toolUseIds: [...], decisions: {...}}. Cleared once confirmPending() sends the complete set.
@@ -8640,6 +9416,8 @@ const SLASH_COMMANDS = [
    template: 'Based on what we discussed, please add this as a new finding to the Vulnerabilities tab (use propose_finding).'},
   {cmd: '/triage', label: 'Triage', desc: 'Change a finding\u2019s status, severity override or note',
    template: '{finding}Please update the triage for this finding: '},
+  {cmd: '/probe', label: 'Propose Frida probe', desc: 'Draft a custom Frida script probe for review and approval',
+   template: 'Write a custom Frida probe for Android (use dynamic_propose_probe with Java.perform and Malimite.emit/Malimite.redact) to trace '},
 ];
 
 /* mini markdown (headings, bold/italic, `code`, fenced code, lists, tables, quotes, hr).
@@ -8922,6 +9700,7 @@ function chatToolHtml(tu, result) {
         <button type="button" class="btn btn-primary btn-sm" data-confirm-approve="${escAttr(tu.id)}">${ico('check')} Approve</button>
         <button type="button" class="btn btn-ghost btn-sm" data-confirm-decline="${escAttr(tu.id)}">Decline</button>
       </div>`}
+      ${tu.name === 'dynamic_propose_probe' && label === 'approved' ? `<div style="margin-top:.45rem"><button type="button" class="btn btn-outline btn-sm" onclick="dynOpenProbeDrafts()">${ico('plug')} Review &amp; approve in Probe drafts</button></div>` : ''}
     </div>`;
   }
   const status = !result ? 'running' : (result.is_error || result.ok === false ? 'error' : 'ok');
@@ -9061,9 +9840,21 @@ function chatRenderHistory(messages, st) {
   }
 }
 
-function chatShowPrompts() {
+function chatShowPrompts(compact = false) {
   const box = document.getElementById('chat-msgs');
   if (!box) return;
+  if (compact && dynView.sid) {
+    const dynPrompts = [
+      `[dynamic session ${dynView.sid}] Triage the latest traffic and runtime events, and suggest what to verify next.`,
+      `[dynamic session ${dynView.sid}] Summarize any sensitive endpoints, cleartext requests, or crypto findings seen so far.`,
+      `[dynamic session ${dynView.sid}] Inspect decompiled classes related to this app and draft a custom Frida probe (using dynamic_propose_probe with Java.perform and Malimite.emit) to trace key security checks.`,
+      `[dynamic session ${dynView.sid}] Which open static findings still need a probe or user action to verify?`,
+    ];
+    box.innerHTML = '<div class="chat-hint">Docked AI agent for this live session. Sees redacted traffic, timeline events, and scan code.</div>' +
+      '<div class="chat-chips">' + dynPrompts.map((p, idx) => `<button class="btn btn-ghost btn-sm" data-p="${escAttr(p)}">${esc(['Triage session', 'Check traffic & crypto', 'Draft Frida probe', 'What to verify next'][idx])}</button>`).join('') +
+      '</div>';
+    return;
+  }
   box.innerHTML = '<div class="chat-hint">Ask about this app. The assistant reads the scan data and can decompile a class on demand.</div>' +
     '<div class="chat-chips">' + CHAT_PROMPTS.map(p => `<button class="btn btn-ghost btn-sm" data-p="${escAttr(p)}">${esc(p)}</button>`).join('') +
     '<button class="btn btn-ghost btn-sm" data-fill="Explain what class ">Explain class …</button></div>';
@@ -9083,6 +9874,7 @@ async function chatAgentDefInit() {
   sel.innerHTML = d.agents.map(a =>
     `<option value="${escAttr(a.id)}" title="${escAttr(a.description || '')}">${esc(a.name)}</option>`).join('');
   sel.hidden = d.agents.length < 2;   // nothing to choose from until the user defines one
+  window.syncChatPickers?.('chat-agent-def');
 }
 
 /* The sub-agent runs of the open chat (PLAN.md 7.3, D4c). A run is a chat session of its own, so
@@ -9130,11 +9922,28 @@ function chatSessionOptionsHtml(sessions, sid, when) {
   return out;
 }
 
+function chatSessionMeta(title) {
+  const clean = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return {tag: '', tagCls: '', label: 'Untitled', shortId: '', full: 'Untitled'};
+  const dm = /^\[dynamic\s+session\s+([0-9a-f]{6,})(?:\s*(?:·|\])\s*|\s*$)(.*)$/i.exec(clean);
+  if (dm) {
+    const shortId = dm[1].slice(0, 8);
+    const rest = (dm[2] || '').replace(/^[\]\s·]+/, '').trim();
+    return {tag: 'Dynamic', tagCls: 'is-dyn', label: rest || `Session ${shortId}`, shortId, full: clean};
+  }
+  const fm = /^\[finding\s+#([^\]]+)\]\s*(.*)$/i.exec(clean);
+  if (fm) return {tag: `Finding #${fm[1]}`, tagCls: 'is-find', label: fm[2] || clean, shortId: '', full: clean};
+  const fkm = /^Fork:\s*(.*)$/i.exec(clean);
+  if (fkm) return {tag: 'Fork', tagCls: 'is-fork', label: fkm[1] || clean, shortId: '', full: clean};
+  return {tag: '', tagCls: '', label: clean, shortId: '', full: clean};
+}
+
 function chatApplyAgent(agentId) {
   const sel = document.getElementById('chat-agent-def');
   if (!sel) return;
   const want = agentId || 'orchestrator';
   if ([...sel.options].some(o => o.value === want)) sel.value = want;
+  window.syncChatPickers?.('chat-agent-def');
 }
 
 async function chatAgentModeInit(id, detail) {
@@ -9154,69 +9963,212 @@ async function chatAgentModeInit(id, detail) {
   sel.hidden = false;
   sel.dataset.was = log.mode;
   dynBypassBanner(log.mode);
+  window.syncChatPickers?.('chat-agent-mode');
   sel.onchange = async () => {
     const err = document.getElementById('chat-err');
     if (err) err.innerHTML = '';
     const applied = await setAgentMode(id, sel.dataset.sid, sel.value,
                                        m => { if (err) err.innerHTML = `<div class="alert alert-error">${esc(m)}</div>`; });
     if (applied === null) sel.value = sel.dataset.was || 'ask';
+    window.syncChatPickers?.('chat-agent-mode');
   };
 }
 document.addEventListener('keydown', e => {
   if (e.altKey && (e.key === 'm' || e.key === 'M')) {
     const sel = document.getElementById('chat-agent-mode');
-    if (sel && !sel.hidden && !sel.disabled) { e.preventDefault(); sel.focus(); }
+    const btn = document.getElementById('chat-agent-mode-btn');
+    if (sel && !sel.hidden && !sel.disabled) { e.preventDefault(); (btn || sel).focus(); }
   }
 });
 
 async function tabAssistant(el, id, detail) {
   if (detail.state !== 'done') { el.innerHTML = notReadyHtml(detail, 'The AI Assistant'); return; }
+  await mountAssistantChat(el, id, detail, {compact: false});
+}
+
+async function mountAssistantChat(el, id, detail, opts = {}) {
+  const compact = !!opts.compact;
   const st = chatSt(id);
   const dflt = configDefaultLlm();   // starting pick; a remembered per-session choice replaces it in loadSession()
+  const provLabel = detail?.llm_provider && detail.llm_provider !== 'none'
+    ? 'Scan default (' + providerLabel(detail.llm_provider) + ')' : 'Scan default';
   el.innerHTML = `
-    <div class="card chat-card" data-chat-scan="${escAttr(id)}">
+    <div class="card chat-card${compact ? ' is-docked' : ''}" data-chat-scan="${escAttr(id)}">
       <div class="chat-bar">
-        <select id="chat-session" title="Chat session"></select>
-        <button class="btn btn-ghost btn-sm" id="chat-rename" title="Rename this chat">Rename</button>
-        <button class="btn btn-ghost btn-sm" id="chat-fork" title="Start a new chat that continues from here">Fork</button>
-        <button class="btn btn-ghost btn-sm" id="chat-new">New chat</button>
-        <button class="btn btn-ghost btn-sm" id="chat-export" title="Download this conversation as Markdown">Export</button>
-        <button class="btn btn-ghost btn-sm" id="chat-del">Delete</button>
+        <select id="chat-session" title="Chat session" hidden></select>
+        <div class="chat-sess-wrap" id="chat-session-wrap">
+          <button type="button" class="chat-sess-btn" id="chat-session-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-session-menu" title="Chat session">
+            <span class="chat-sess-btn-txt" id="chat-session-label"><span class="chat-sess-btn-label">New chat</span></span>
+            <span class="chat-sess-caret" aria-hidden="true">${ico('chevronDown')}</span>
+          </button>
+          <div class="chat-sess-menu" id="chat-session-menu" hidden>
+            <div class="chat-sess-search-wrap" id="chat-session-search-wrap" hidden>
+              <input type="search" class="chat-sess-search" id="chat-session-search" placeholder="Search chats…" aria-label="Search chats">
+            </div>
+            <div class="chat-sess-list" id="chat-session-list" role="listbox" aria-label="Chat sessions"></div>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="chat-rename" title="Rename this chat"${compact ? ' hidden' : ''}>Rename</button>
+        <button class="btn btn-ghost btn-sm" id="chat-fork" title="Start a new chat that continues from here"${compact ? ' hidden' : ''}>Fork</button>
+        <button class="btn btn-ghost btn-sm" id="chat-new">${compact ? '+ New' : 'New chat'}</button>
+        <button class="btn btn-ghost btn-sm" id="chat-export" title="Download this conversation as Markdown"${compact ? ' hidden' : ''}>Export</button>
+        <button class="btn btn-ghost btn-sm" id="chat-del"${compact ? ' hidden' : ''}>Delete</button>
       </div>
       <div id="chat-msgs" class="chat-msgs"></div>
       <div id="chat-err"></div>
       <div id="chat-subagents" class="chat-subagents" hidden></div>
+      <div id="chat-queue" class="chat-queue" hidden></div>
       <div id="chat-attachment" class="chat-attachments" hidden></div>
       <div class="chat-input">
+        <div class="chat-comp-menu" id="chat-comp-menu" hidden>
+          <div class="chat-comp-menu-head">
+            <span class="chat-comp-menu-title" id="chat-comp-menu-title"></span>
+            <span class="chat-comp-menu-hint" id="chat-comp-menu-hint"></span>
+          </div>
+          <div class="chat-comp-menu-search-wrap" id="chat-comp-menu-search-wrap" hidden>
+            <input type="search" class="chat-comp-menu-search" id="chat-comp-menu-search" placeholder="Filter options…" aria-label="Filter options">
+          </div>
+          <div class="chat-comp-menu-list" id="chat-comp-menu-list" role="listbox"></div>
+        </div>
         <input type="file" id="chat-file" hidden multiple accept=".txt,.md,.markdown,.log,.csv,.json,.yaml,.yml,.xml,.toml,.ini,.cfg,.properties,.gradle,.py,.js,.jsx,.ts,.tsx,.java,.kt,.swift,.m,.mm,.c,.cpp,.h,.hpp,.go,.rs,.rb,.php,.sh,.sql,.png,.jpg,.jpeg,.webp,.gif"/>
-        <textarea id="chat-in" rows="2" placeholder="Ask about this scan… (Enter to send, Shift+Enter for newline)"></textarea>
+        <textarea id="chat-in" rows="${compact ? 2 : 2}" placeholder="${compact ? 'Ask about live traffic, probes, or findings… (Enter to send)' : 'Ask about this scan… (Enter to send, Shift+Enter for newline)'}"></textarea>
         <div class="chat-comp-bar">
           <button class="chat-icon-btn" id="chat-attach" type="button" title="Attach up to 5 text/code files or images" aria-label="Attach files">${ico('paperclip')}</button>
-          <select id="chat-provider" title="LLM provider" onchange="onChatProviderChange()">
-            ${providerDropdownOptionsHtml(_configCache, dflt?.p || '', detail.llm_provider && detail.llm_provider !== 'none' ? 'Scan default (' + providerLabel(detail.llm_provider) + ')' : 'Scan default')}
-          </select>
-          <select id="chat-model-select" ${modelCatalog(dflt?.p || '') ? '' : 'hidden'} title="Model">${modelOptionsHtml(dflt?.p || '', dflt?.m)}</select>
-          <select id="chat-agent-def" hidden title="Agent definition (Config \u203a AI Agents)" aria-label="Agent definition"></select>
-          <select id="chat-agent-mode" hidden title="What the assistant may do with dynamic analysis (Alt+M)" aria-label="Dynamic analysis permission mode"></select>
+          <div class="chat-sel-wrap" data-for="chat-provider">
+            <select id="chat-provider" title="LLM provider" onchange="onChatProviderChange()">
+              ${providerDropdownOptionsHtml(_configCache, dflt?.p || '', provLabel)}
+            </select>
+            <button type="button" class="chat-sel-btn" id="chat-provider-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-comp-menu"></button>
+          </div>
+          <div class="chat-sel-wrap" data-for="chat-model-select" ${modelCatalog(dflt?.p || '') ? '' : 'hidden'}>
+            <select id="chat-model-select" ${modelCatalog(dflt?.p || '') ? '' : 'hidden'} title="Model">${modelOptionsHtml(dflt?.p || '', dflt?.m)}</select>
+            <button type="button" class="chat-sel-btn" id="chat-model-select-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-comp-menu"></button>
+          </div>
+          <div class="chat-sel-wrap" data-for="chat-agent-def" hidden>
+            <select id="chat-agent-def" hidden title="Agent definition (Config \u203a AI Agents)" aria-label="Agent definition"></select>
+            <button type="button" class="chat-sel-btn" id="chat-agent-def-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-comp-menu"></button>
+          </div>
+          <div class="chat-sel-wrap" data-for="chat-agent-mode" hidden>
+            <select id="chat-agent-mode" hidden title="What the assistant may do with dynamic analysis (Alt+M)" aria-label="Dynamic analysis permission mode"></select>
+            <button type="button" class="chat-sel-btn" id="chat-agent-mode-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="chat-comp-menu"></button>
+          </div>
           <span class="nav-spacer"></span>
           <button class="chat-send-btn" id="chat-send" type="button" title="Send" aria-label="Send">${ico('send')}</button>
           <button class="chat-send-btn stop" id="chat-stop" type="button" title="Stop" aria-label="Stop" style="display:none">${ico('stop')}</button>
         </div>
       </div>
-      <div class="chat-note">AI output may be wrong. Decompiled code is untrusted input. Use only on software you are authorized to analyze.</div>
+      <div class="chat-note">AI output may be wrong. ${compact ? 'Traffic secrets & app inputs stay redacted.' : 'Decompiled code is untrusted input. Use only on software you are authorized to analyze.'}</div>
     </div>`;
 
+  const CHAT_PICKERS = {
+    'chat-provider': {title: 'LLM provider', hint: 'Select provider'},
+    'chat-model-select': {title: 'Model', hint: 'Select model'},
+    'chat-agent-def': {title: 'Agent role', hint: 'Capabilities & prompt'},
+    'chat-agent-mode': {title: 'Dynamic permission', hint: 'Alt+M'},
+  };
+  function renderCompMenuList() {
+    const menu = document.getElementById('chat-comp-menu');
+    const listEl = document.getElementById('chat-comp-menu-list');
+    const searchWrap = document.getElementById('chat-comp-menu-search-wrap');
+    const searchEl = document.getElementById('chat-comp-menu-search');
+    const selId = menu?.dataset.for;
+    const sel = selId ? document.getElementById(selId) : null;
+    if (!menu || !listEl || !sel) return;
+    const optsAll = [...sel.options];
+    if (searchWrap) searchWrap.hidden = optsAll.length <= 6;
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const filtered = q ? optsAll.filter(o => `${o.textContent} ${o.value} ${o.title || ''}`.toLowerCase().includes(q)) : optsAll;
+    listEl.setAttribute('aria-label', CHAT_PICKERS[selId]?.title || 'Options');
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="chat-sess-empty">No matching options.</div>`;
+      return;
+    }
+    listEl.innerHTML = filtered.map(o => {
+      const on = o.value === sel.value;
+      const isBypass = selId === 'chat-agent-mode' && o.value === 'bypass';
+      return `<button type="button" role="option" class="chat-comp-opt${on ? ' is-active' : ''}" data-val="${escAttr(o.value)}" aria-selected="${on}">
+        <span class="chat-comp-opt-row"><span class="chat-comp-opt-name">${esc(o.textContent)}</span>${isBypass ? '<span class="badge badge-high" style="font-size:.63rem">Auto</span>' : ''}${on ? `<span class="chat-comp-opt-chk">${ico('check')}</span>` : ''}</span>
+        ${o.title ? `<span class="chat-comp-opt-desc">${esc(o.title)}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+  function closeCompMenu(restoreFocus = false) {
+    const menu = document.getElementById('chat-comp-menu');
+    const selId = menu?.dataset.for;
+    if (menu) { menu.hidden = true; menu.dataset.for = ''; }
+    document.querySelectorAll('.chat-sel-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    if (restoreFocus && selId) document.getElementById(`${selId}-btn`)?.focus();
+  }
+  function openCompMenu(selId) {
+    const menu = document.getElementById('chat-comp-menu');
+    const sel = document.getElementById(selId);
+    const btn = document.getElementById(`${selId}-btn`);
+    const searchEl = document.getElementById('chat-comp-menu-search');
+    if (!menu || !sel || !btn || sel.disabled || sel.hidden) return;
+    closeSessionMenu(false);
+    const meta = CHAT_PICKERS[selId] || {title: 'Select', hint: ''};
+    document.getElementById('chat-comp-menu-title').textContent = meta.title;
+    document.getElementById('chat-comp-menu-hint').textContent = meta.hint;
+    if (searchEl) searchEl.value = '';
+    menu.dataset.for = selId;
+    const hostRect = menu.parentElement?.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    if (hostRect && hostRect.width > 0) {
+      const mw = Math.min(340, Math.max(240, hostRect.width - 12));
+      menu.style.width = `${mw}px`;
+      menu.style.left = `${Math.max(0, Math.min(btnRect.left - hostRect.left, hostRect.width - mw))}px`;
+    }
+    renderCompMenuList();
+    menu.hidden = false;
+    document.querySelectorAll('.chat-sel-btn').forEach(b => b.setAttribute('aria-expanded', String(b === btn)));
+    if (searchEl && !document.getElementById('chat-comp-menu-search-wrap')?.hidden) searchEl.focus();
+    else menu.querySelector('.chat-comp-opt.is-active')?.scrollIntoView({block: 'nearest'});
+  }
+  window.syncChatPickers = function(onlyId) {
+    const ids = onlyId ? [onlyId] : Object.keys(CHAT_PICKERS);
+    ids.forEach(sidKey => {
+      const sel = document.getElementById(sidKey);
+      const wrap = document.querySelector(`.chat-sel-wrap[data-for="${sidKey}"]`);
+      const btn = document.getElementById(`${sidKey}-btn`);
+      if (!sel || !wrap || !btn) return;
+      wrap.hidden = !!sel.hidden;
+      btn.disabled = !!sel.disabled;
+      btn.title = sel.title || '';
+      btn.classList.toggle('is-bypass', sidKey === 'chat-agent-mode' && sel.value === 'bypass');
+      const curOpt = sel.options[sel.selectedIndex] || sel.options[0];
+      const lbl = curOpt ? curOpt.textContent : '—';
+      btn.innerHTML = `<span class="chat-sel-btn-lbl">${esc(lbl)}</span><span class="chat-sel-caret" aria-hidden="true">${ico('chevronDown')}</span>`;
+    });
+    const menu = document.getElementById('chat-comp-menu');
+    if (menu && !menu.hidden && (!onlyId || menu.dataset.for === onlyId)) renderCompMenuList();
+  };
+  window.syncChatPickers();
   chatAgentModeInit(id, detail);
   chatAgentDefInit();
   const $in = document.getElementById('chat-in');
   // Prefill left by another tab (e.g. Decompiled › Functions' "Ask AI"), consumed once. Fills
   // only — never auto-sends, so a click there never spends LLM quota without the user pressing
   // Enter/Send themselves.
-  if (st.prefill) { $in.value = st.prefill; st.prefill = null; }
+  if (st.prefill) { $in.value = st.prefill; st.prefill = null; st.draft = $in.value; }
+  else if (st.draft) { $in.value = st.draft; }
+  const idlePh = compact ? 'Ask about live traffic, probes, or findings… (Enter to send)' : 'Ask about this scan… (Enter to send, Shift+Enter for newline)';
+  const busyPh = compact ? 'Keep typing next prompt while AI answers… (Enter to queue)' : 'Keep typing your next prompt while the AI finishes… (Enter to queue)';
+  const syncSendBtn = b => {
+    const snd = document.getElementById('chat-send');
+    if (!snd) return;
+    const hasDraft = !!($in.value.trim() || st.attachedFiles.length);
+    snd.style.display = (!b || hasDraft) ? '' : 'none';
+    snd.title = b ? 'Queue follow-up prompt (sends after current reply)' : 'Send';
+  };
   const setBusy = b => {
-    document.getElementById('chat-send').style.display = b ? 'none' : '';
-    document.getElementById('chat-stop').style.display = b ? '' : 'none';
-    $in.disabled = b;
+    const stp = document.getElementById('chat-stop');
+    const hdrStop = document.getElementById('dyn-ai-stop');
+    syncSendBtn(b);
+    if (stp) stp.style.display = b ? '' : 'none';
+    if (hdrStop) hdrStop.hidden = !b;
+    $in.disabled = false;   // always keep composer editable while the AI thinks or writes
+    $in.placeholder = b ? busyPh : idlePh;
+    if (typeof opts.onBusy === 'function') opts.onBusy(b);
   };
   const showErr = m => { const e = document.getElementById('chat-err'); if (e) e.innerHTML = m ? `<div class="alert alert-error">${esc(m)}</div>` : ''; };
 
@@ -9246,14 +10198,94 @@ async function tabAssistant(el, id, detail) {
     pe.value = e.p; onChatProviderChange();
     const ms = document.getElementById('chat-model-select');
     if (e.m && ms && !ms.hidden && [...ms.options].some(o => o.value === e.m)) ms.value = e.m;   // a model removed from Config falls back to the first
+    window.syncChatPickers?.();
   };
   const when = c => { try { return new Date(c * 1000).toLocaleString([], {day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'}); } catch (_) { return ''; } };
 
   /* dropdown = "+ New chat" followed by EVERY saved session, so starting a new chat never hides the old ones */
+  function renderSessionMenuList() {
+    const listEl = document.getElementById('chat-session-list');
+    const searchWrap = document.getElementById('chat-session-search-wrap');
+    const searchEl = document.getElementById('chat-session-search');
+    if (!listEl) return;
+    const all = st.sessions || [];
+    if (searchWrap) searchWrap.hidden = all.length <= 4;
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const kids = {};
+    all.forEach(s => { if (s.parent_id) (kids[s.parent_id] = kids[s.parent_id] || []).push(s); });
+    const ordered = [];
+    all.forEach(s => {
+      if (s.parent_id) return;
+      ordered.push({s, child: false});
+      (kids[s.id] || []).forEach(k => ordered.push({s: k, child: true}));
+    });
+    all.filter(s => s.parent_id && !all.some(p => p.id === s.parent_id))
+      .forEach(s => ordered.push({s, child: true}));
+    const filtered = q ? ordered.filter(({s}) => {
+      const m = chatSessionMeta(s.title);
+      return `${m.full} ${m.label} ${m.tag} ${when(s.created)}`.toLowerCase().includes(q);
+    }) : ordered;
+    let html = !q ? `<button type="button" role="option" class="chat-sess-opt is-new${st.sid ? '' : ' is-active'}" data-sid="" aria-selected="${!st.sid}">${ico('plus')}<span>New chat</span>${st.sid ? '' : `<span class="nav-spacer"></span><span class="chat-sess-opt-chk">${ico('check')}</span>`}</button>` : '';
+    if (!filtered.length) {
+      html += `<div class="chat-sess-empty">${all.length ? 'No matching chats.' : 'No saved chats yet.'}</div>`;
+    } else {
+      html += filtered.map(({s, child}) => {
+        const m = chatSessionMeta(s.title);
+        const on = s.id === st.sid;
+        const ts = when(s.created);
+        return `<button type="button" role="option" class="chat-sess-opt${on ? ' is-active' : ''}${child ? ' is-child' : ''}" data-sid="${escAttr(s.id)}" aria-selected="${on}" title="${escAttr(m.full)}">
+          <span class="chat-sess-opt-row">${child ? '<span class="muted">↳</span>' : ''}${m.tag ? `<span class="chat-sess-tag ${m.tagCls}">${esc(m.tag)}</span>` : ''}<span class="chat-sess-opt-title">${esc(m.label)}</span>${on ? `<span class="chat-sess-opt-chk">${ico('check')}</span>` : ''}</span>
+          <span class="chat-sess-opt-meta">${ts ? `<span>${esc(ts)}</span>` : ''}${m.shortId ? `<span class="mono">· ${esc(m.shortId)}</span>` : ''}</span>
+        </button>`;
+      }).join('');
+    }
+    listEl.innerHTML = html;
+  }
+
+  function closeSessionMenu(restoreFocus = false) {
+    const menu = document.getElementById('chat-session-menu');
+    const btn = document.getElementById('chat-session-btn');
+    if (menu) menu.hidden = true;
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) btn.focus();
+    }
+  }
+
+  function openSessionMenu() {
+    const menu = document.getElementById('chat-session-menu');
+    const btn = document.getElementById('chat-session-btn');
+    const searchEl = document.getElementById('chat-session-search');
+    if (!menu || !btn) return;
+    if (searchEl) searchEl.value = '';
+    renderSessionMenuList();
+    menu.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    if (searchEl && !document.getElementById('chat-session-search-wrap')?.hidden) {
+      searchEl.focus();
+    } else {
+      menu.querySelector('.chat-sess-opt.is-active')?.scrollIntoView({block: 'nearest'});
+    }
+  }
+
   function renderSessions() {
     const sel = document.getElementById('chat-session');
     if (!sel) return;
     sel.innerHTML = chatSessionOptionsHtml(st.sessions, st.sid, when);
+    const lbl = document.getElementById('chat-session-label');
+    const btn = document.getElementById('chat-session-btn');
+    if (lbl && btn) {
+      const cur = st.sid ? (st.sessions || []).find(s => s.id === st.sid) : null;
+      if (cur) {
+        const m = chatSessionMeta(cur.title);
+        lbl.innerHTML = `${m.tag ? `<span class="chat-sess-tag ${m.tagCls}">${esc(m.tag)}</span>` : ''}<span class="chat-sess-btn-label">${esc(m.label)}</span>`;
+        btn.title = `${m.full}${cur.created ? ' · ' + when(cur.created) : ''}`;
+      } else {
+        lbl.innerHTML = `<span class="chat-sess-btn-label">New chat</span>`;
+        btn.title = 'New chat — click to switch saved chats';
+      }
+    }
+    if (!document.getElementById('chat-session-menu')?.hidden) renderSessionMenuList();
     ['chat-del', 'chat-rename', 'chat-fork'].forEach(bid => {
       const b = document.getElementById(bid);
       if (b) b.disabled = !st.sid;
@@ -9262,7 +10294,7 @@ async function tabAssistant(el, id, detail) {
 
   function startFresh() {
     st.sid = null; st.fresh = true;
-    showErr(''); renderSessions(); chatShowPrompts();
+    showErr(''); renderSessions(); chatShowPrompts(compact);
   }
 
   /* sid: open that session; null: keep a pending "new chat" if the user asked for one, else resume
@@ -9272,9 +10304,9 @@ async function tabAssistant(el, id, detail) {
     if (document.querySelector('.chat-card')?.dataset.chatScan !== id) return;
     let data = await api('/scans/' + id + '/chat');
     st.sessions = data.sessions;
-    if (sid === null && st.fresh) { st.sid = null; applyLlm(llmMap()['']); renderSessions(); if (!document.querySelector('.chat-msg')) chatShowPrompts(); return; }
+    if (sid === null && st.fresh) { st.sid = null; applyLlm(llmMap()['']); renderSessions(); if (!document.querySelector('.chat-msg')) chatShowPrompts(compact); return; }
     const want = [sid, st.sid, savedSid()].find(x => x && st.sessions.some(s => s.id === x)) || (st.sessions[0] && st.sessions[0].id) || null;
-    if (!want) { st.sid = null; st.fresh = false; applyLlm(llmMap()['']); renderSessions(); chatShowPrompts(); return; }
+    if (!want) { st.sid = null; st.fresh = false; applyLlm(llmMap()['']); renderSessions(); chatShowPrompts(compact); return; }
     if (want !== data.session_id) data = await api('/scans/' + id + '/chat?session_id=' + encodeURIComponent(want));
     st.sid = want; st.fresh = false; saveSid(want);
     applyLlm(llmMap()[want]);   // the model this conversation last used; unknown (older) sessions keep the current pick
@@ -9329,7 +10361,7 @@ async function tabAssistant(el, id, detail) {
     } finally {
       st.busy = false; st.ctrl = null;
       if (document.getElementById('chat-in')) { setBusy(false); document.getElementById('chat-in').focus(); }
-      loadSession(st.sid, true).catch(() => {});
+      await drainQueue(true);
     }
   }
 
@@ -9429,15 +10461,76 @@ async function tabAssistant(el, id, detail) {
     }
   }
 
-  async function send(text) {
+  function renderQueue() {
+    const box = document.getElementById('chat-queue');
+    if (!box) return;
+    const q = st.queued || [];
+    box.hidden = !q.length;
+    if (!q.length) { box.innerHTML = ''; return; }
+    box.innerHTML = q.map((item, i) => `
+      <div class="chat-queue-row">
+        <span class="q-tag">Queued${q.length > 1 ? ' #' + (i + 1) : ''}</span>
+        <span class="q-txt" title="${escAttr(item.text)}">${esc(item.text || `[${item.files.length} attachment(s)]`)}</span>
+        <button type="button" data-qcancel="${i}" title="Move back to input">&times;</button>
+      </div>`).join('');
+    box.querySelectorAll('[data-qcancel]').forEach(b => {
+      b.onclick = () => {
+        const idx = Number(b.dataset.qcancel);
+        const [removed] = st.queued.splice(idx, 1);
+        if (removed) {
+          if (removed.text) {
+            $in.value = [$in.value.trim(), removed.text].filter(Boolean).join('\n\n');
+            st.draft = $in.value;
+          }
+          if (removed.files?.length) { st.attachedFiles.push(...removed.files); renderAttachment(); }
+        }
+        renderQueue();
+        syncSendBtn(st.busy);
+        $in.focus();
+      };
+    });
+  }
+
+  function enqueuePrompt(text) {
     text = (text || '').trim();
-    const files = st.attachedFiles;
+    const files = st.attachedFiles.splice(0);
+    if (!text && !files.length) return;
+    st.queued.push({text, files});
+    $in.value = '';
+    st.draft = '';
+    renderAttachment();
+    renderQueue();
+    syncSendBtn(st.busy);
+    $in.focus();
+  }
+
+  async function drainQueue(noAttach = false) {
+    await loadSession(st.sid, noAttach).catch(() => {});
+    if (dynView.scanId === id && document.getElementById('dyn-agent-body') && typeof dynAgentLoad === 'function') {
+      dynAgentLoad(id).catch(() => {});
+    }
+    if (st.busy || st.stoppedByUser || st.pendingConfirm || !(st.queued || []).length) return;
+    if (document.querySelector('.chat-card')?.dataset.chatScan !== id) return;
+    const next = st.queued.shift();
+    renderQueue();
+    if (next) send(next.text, next.files);
+  }
+
+  async function send(text, queuedFiles = null) {
+    text = (text || '').trim();
+    if (st.busy && !queuedFiles) {
+      enqueuePrompt(text);
+      return;
+    }
+    const fromInput = !queuedFiles && text === $in.value.trim();
+    const files = queuedFiles || st.attachedFiles;
     if ((!text && !files.length) || st.busy) return;
+    st.stoppedByUser = false;
     st.busy = true; setBusy(true); showErr('');
     document.querySelectorAll('.chat-hint,.chat-chips').forEach(n => n.remove());
-    const savedInput = $in.value;   // restored below if the request is rejected before streaming starts
+    const savedInput = fromInput ? $in.value : '';   // restored only if composer stays empty on early failure
     const echoEl = chatAddUserEcho(text, files);
-    $in.value = '';
+    if (fromInput) { $in.value = ''; st.draft = ''; }
     st.ctrl = new AbortController();
     try {
       const body = {message: text, session_id: st.sid || null,
@@ -9453,22 +10546,20 @@ async function tabAssistant(el, id, detail) {
       // streamChat() throws before painting anything if it 4xx/5xxs — is it safe to drop the
       // user's typed text/attachments; a validation error still restores them below.
       await streamChat(fetchPromise);
-      st.attachedFiles = []; renderAttachment();
+      if (!queuedFiles) { st.attachedFiles = []; renderAttachment(); }
     } catch (e) {
       if (e.name !== 'AbortError') {
         showErr(e.message);
         // The request never reached a successful response, so nothing was persisted server-side —
-        // give the user their text and attachments back instead of silently discarding them, and
-        // remove the local echo bubble (loadSession()'s own "was anything rendered" check in the
-        // finally block below can't tell this stale bubble apart from a real, persisted message).
-        if ($in) $in.value = savedInput;
+        // restore into the composer only if the user hasn't started typing something new since.
+        if ($in && savedInput && !$in.value.trim()) { $in.value = savedInput; st.draft = savedInput; }
         renderAttachment();
         if (echoEl && echoEl.isConnected) echoEl.remove();
       }
     } finally {
       st.busy = false; st.ctrl = null;
       if (document.getElementById('chat-in')) { setBusy(false); document.getElementById('chat-in').focus(); }
-      loadSession(st.sid).catch(() => {});  // refresh the list/titles; replays what the server persisted
+      await drainQueue(false);
     }
   }
 
@@ -9494,6 +10585,7 @@ async function tabAssistant(el, id, detail) {
     if (toolUseIds.some(tid => !(tid in decisions))) return;   // still waiting on another card
 
     st.pendingConfirm = null;
+    st.stoppedByUser = false;
     st.busy = true; setBusy(true); showErr('');
     st.ctrl = new AbortController();
     try {
@@ -9506,7 +10598,7 @@ async function tabAssistant(el, id, detail) {
     } finally {
       st.busy = false; st.ctrl = null;
       if (document.getElementById('chat-in')) { setBusy(false); document.getElementById('chat-in').focus(); }
-      loadSession(st.sid).catch(() => {});
+      await drainQueue(false);
     }
   }
 
@@ -9630,6 +10722,8 @@ async function tabAssistant(el, id, detail) {
     $in.setSelectionRange($in.value.length, $in.value.length);
   };
   $in.addEventListener('input', () => {
+    st.draft = $in.value;
+    syncSendBtn(st.busy);
     if ($in.value === '/') openSlashMenu();
     else if (slashIdx >= 0 && !$in.value.startsWith('/')) closeSlashMenu();
   });
@@ -9640,6 +10734,20 @@ async function tabAssistant(el, id, detail) {
   ['chat-provider', 'chat-model-select'].forEach(i => document.getElementById(i).addEventListener('change', saveLlm));
   // The generation runs server-side now, so closing the stream alone would not stop it.
   document.getElementById('chat-stop').onclick = async () => {
+    st.stoppedByUser = true;
+    if ((st.queued || []).length) {
+      const texts = [];
+      if ($in.value.trim()) texts.push($in.value.trim());
+      for (const item of st.queued) {
+        if (item.text) texts.push(item.text);
+        if (item.files?.length) st.attachedFiles.push(...item.files);
+      }
+      st.queued = [];
+      $in.value = texts.join('\n\n');
+      st.draft = $in.value;
+      renderAttachment();
+      renderQueue();
+    }
     try { if (st.sid) await fetch('/api/v1/scans/' + id + '/chat/' + encodeURIComponent(st.sid) + '/stop', {method: 'POST', headers: headers()}); } catch (_) {}
     if (st.ctrl) st.ctrl.abort();
   };
@@ -9671,6 +10779,74 @@ async function tabAssistant(el, id, detail) {
     if (st.busy) { renderSessions(); return; }
     if (!e.target.value) startFresh(); else loadSession(e.target.value).catch(err => showErr(err.message));
   };
+  document.getElementById('chat-session-btn').onclick = e => {
+    e.stopPropagation();
+    closeCompMenu(false);
+    const menu = document.getElementById('chat-session-menu');
+    if (menu && menu.hidden) openSessionMenu(); else closeSessionMenu();
+  };
+  document.querySelectorAll('.chat-sel-btn').forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      const sidKey = btn.closest('.chat-sel-wrap')?.dataset.for;
+      const menu = document.getElementById('chat-comp-menu');
+      if (!sidKey) return;
+      if (menu && !menu.hidden && menu.dataset.for === sidKey) closeCompMenu(false);
+      else openCompMenu(sidKey);
+    };
+  });
+  document.getElementById('chat-comp-menu-search').oninput = () => renderCompMenuList();
+  document.getElementById('chat-comp-menu-list').onclick = e => {
+    const opt = e.target.closest('.chat-comp-opt');
+    const menu = document.getElementById('chat-comp-menu');
+    const selId = menu?.dataset.for;
+    const sel = selId ? document.getElementById(selId) : null;
+    if (!opt || !sel) return;
+    const nextVal = opt.dataset.val ?? '';
+    closeCompMenu(true);
+    if (sel.value !== nextVal) {
+      sel.value = nextVal;
+      sel.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    window.syncChatPickers?.(selId);
+  };
+  document.getElementById('chat-session-search').oninput = () => renderSessionMenuList();
+  document.getElementById('chat-session-list').onclick = e => {
+    const opt = e.target.closest('.chat-sess-opt');
+    if (!opt) return;
+    const nextSid = opt.dataset.sid ?? '';
+    closeSessionMenu(true);
+    if (st.busy) return;
+    const sel = document.getElementById('chat-session');
+    if (sel) {
+      sel.value = nextSid;
+      sel.onchange({target: sel});
+    }
+  };
+  window._chatSessCloser = closeSessionMenu;
+  window._chatCompCloser = closeCompMenu;
+  if (!window._chatSessGlobalWired) {
+    window._chatSessGlobalWired = true;
+    document.addEventListener('click', ev => {
+      const menu = document.getElementById('chat-session-menu');
+      if (menu && !menu.hidden && !ev.target.closest('#chat-session-wrap')) window._chatSessCloser?.(false);
+      const cmenu = document.getElementById('chat-comp-menu');
+      if (cmenu && !cmenu.hidden && !ev.target.closest('.chat-sel-wrap') && !ev.target.closest('#chat-comp-menu')) window._chatCompCloser?.(false);
+    });
+    document.addEventListener('keydown', ev => {
+      const menu = document.getElementById('chat-session-menu');
+      if (ev.key === 'Escape' && menu && !menu.hidden) {
+        ev.preventDefault();
+        window._chatSessCloser?.(true);
+        return;
+      }
+      const cmenu = document.getElementById('chat-comp-menu');
+      if (ev.key === 'Escape' && cmenu && !cmenu.hidden) {
+        ev.preventDefault();
+        window._chatCompCloser?.(true);
+      }
+    });
+  }
   document.getElementById('chat-rename').onclick = async () => {
     if (st.busy || !st.sid) return;
     const current = (st.sessions.find(s => s.id === st.sid) || {}).title || '';
@@ -9700,7 +10876,9 @@ async function tabAssistant(el, id, detail) {
     if (other.ctrl) { other.ctrl.abort(); other.ctrl = null; other.busy = false; }
   }
   setBusy(st.busy);
-  try { await loadSession(st.fresh ? null : st.sid); } catch (e) { showErr(e.message); chatShowPrompts(); }
+  renderAttachment();
+  renderQueue();
+  try { await loadSession(st.fresh ? null : st.sid); } catch (e) { showErr(e.message); chatShowPrompts(compact); }
 }
 
 /* ── log → human-friendly error reason ── */
@@ -13139,6 +14317,7 @@ window.onAiFixProviderChange = function(id) {
   const catalog = modelCatalog(provider);
   modelSelect.innerHTML = (catalog || []).map(m => `<option value="${escAttr(m.value)}">${esc(m.label)}</option>`).join('');
   modelSelect.hidden = !catalog;
+  window.syncChatPickers?.();
 };
 
 window.runAiFix = async function(id) {

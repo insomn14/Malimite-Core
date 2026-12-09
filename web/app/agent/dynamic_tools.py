@@ -140,12 +140,17 @@ SPECS = [
           "Library. The draft is NOT executed and never reaches a device: only an explicit human approval "
           "adds it to the hash-pinned catalog. Use this when no catalog probe covers a finding you want to "
           "verify at runtime. The manifest must match the probe schema (id like android.<area>.<name>, "
-          "version, platform, title, category, phase, intrusiveness passive|active, tests.rules, script, "
-          "emits, optional verdict rules) and may not declare intrusiveness: bypass. Every name in "
-          "`emits` must be an event kind of the protocol's namespaces \u2014 crypto, keystore, keychain, "
-          "storage, net, webview, ipc, detect, clipboard, log, biometric, runtime \u2014 like "
-          "runtime.activity.resume; a new namespace is rejected. The script is Frida JavaScript and "
-          "may use emit(kind, data) from the shared lib.",
+          "version '1.0.0', platform android|ios, title <=120 chars, category, "
+          "phase ENVIRONMENT|TRANSPORT|SECRETS|SESSION, intrusiveness passive|active, "
+          "tests: {rules: [...], assessment_controls: []}, script like my-probe.js "
+          "[lowercase letters, digits, hyphens only], emits: [...], optional params and verdict, "
+          "requires: {frida: '>=16'}) and may not declare intrusiveness: bypass. Every name in `emits` "
+          "must use a protocol namespace — crypto, keystore, keychain, storage, net, webview, ipc, "
+          "detect, clipboard, log, biometric, runtime — like runtime.activity.resume; unknown namespaces "
+          "are rejected. Write Frida JavaScript wrapped in Java.perform(function () { ... }) (or "
+          "Interceptor.attach for native), return original values unchanged in passive probes, redact secrets "
+          "with Malimite.redact(value), and emit events with Malimite.emit(kind, data, { severity_hint }) "
+          "— use Malimite.emit, never bare emit().",
           {"manifest_yaml": _S, "script": _S,
            "rationale": {"type": "string", "description":
                "Why this probe is needed and which rule or control it would decide."}},

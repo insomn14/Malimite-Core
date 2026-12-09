@@ -406,6 +406,8 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     calls: dict[int, dict] = {}
     reason = "stop"
     usage: dict = {}
+    saw_visible = False
+    saw_reasoning = False
     async for d in data:
         if d.strip() == "[DONE]":
             break
@@ -417,7 +419,10 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
             usage = ev["usage"]
         for ch in ev.get("choices", []):
             dl = ch.get("delta") or {}
+            if dl.get("reasoning") or dl.get("reasoning_content"):
+                saw_reasoning = True
             if dl.get("content"):
+                saw_visible = True
                 yield {"type": "text", "text": dl["content"]}
             for tc in dl.get("tool_calls") or []:
                 c = calls.setdefault(tc.get("index", 0), {"id": None, "name": "", "args": ""})
@@ -430,6 +435,9 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
                 elif a:
                     c["args"] += a
             reason = ch.get("finish_reason") or reason
+    if not saw_visible and not calls:
+        _log.warning("openai stream produced no visible content/tool_calls: finish_reason=%s reasoning=%s usage=%s",
+                     reason, saw_reasoning, usage)
     for i, c in sorted(calls.items()):
         yield {"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"], "input": _args(c["args"])}
     ev = _usage_event(usage.get("prompt_tokens"), usage.get("completion_tokens"))

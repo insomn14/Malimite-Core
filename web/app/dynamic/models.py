@@ -254,6 +254,14 @@ class SessionCreate(BaseModel):
     confirm_bypass: bool = False
 
 
+class SessionProbesUpdate(BaseModel):
+    """Replace the active session's probe set mid-session and ask the runner to reload Frida."""
+    model_config = ConfigDict(extra="forbid")
+
+    probes: list[ProbeRequest] = Field(min_length=1, max_length=64)
+    confirm_bypass: bool = False
+
+
 class AgentModeIn(BaseModel):
     """The permission mode the AI Assistant runs in for this session (PLAN.md 7.1).
 

@@ -205,6 +205,46 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(evs[0]["data"]["created"], ["token.db"])
         self.assertEqual(evs[0]["data"]["modified_count"], 1)
 
+    async def test_reload_probes_swaps_handle_and_refuses_bad_hash(self):
+        opened_probes = []
+        killed = []
+
+        class SlowHandle:
+            def __init__(self, idx): self.idx = idx
+            def send(self, msg): pass
+            def kill(self): killed.append(self.idx)
+            def stop(self): killed.append(self.idx)
+
+        def open_and_hold(serial, package, probes, emit, on_end, cancel=None):
+            opened_probes.append([p.id for p in probes])
+            return SlowHandle(len(opened_probes))
+
+        self.backend.open_run = open_and_hold
+        self.backend.prepare = lambda *a, **kw: None
+        cmd = _start_cmd()
+        await self.mgr.handle_command(cmd)
+        self.assertEqual(opened_probes, [["android.crypto.cipher-trace"]])
+
+        p1 = _start_cmd()["probes"][0]
+        p2 = _start_cmd()["probes"][0]
+        p2["id"] = "android.storage.prefs-write"
+        await self.mgr.handle_command({
+            "type": "command", "op": "reload_probes", "session_id": "s1",
+            "probes": [p1, p2],
+        })
+        self.assertEqual(killed, [1])
+        self.assertEqual(opened_probes[-1], ["android.crypto.cipher-trace", "android.storage.prefs-write"])
+        self.assertEqual(self.mgr._sessions["s1"].state, "running")
+
+        bad = _start_cmd(sha="0" * 64)["probes"][0]
+        await self.mgr.handle_command({
+            "type": "command", "op": "reload_probes", "session_id": "s1",
+            "probes": [bad],
+        })
+        refused = [m for m in self.out if m.get("type") == "event" and (m["event"].get("data") or {}).get("state") == "reload_refused"]
+        self.assertEqual(len(refused), 1)
+        self.assertEqual(self.mgr._sessions["s1"].state, "running")
+
 
 if __name__ == "__main__":
     unittest.main()
