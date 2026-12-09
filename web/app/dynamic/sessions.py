@@ -366,6 +366,32 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
     return _row_out(row, 0)
 
 
+async def ui_command(scan_id: str, session_id: str, method: str,
+                     params: dict[str, Any] | None = None, timeout: float = 20.0) -> dict[str, Any]:
+    scan_dir = settings.scan_dir / scan_id
+    row = await _fetch_row(scan_dir, session_id) if dynamic_db_path(scan_dir).exists() else None
+    if row is None or row["scan_id"] != scan_id:
+        raise NotFound("session not found")
+    if row["state"] not in ("running", "paused"):
+        raise InvalidTransition(f"UI commands require an active session (current state: {row['state']})")
+    conn = runners.get(row["runner_id"]) if row["runner_id"] else None
+    if conn is None:
+        raise Conflict("The runner for this session is offline.")
+    try:
+        reply = await conn.request(
+            {"type": "command", "op": "ui_rpc", "session_id": session_id,
+             "method": method, "package": row["package"], "params": params or {}},
+            timeout=timeout,
+        )
+    except (TimeoutError, asyncio.TimeoutError):
+        raise Conflict("The runner timed out answering the UI command.") from None
+    except (ConnectionError, Exception) as exc:
+        raise Conflict(f"Could not reach runner for UI command: {exc}") from None
+    if not reply.get("ok"):
+        raise Conflict(str(reply.get("error") or "UI command failed on runner"))
+    return dict(reply.get("data") or {})
+
+
 async def set_checklist(scan_id: str, session_id: str, rule_id: str, done: bool) -> dict[str, Any]:
     """Tick or untick the guided checklist step for one rule. Only while the app runs under the probes (running,
     paused, stopping): a tick says the tester exercised the feature during the session, so it cannot be added
@@ -446,6 +472,8 @@ async def handle_runner_message(conn: runners.RunnerConn, msg: dict[str, Any]) -
     elif kind == "session_state":
         await apply_runner_state(conn.runner_id, str(msg.get("session_id")), str(msg.get("state")),
                                  msg.get("error"))
+    elif kind == "rpc_result":
+        conn.resolve_rpc(msg)
     else:
         log.warning("runner %s sent an unknown message type %r", conn.runner_id, kind)
 

@@ -463,5 +463,41 @@ class Phase2CopilotTriageTests(DynamicToolTestCase):
             self.assertIn("No such flow", out)
 
 
+class Phase3NavigationTests(DynamicToolTestCase):
+    async def test_ui_dump_and_act_route_through_runner_rpc(self):
+        import asyncio
+        from web.app.dynamic import runners, sessions as dyn_sessions
+        await self._session(state="running", agent_mode="ask")
+        path = await ensure_dynamic_store(self.scan_dir)
+        async with aiosqlite.connect(path) as db:
+            await db.execute("UPDATE dyn_sessions SET runner_id = 'r-test' WHERE session_id = 's-1'")
+            await db.commit()
+
+        sent = []
+
+        class FakeWS:
+            async def send_json(self, msg):
+                sent.append(msg)
+                asyncio.get_running_loop().call_soon(
+                    lambda: asyncio.create_task(dyn_sessions.handle_runner_message(conn, {
+                        "type": "rpc_result",
+                        "request_id": msg["request_id"],
+                        "ok": True,
+                        "data": {"foreground_package": PKG, "element_count": 1}
+                        if msg["method"] == "ui_dump" else {"ok": True, "action": "tap"},
+                    })))
+
+        conn = runners.attach("r-test", FakeWS())
+        self.addCleanup(runners.reset_live)
+        ok, dump_out = await self.run_tool("dynamic_ui_dump", {"session_id": "s-1"})
+        self.assertTrue(ok, dump_out)
+        self.assertIn(PKG, dump_out)
+        ok, act_out = await self.run_tool("dynamic_ui_act", {
+            "session_id": "s-1", "action": "tap", "x": 120, "y": 340, "reason": "Tap login button"})
+        self.assertTrue(ok, act_out)
+        self.assertEqual(sent[1]["params"], {"action": "tap", "x": 120, "y": 340})
+        self.assertEqual((await policy.spent(self.scan_dir, "chat-1"))[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

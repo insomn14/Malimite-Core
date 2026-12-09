@@ -8448,7 +8448,7 @@ function chatSt(id) { return chatState[id] || (chatState[id] = {sid: null, fresh
 // of the normal "running"/"done" status; the server is the actual gate either way.
 const CHAT_CONFIRM_TOOLS = new Set(['propose_finding', 'apply_triage', 'dynamic_start_session',
                                     'dynamic_pause_session', 'dynamic_resume_session',
-                                    'dynamic_reattach_session', 'dynamic_stop_session',
+                                    'dynamic_reattach_session', 'dynamic_ui_act', 'dynamic_stop_session',
                                     'dynamic_tick_checklist', 'dynamic_finalize_session',
                                     'dynamic_mark_evidence', 'dynamic_unmark_evidence',
                                     'dynamic_set_override', 'dynamic_propose_probe']);
@@ -8694,6 +8694,16 @@ function chatConfirmPreviewHtml(tu) {
       ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
     </div>`;
   }
+  if (tu.name === 'dynamic_ui_act') {
+    const coords = a.action === 'tap' && a.x != null && a.y != null ? `${a.x}, ${a.y}`
+      : a.action === 'swipe' ? `${a.x1}, ${a.y1} \u2192 ${a.x2}, ${a.y2}` : null;
+    const rows = [['Session', a.session_id], ['Action', a.action], ['Coordinates', coords],
+                  ['Keycode', a.keycode], ['Text', a.text], ['Why', a.reason]]
+      .filter(([, v]) => v != null && v !== '');
+    return `<div class="chat-confirm-fields">
+      ${rows.map(([k, v]) => `<div><span class="k">${esc(k)}</span><span class="v">${esc(String(v))}</span></div>`).join('')}
+    </div>`;
+  }
   if (tu.name === 'dynamic_propose_probe') {
     return `<div class="chat-confirm-fields"><div><span class="k">Stored as</span><span class="v">a draft \u2014 it cannot run until you approve it in the Dynamic tab</span></div></div>
       ${a.rationale ? `<div class="chat-confirm-block"><div class="k">Why</div><p>${esc(a.rationale)}</p></div>` : ''}
@@ -8709,6 +8719,7 @@ const CHAT_CONFIRM_LABEL = {propose_finding: 'Add this finding to Vulnerabilitie
                             dynamic_pause_session: 'Pause this dynamic session?',
                             dynamic_resume_session: 'Resume this dynamic session?',
                             dynamic_reattach_session: 'Reattach Frida probes to the restarted app?',
+                            dynamic_ui_act: 'Perform this UI navigation step on the device?',
                             dynamic_stop_session: 'Stop this dynamic session?',
                             dynamic_tick_checklist: 'Update this guided checklist step?',
                             dynamic_finalize_session: 'Finalize this session and correlate verdicts?',

@@ -79,6 +79,11 @@ class ConfirmCardTests(unittest.TestCase):
                                      "reason": "Revert override after checking flow"}})
         self.assertIn("CLEAR", ov)
         self.assertIn("MASTG-TEST-0232", ov)
+        ui = self._preview({"name": "dynamic_ui_act",
+                            "args": {"session_id": "s-7", "action": "tap", "x": 120, "y": 340,
+                                     "reason": "Open settings screen"}})
+        self.assertIn("120, 340", ui)
+        self.assertIn("Open settings screen", ui)
 
 
 class ModeAndFloorTests(unittest.TestCase):
@@ -106,9 +111,9 @@ class ModeAndFloorTests(unittest.TestCase):
     def test_every_confirmation_tool_has_a_label(self):
         labels = _const(self.src, "CHAT_CONFIRM_LABEL")
         for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
-                     "dynamic_reattach_session", "dynamic_stop_session", "dynamic_tick_checklist",
-                     "dynamic_finalize_session", "dynamic_mark_evidence", "dynamic_unmark_evidence",
-                     "dynamic_set_override", "dynamic_propose_probe"):
+                     "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
+                     "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
+                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe"):
             self.assertIn(tool, labels)
             self.assertIn(tool, _const(self.src, "CHAT_CONFIRM_TOOLS"))
 

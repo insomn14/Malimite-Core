@@ -39,6 +39,8 @@ class FakeBackend(Backend):
         self.fail_traffic_teardown: list[str] = []
         self.uid: int | None = None            # what app_uid() reports
         self.connections: dict[int, int] = {}  # what proxy_connections() reports
+        self.ui_foreground: str | None = None
+        self.ui_actions: list[tuple[str, str, dict[str, Any]]] = []
         # Seconds open_run "waits for the app to be opened", as in attach mode (None: spawn, no wait). Set from
         # MALIMITE_FAKE_ATTACH_S, so the web UI's attach-mode messages and a stop while preparing can be checked by hand.
         attach = os.environ.get("MALIMITE_FAKE_ATTACH_S")
@@ -87,6 +89,27 @@ class FakeBackend(Backend):
 
     def proxy_connections(self, serial, port):
         return dict(self.connections)
+
+    def ui_dump(self, serial: str, package: str | None = None) -> dict[str, Any]:
+        fg = self.ui_foreground or package or "com.android.launcher"
+        return {
+            "foreground_package": fg,
+            "foreground_activity": ".MainActivity",
+            "in_scope": (not package or fg == package),
+            "element_count": 1,
+            "elements": [{"index": 0, "text": "Continue", "content_desc": "", "resource_id": "btn_continue",
+                          "class": "Button", "clickable": True, "scrollable": False, "editable": False,
+                          "password": False, "bounds": [100, 800, 500, 900], "center": [300, 850]}],
+        }
+
+    def ui_act(self, serial: str, action: str, args: dict[str, Any], package: str | None = None) -> dict[str, Any]:
+        op = str(action or "").lower()
+        if package and op not in ("launch", "back") and self.ui_foreground and self.ui_foreground != package:
+            raise RuntimeError(f"out_of_scope: foreground app is {self.ui_foreground!r}, expected {package!r}")
+        if op == "launch" and package:
+            self.ui_foreground = package
+        self.ui_actions.append((serial, op, dict(args)))
+        return {"ok": True, "action": op}
 
     def reconcile_traffic(self, serial):
         self.traffic_calls.append(("reconcile", serial))

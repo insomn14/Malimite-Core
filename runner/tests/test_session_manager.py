@@ -157,6 +157,28 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(runs), 2)
         self.assertEqual(self.mgr._sessions["s1"].state, "running")
 
+    async def test_ui_rpc_executes_dump_and_act_and_reports_out_of_scope(self):
+        self._live_session()
+        self.mgr._sessions["s1"].serial = "fake-0"
+        self.mgr._sessions["s1"].package = "com.example"
+        await self.mgr.handle_command({
+            "type": "command", "op": "ui_rpc", "session_id": "s1",
+            "request_id": "req-1", "method": "ui_dump", "params": {},
+        })
+        res1 = [m for m in self.out if m.get("type") == "rpc_result"][-1]
+        self.assertTrue(res1["ok"])
+        self.assertEqual(res1["request_id"], "req-1")
+        self.assertTrue(res1["data"]["in_scope"])
+
+        self.backend.ui_foreground = "com.other"
+        await self.mgr.handle_command({
+            "type": "command", "op": "ui_rpc", "session_id": "s1",
+            "request_id": "req-2", "method": "ui_act", "params": {"action": "tap", "x": 1, "y": 2},
+        })
+        res2 = [m for m in self.out if m.get("type") == "rpc_result"][-1]
+        self.assertFalse(res2["ok"])
+        self.assertIn("out_of_scope", res2["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

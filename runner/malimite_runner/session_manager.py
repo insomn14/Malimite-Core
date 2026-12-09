@@ -109,8 +109,29 @@ class SessionManager:
             self._set_paused(sid, False)
         elif op == "reattach":
             await self._reattach(sid)
+        elif op == "ui_rpc":
+            req_id = str(cmd.get("request_id") or "")
+            try:
+                data = await asyncio.to_thread(
+                    self._run_ui_rpc, sid, str(cmd.get("method") or ""),
+                    dict(cmd.get("params") or {}), cmd.get("package"))
+                self._outbox({"type": "rpc_result", "request_id": req_id, "ok": True, "data": data})
+            except Exception as exc:
+                self._outbox({"type": "rpc_result", "request_id": req_id, "ok": False, "error": str(exc)})
         else:
             log.warning("unknown command %r", op)
+
+    def _run_ui_rpc(self, sid: str, method: str, params: dict[str, Any],
+                    expected_package: str | None = None) -> dict[str, Any]:
+        sess = self._sessions.get(sid)
+        if sess is None or sess.state in FINAL:
+            raise RuntimeError(f"session {sid!r} is not active on this runner")
+        pkg = sess.package or expected_package
+        if method == "ui_dump":
+            return self._backend.ui_dump(sess.serial, pkg)
+        if method == "ui_act":
+            return self._backend.ui_act(sess.serial, str(params.get("action") or ""), params, pkg)
+        raise ValueError(f"unknown ui_rpc method {method!r}")
 
     async def _start(self, sid: str, cmd: dict[str, Any]) -> None:
         if sid in self._sessions and self._sessions[sid].state not in FINAL:

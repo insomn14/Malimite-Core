@@ -27,15 +27,15 @@ class DecideTests(unittest.TestCase):
         for mode in policy.MODES:
             for tool in ("dynamic_list_sessions", "dynamic_get_events", "dynamic_get_flows",
                          "dynamic_get_flow_detail", "dynamic_get_verdicts", "dynamic_triage_session",
-                         "dynamic_list_overrides", "dynamic_plan_session"):
+                         "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session"):
                 d = policy.decide(tool, {}, mode=mode)
                 self.assertEqual((d.decision, d.tier), (policy.ALLOW, "read"), (mode, tool))
 
     def test_plan_mode_denies_every_device_action_and_says_why(self):
         for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
-                     "dynamic_reattach_session", "dynamic_stop_session", "dynamic_tick_checklist",
-                     "dynamic_finalize_session", "dynamic_mark_evidence", "dynamic_unmark_evidence",
-                     "dynamic_set_override", "dynamic_propose_probe"):
+                     "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
+                     "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
+                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe"):
             d = policy.decide(tool, {}, mode="plan")
             self.assertEqual(d.decision, policy.DENY, tool)
             self.assertIn("plan_mode", d.reason)
@@ -44,6 +44,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_pause_session", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_reattach_session", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_ui_act", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_mark_evidence", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_unmark_evidence", {}, mode="ask").decision, policy.ASK)
@@ -59,6 +60,8 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.decide("dynamic_tick_checklist", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_finalize_session", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode="accept").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_ui_act", {}, mode="accept").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_ui_act", {}, mode="bypass").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_pause_session", {}, mode="accept").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_resume_session", {}, mode="accept").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_reattach_session", {}, mode="accept").decision, policy.ASK)

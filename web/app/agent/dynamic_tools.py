@@ -59,6 +59,21 @@ SPECS = [
           {"session_id": _S}, ["session_id"]),
     _spec("dynamic_list_overrides",
           "Lists active reviewer verdict overrides on this scan along with actor and rationale.", {}),
+    _spec("dynamic_ui_dump",
+          "Inspects the foreground app and interactive UI hierarchy (elements, text, resource_id, "
+          "clickable bounds and center coordinates; password inputs stay redacted) during a live ADB "
+          "dynamic session. Always call this before dynamic_ui_act so coordinates come from the real screen.",
+          {"session_id": _S}, ["session_id"]),
+    _spec("dynamic_ui_act",
+          "Drives one UI navigation step on an active ADB dynamic session: tap(x,y), swipe(x1,y1,x2,y2), "
+          "text(text), key(keycode), back, or launch (re-foregrounds this scan's package). Enforces app "
+          "scope lock so tap/text/swipe cannot act outside this scan's package. Requires Ask approval "
+          "unless Bypass mode is active on a lab device.",
+          {"session_id": _S,
+           "action": {"type": "string", "enum": ["tap", "swipe", "text", "key", "back", "launch"]},
+           "x": _I, "y": _I, "x1": _I, "y1": _I, "x2": _I, "y2": _I, "duration_ms": _I,
+           "text": _S, "keycode": _S, "reason": _S},
+          ["session_id", "action"], requires_confirmation=True),
     _spec("dynamic_plan_session",
           "Deterministic (no LLM call) proposal for a dynamic session on this scan: which connected device to "
           "use, which probes cover this scan's open findings and assessment controls, and which rules each "
@@ -291,6 +306,29 @@ async def _list_overrides(ctx: Ctx, a: dict) -> str:
     return _j({"overrides": await overrides.list_current(ctx.scan_id)})
 
 
+async def _ui_dump(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    sid = str(a.get("session_id") or "")
+    out = await _call_dyn(dyn_sessions.ui_command(ctx.scan_id, sid, "ui_dump"))
+    return _j({"session_id": sid, **out})
+
+
+async def _ui_act(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_ui_act", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    sid = str(a.get("session_id") or "")
+    row = await dyn_sessions.get_session(ctx.scan_id, sid)
+    if row is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan")
+    params = {k: a[k] for k in ("action", "x", "y", "x1", "y1", "x2", "y2",
+                                 "duration_ms", "text", "keycode") if k in a and a[k] is not None}
+    async with device_lock(str(row.get("device_id") or "")):
+        out = await _call_dyn(dyn_sessions.ui_command(ctx.scan_id, sid, "ui_act", params))
+    return _j({"session_id": sid, **out})
+
+
 async def _plan_session(ctx: Ctx, a: dict) -> str:
     """Deterministic: catalog probes whose tests cover this scan's own open rules, plus the devices
     that could run them. No LLM call, no device touched."""
@@ -483,6 +521,8 @@ RUN = {
     "dynamic_get_verdicts": _get_verdicts,
     "dynamic_triage_session": _triage_session,
     "dynamic_list_overrides": _list_overrides,
+    "dynamic_ui_dump": _ui_dump,
+    "dynamic_ui_act": _ui_act,
     "dynamic_plan_session": _plan_session,
     "dynamic_start_session": _start_session,
     "dynamic_pause_session": _pause_session,

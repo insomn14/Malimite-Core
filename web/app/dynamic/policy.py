@@ -40,6 +40,7 @@ TIERS: dict[str, str] = {
     "dynamic_triage_session": "read",
     "dynamic_list_overrides": "read",
     "dynamic_plan_session": "read",
+    "dynamic_ui_dump": "read",
     "dynamic_propose_probe": "observe",
     "dynamic_mark_evidence": "observe",
     "dynamic_unmark_evidence": "observe",
@@ -50,6 +51,7 @@ TIERS: dict[str, str] = {
     "dynamic_pause_session": "modify_device",
     "dynamic_resume_session": "modify_device",
     "dynamic_reattach_session": "modify_device",
+    "dynamic_ui_act": "modify_device",
     "dynamic_stop_session": "modify_device",
 }
 

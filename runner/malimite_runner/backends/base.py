@@ -103,3 +103,13 @@ class Backend(ABC):
                     emit: Callable[[dict[str, Any]], None]) -> Any:
         """Start streaming device logcat for `package`. Returns a handle with `.stop()`, or None if unsupported."""
         return None
+
+    # ── UI navigation (D6 / Phase 3). Optional per backend; agent bridge raises until APK supports it. ──
+
+    def ui_dump(self, serial: str, package: str | None = None) -> dict[str, Any]:
+        """Inspect interactive UI nodes on screen (passwords redacted) plus foreground package/activity."""
+        raise RuntimeError("UI inspection requires a direct ADB device connection (not supported on this backend)")
+
+    def ui_act(self, serial: str, action: str, args: dict[str, Any], package: str | None = None) -> dict[str, Any]:
+        """Drive one UI action (tap/swipe/text/key/back/launch) inside `package` scope."""
+        raise RuntimeError("UI navigation requires a direct ADB device connection (not supported on this backend)")

@@ -59,6 +59,44 @@ class FakeBackendTests(unittest.TestCase):
                 b.prepare("fake-0", str(apk), "com.example")
             b.prepare("fake-0", str(apk), "com.example", start={"reinstall": True})
 
+    def test_ui_hierarchy_parser_redacts_passwords_and_android_enforces_scope(self):
+        from unittest.mock import patch
+        from malimite_runner.backends.android import AndroidBackend, parse_foreground_app, parse_ui_hierarchy
+        xml = (
+            '<hierarchy rotation="0">'
+            '<node text="Welcome" resource-id="com.example:id/title" class="android.widget.TextView" '
+            'clickable="false" scrollable="false" password="false" bounds="[0,0][100,50]"/>'
+            '<node text="s3cr3tPass!" resource-id="com.example:id/pw" class="android.widget.EditText" '
+            'clickable="true" scrollable="false" password="true" bounds="[10,100][210,160]"/>'
+            '</hierarchy>'
+        )
+        parsed = parse_ui_hierarchy(xml)
+        self.assertEqual(parsed["element_count"], 2)
+        self.assertEqual(parsed["elements"][1]["text"], "[redacted]")
+        self.assertEqual(parsed["elements"][1]["center"], [110, 130])
+        self.assertEqual(parse_foreground_app("mCurrentFocus=Window{abc u0 com.example/.LoginActivity}"),
+                         ("com.example", ".LoginActivity"))
+        ab = AndroidBackend()
+        with patch.object(ab, "_foreground_app", return_value=("com.android.settings", ".Settings")):
+            with self.assertRaisesRegex(RuntimeError, "out_of_scope"):
+                ab.ui_act("s", "tap", {"x": 10, "y": 20}, package="com.example")
+        calls = []
+        with patch.object(ab, "_foreground_app", return_value=("com.example", ".Login")), \
+             patch.object(ab, "_dev", side_effect=lambda *a, **k: (calls.append(a) or (0, ""))):
+            ab.ui_act("s", "text", {"text": "hello world"}, package="com.example")
+        self.assertIn("hello%sworld", " ".join(calls[0]))
+
+    def test_fake_backend_ui_dump_and_act_scope_lock(self):
+        b = FakeBackend(FIXTURE)
+        b.ui_foreground = "com.other.app"
+        with self.assertRaisesRegex(RuntimeError, "out_of_scope"):
+            b.ui_act("fake-0", "tap", {"x": 10, "y": 20}, package="com.example")
+        b.ui_act("fake-0", "launch", {}, package="com.example")
+        d = b.ui_dump("fake-0", package="com.example")
+        self.assertTrue(d["in_scope"])
+        b.ui_act("fake-0", "tap", {"x": 300, "y": 850}, package="com.example")
+        self.assertEqual(b.ui_actions[-1][1], "tap")
+
 
 if __name__ == "__main__":
     unittest.main()

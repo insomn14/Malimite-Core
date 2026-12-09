@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import threading
 import time
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
@@ -707,6 +708,127 @@ class AndroidBackend(Backend):
             managed = self._external_port is None and bool(info.get("frida_server_binary"))
             mode, reason = guard_state("" if managed else NOT_OURS, None if rooted else "no root on the device")
         return {"frida_guard": mode, "frida_guard_reason": reason}
+
+    def _foreground_app(self, serial: str) -> tuple[str | None, str | None]:
+        rc, out = self._dev(serial, "shell", "dumpsys", "window", "displays", timeout=10)
+        if rc != 0 or not out.strip():
+            _, out = self._dev(serial, "shell", "dumpsys", "window", timeout=10)
+        return parse_foreground_app(out)
+
+    def ui_dump(self, serial: str, package: str | None = None) -> dict[str, Any]:
+        tmp = "/data/local/tmp/malimite_ui.xml"
+        rc, out = self._dev(serial, "shell", "uiautomator", "dump", tmp, timeout=20)
+        if rc != 0:
+            raise RuntimeError(f"uiautomator dump failed: {out.strip()[-200:]}")
+        rc_cat, xml_text = self._dev(serial, "shell", "cat", tmp, timeout=15)
+        self._dev(serial, "shell", "rm", "-f", tmp, timeout=10)
+        if rc_cat != 0 or "<hierarchy" not in xml_text:
+            raise RuntimeError(f"could not read UI hierarchy: {xml_text.strip()[-200:]}")
+        fg_pkg, fg_act = self._foreground_app(serial)
+        parsed = parse_ui_hierarchy(xml_text)
+        return {
+            "foreground_package": fg_pkg,
+            "foreground_activity": fg_act,
+            "in_scope": (not package or fg_pkg == package),
+            **parsed,
+        }
+
+    def ui_act(self, serial: str, action: str, args: dict[str, Any], package: str | None = None) -> dict[str, Any]:
+        op = str(action or "").strip().lower()
+        if op not in ("tap", "swipe", "text", "key", "back", "launch"):
+            raise ValueError(f"unsupported UI action {action!r}")
+        if package and op not in ("launch", "back"):
+            fg_pkg, _ = self._foreground_app(serial)
+            if fg_pkg != package:
+                raise RuntimeError(
+                    f"out_of_scope: foreground app is {fg_pkg or 'unknown'!r}, expected {package!r}; "
+                    "use action='launch' or 'back' first")
+        if op == "launch":
+            if not package:
+                raise ValueError("launch requires the session's package")
+            rc, out = self._dev(serial, "shell", "monkey", "-p", package,
+                                "-c", "android.intent.category.LAUNCHER", "1", timeout=15)
+            if rc != 0:
+                raise RuntimeError(f"failed to launch {package}: {out.strip()[-200:]}")
+            time.sleep(0.5)
+            return {"ok": True, "action": "launch", "package": package}
+        if op == "back":
+            rc, out = self._dev(serial, "shell", "input", "keyevent", "KEYCODE_BACK", timeout=10)
+        elif op == "tap":
+            x, y = int(args["x"]), int(args["y"])
+            if x < 0 or y < 0:
+                raise ValueError("tap coordinates must be non-negative")
+            rc, out = self._dev(serial, "shell", "input", "tap", str(x), str(y), timeout=10)
+        elif op == "swipe":
+            x1, y1, x2, y2 = int(args["x1"]), int(args["y1"]), int(args["x2"]), int(args["y2"])
+            dur = max(50, min(int(args.get("duration_ms") or 300), 3000))
+            rc, out = self._dev(serial, "shell", "input", "swipe", str(x1), str(y1), str(x2), str(y2), str(dur), timeout=15)
+        elif op == "text":
+            txt = str(args.get("text") or "")
+            if not txt or len(txt) > 200 or any(ord(c) < 32 or ord(c) > 126 for c in txt):
+                raise ValueError("text must be 1..200 printable ASCII characters")
+            encoded = shlex.quote(txt.replace(" ", "%s"))
+            rc, out = self._dev(serial, "shell", "input", "text", encoded, timeout=15)
+        else:  # op == "key"
+            kc = str(args.get("keycode") or "").upper()
+            if kc not in UI_SAFE_KEYCODES:
+                raise ValueError(f"keycode must be one of {sorted(UI_SAFE_KEYCODES)}")
+            rc, out = self._dev(serial, "shell", "input", "keyevent", kc, timeout=10)
+        if rc != 0:
+            raise RuntimeError(f"adb input {op} failed: {out.strip()[-200:]}")
+        time.sleep(0.35)
+        return {"ok": True, "action": op}
+
+
+UI_SAFE_KEYCODES = frozenset({
+    "KEYCODE_BACK", "KEYCODE_ENTER", "KEYCODE_TAB", "KEYCODE_DEL",
+    "KEYCODE_DPAD_UP", "KEYCODE_DPAD_DOWN", "KEYCODE_DPAD_LEFT", "KEYCODE_DPAD_RIGHT",
+})
+_UI_BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+_UI_FOCUS_RE = re.compile(r"(?:mCurrentFocus|mFocusedApp).*?([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)")
+
+
+def parse_foreground_app(dumpsys_out: str) -> tuple[str | None, str | None]:
+    m = _UI_FOCUS_RE.search(dumpsys_out or "")
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
+def parse_ui_hierarchy(xml_text: str, limit: int = 80) -> dict[str, Any]:
+    """Extracts interactive or text-bearing UI nodes from uiautomator XML; redacts password field text."""
+    if "<!DOCTYPE" in xml_text or "<!ENTITY" in xml_text:
+        raise RuntimeError("unsafe XML hierarchy header")
+    root = ET.fromstring(xml_text)
+    elements: list[dict[str, Any]] = []
+    for node in root.iter("node"):
+        if len(elements) >= limit:
+            break
+        a = node.attrib
+        clickable = a.get("clickable") == "true"
+        scrollable = a.get("scrollable") == "true"
+        editable = "EditText" in (a.get("class") or "")
+        password = a.get("password") == "true"
+        text = "[redacted]" if password else (a.get("text") or "").strip()
+        desc = (a.get("content-desc") or "").strip()
+        rid = (a.get("resource-id") or "").strip()
+        if not (clickable or scrollable or editable or text or desc):
+            continue
+        m = _UI_BOUNDS_RE.match(a.get("bounds") or "")
+        bounds = [int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))] if m else None
+        center = ([(bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2] if bounds else None)
+        elements.append({
+            "index": len(elements),
+            "text": text[:120],
+            "content_desc": desc[:120],
+            "resource_id": rid.split(":id/")[-1][:80] if ":id/" in rid else rid[:80],
+            "class": (a.get("class") or "").rsplit(".", 1)[-1],
+            "clickable": clickable,
+            "scrollable": scrollable,
+            "editable": editable,
+            "password": password,
+            "bounds": bounds,
+            "center": center,
+        })
+    return {"element_count": len(elements), "elements": elements}
 
 
 GUARD_CHAIN = "MALIMITE_FRIDA_ADB"  # Malimite Agent's own guard is MALIMITE_FRIDA: neither removes the other's

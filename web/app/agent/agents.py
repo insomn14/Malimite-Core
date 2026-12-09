@@ -45,7 +45,7 @@ BUILTIN: dict[str, dict[str, Any]] = {
 
 _READ_DYNAMIC = ["dynamic_list_sessions", "dynamic_get_events", "dynamic_get_flows",
                  "dynamic_get_flow_detail", "dynamic_get_verdicts", "dynamic_triage_session",
-                 "dynamic_list_overrides", "dynamic_plan_session"]
+                 "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session"]
 _READ_SCAN = ["scan_overview", "get_vulnerabilities", "get_assessments", "get_manifest", "search_code",
               "get_source", "search_strings"]
 
@@ -84,13 +84,14 @@ BUILTIN.update({d["id"]: d for d in [
             "you produce is a proposal the analyst accepts or rejects.",
             _READ_DYNAMIC + _READ_SCAN + ["dynamic_propose_probe", "dynamic_mark_evidence", "propose_finding"], "ask"),
     _preset("device-operator", "Device Operator",
-            "Starts, pauses, resumes, reattaches and stops sessions on the device. One at a time, every action approved by a human.",
-            "You drive the device: start a session with the probes the plan names, pause/resume or reattach "
-            "if the app restarts, and stop it when the work is done. Call dynamic_plan_session first and use "
-            "its device and probe ids verbatim. Every device action pauses for the analyst's approval, which "
-            "is also where consent is accepted — never say a session started before the tool result says it did.",
+            "Starts, pauses, resumes, reattaches, navigates screens and stops sessions on the device. Every action approved by a human unless Bypass is on.",
+            "You drive the device: start a session with the probes the plan names, inspect the UI hierarchy "
+            "with dynamic_ui_dump and step through screens with dynamic_ui_act (staying inside the app's "
+            "package), pause/resume or reattach if the app restarts, and stop when done. Call "
+            "dynamic_plan_session first and use its device and probe ids verbatim. Every device action pauses "
+            "for approval unless the analyst turned on Bypass — never claim an action ran before the tool result says so.",
             _READ_DYNAMIC + ["dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
-                             "dynamic_reattach_session", "dynamic_stop_session"], "ask"),
+                             "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session"], "ask"),
     _preset("independent-reviewer", "Independent Reviewer",
             "Second opinion on a verdict, read-only. Run it on a different provider than the Orchestrator.",
             "You review someone else's conclusion and say whether the evidence carries it. Check the "
