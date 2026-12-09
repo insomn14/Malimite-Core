@@ -1139,7 +1139,7 @@ def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callabl
               on_end: Callable[[str | None], None], java_bridge: Path | None,
               cleanup: Callable[[], None], python: str, token: str | None = None, spawn: bool = True,
               guard: tuple[str, str] | None = None, find_pid: Callable[[], int | None] | None = None,
-              cancel: threading.Event | None = None) -> RunHandle:
+              cancel: threading.Event | None = None, capture_logcat: bool = False) -> RunHandle:
     """Spawn the app (or, with spawn=False, wait for it to be opened and attach) through the frida-server at
     `address`, load the probes, and resume it, in a Frida worker (frida_worker.py) run by `python`, the pool client
     that matches the frida-server. Shared by the adb backend and the Malimite Agent bridge backend. `token` is the
@@ -1167,7 +1167,8 @@ def frida_run(address: str, package: str, probes: list[ProbeSpec], emit: Callabl
                             stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
     run = _WorkerRun(proc, emit, on_end, cleanup)
     run.send({"op": "start", "address": address, "package": package, "java_bridge": str(java_bridge or "") or None,
-              "token": token, "spawn": spawn, "pid": pid, "probes": [probe_payload(p) for p in probes]})
+              "token": token, "spawn": spawn, "pid": pid, "capture_logcat": bool(capture_logcat),
+              "probes": [probe_payload(p) for p in probes]})
     end = time.monotonic() + START_TIMEOUT
     while not run.started.wait(0.2):
         if cancel is not None and cancel.is_set():

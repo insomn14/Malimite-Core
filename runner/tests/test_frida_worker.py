@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from malimite_runner import frida_pool
+from malimite_runner import frida_pool, frida_worker
 from malimite_runner.backends import android
 from malimite_runner.backends.base import ProbeSpec
 
@@ -386,6 +386,32 @@ class PoolTests(_Base):
                 frida_pool.ensure("17.28.0", events.append)
         self.assertEqual(events[-1]["data"]["state"], "failed")
         self.assertIn("offline", events[-1]["data"]["error"])
+
+
+class FridaLogcatTests(unittest.TestCase):
+    def test_combined_script_includes_logcat_only_when_requested_and_handler_emits_log_line(self):
+        script_off = frida_worker.combined_script(
+            [{"id": "p1", "version": "1.0.0", "lib": "var x = 1;", "body": "send(1);", "params": {}}],
+            capture_logcat=False,
+        )
+        self.assertNotIn("android.util.Log", script_off)
+        script_on = frida_worker.combined_script(
+            [{"id": "p1", "version": "1.0.0", "lib": "var x = 1;", "body": "send(1);", "params": {}}],
+            capture_logcat=True,
+        )
+        self.assertIn("android.util.Log", script_on)
+        self.assertIn("__android_log_write", script_on)
+
+        seen = []
+        h = frida_worker.message_handler(seen.append)
+        h({"type": "send", "payload": {"type": "logcat", "data": {
+            "level": "e", "tag": "KromAuth", "pid": 42, "tid": 99, "message": "token=abc"}}}, None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0]["source"], "logcat")
+        self.assertEqual(seen[0]["kind"], "log.line")
+        self.assertEqual(seen[0]["data"]["level"], "E")
+        self.assertEqual(seen[0]["data"]["tag"], "KromAuth")
+        self.assertEqual(seen[0]["severity_hint"], "LOW")
 
 
 if __name__ == "__main__":

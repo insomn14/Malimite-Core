@@ -44,7 +44,82 @@ def bridge_source(frida_version: str, path) -> str:
         return fh.read()
 
 
-def combined_script(probes: list, bridge: str = "") -> str:
+# Rate-limited Android Log + liblog hook injected ONLY when capture_logcat is enabled without adb logcat.
+_LOGCAT_SCRIPT = r"""(function () {
+  var _maxPerSec = 50;
+  var _win = Date.now();
+  var _sent = 0;
+  var _LEVELS = {2: 'V', 3: 'D', 4: 'I', 5: 'W', 6: 'E', 7: 'A'};
+  function emitLog(prio, tag, msg) {
+    if (msg === null || msg === undefined) return;
+    var now = Date.now();
+    if (now - _win >= 1000) { _win = now; _sent = 0; }
+    if (_sent >= _maxPerSec) return;
+    _sent += 1;
+    var lv = _LEVELS[prio] || 'I';
+    var tid = 0;
+    try { tid = Process.getCurrentThreadId(); } catch (_) {}
+    send({
+      type: 'logcat',
+      data: {
+        level: lv,
+        tag: String(tag || 'App').slice(0, 120),
+        pid: Process.id,
+        tid: tid,
+        message: String(msg).slice(0, 1500)
+      }
+    });
+  }
+  if (typeof Java !== 'undefined' && Java.available) {
+    Java.perform(function () {
+      var hookedNative = false;
+      try {
+        var Log = Java.use('android.util.Log');
+        if (Log.println_native) {
+          var ov = Log.println_native.overload('int', 'int', 'java.lang.String', 'java.lang.String');
+          ov.implementation = function (bufID, prio, tag, msg) {
+            try { emitLog(prio, tag, msg); } catch (_) {}
+            return ov.call(this, bufID, prio, tag, msg);
+          };
+          hookedNative = true;
+        }
+      } catch (_) {}
+      if (!hookedNative) {
+        try {
+          var Log2 = Java.use('android.util.Log');
+          [['v', 2], ['d', 3], ['i', 4], ['w', 5], ['e', 6], ['wtf', 7]].forEach(function (pair) {
+            var fn = pair[0], prio = pair[1];
+            try {
+              var m = Log2[fn].overload('java.lang.String', 'java.lang.String');
+              m.implementation = function (tag, msg) {
+                try { emitLog(prio, tag, msg); } catch (_) {}
+                return m.call(this, tag, msg);
+              };
+            } catch (_) {}
+          });
+        } catch (_) {}
+      }
+    });
+  }
+  try {
+    var fnPtr = Module.findExportByName('liblog.so', '__android_log_write');
+    if (fnPtr) {
+      Interceptor.attach(fnPtr, {
+        onEnter: function (args) {
+          try {
+            var prio = args[0].toInt32();
+            var tag = args[1].isNull() ? 'native' : args[1].readUtf8String();
+            var msg = args[2].isNull() ? '' : args[2].readUtf8String();
+            emitLog(prio, tag, msg);
+          } catch (_) {}
+        }
+      });
+    }
+  } catch (_) {}
+})();"""
+
+
+def combined_script(probes: list, bridge: str = "", capture_logcat: bool = False) -> str:
     """One script for the whole session. Loading several scripts into one Android process crashed the app in
     testing, while one script with several probe bodies (each wrapped) ran cleanly."""
     libs = {p["lib"] for p in probes}
@@ -56,6 +131,8 @@ def combined_script(probes: list, bridge: str = "") -> str:
         pinned = f"{p['id']}@{p['version']}"
         parts.append("(function () {\nvar Malimite = makeMalimite(" + json.dumps(pinned) + ", "
                      + json.dumps(opts) + ");\n" + p["body"] + "\n})();")
+    if capture_logcat:
+        parts.append(_LOGCAT_SCRIPT)
     return "\n".join(parts)
 
 
@@ -87,6 +164,24 @@ def message_handler(emit):
                 ev = dict(payload["event"])  # probe_id was set by the helper inside the script
                 ev["source"] = "frida"
                 emit(ev)
+            elif payload.get("type") == "logcat" and isinstance(payload.get("data"), dict):
+                d = payload["data"]
+                lv = str(d.get("level") or "I").upper()[:1]
+                emit({
+                    "source": "logcat",
+                    "kind": "log.line",
+                    "probe_id": None,
+                    "thread": f"{d.get('pid')}/{d.get('tid')}" if d.get("pid") and d.get("tid") else None,
+                    "stack": [],
+                    "severity_hint": "LOW" if lv in ("E", "F", "A") else None,
+                    "data": {
+                        "level": lv,
+                        "tag": str(d.get("tag") or "App")[:120],
+                        "pid": d.get("pid"),
+                        "tid": d.get("tid"),
+                        "message": str(d.get("message") or ""),
+                    },
+                })
         elif message.get("type") == "error":
             emit({"kind": "runtime.error", "source": "frida", "probe_id": None,
                   "data": {"description": str(message.get("description", ""))[:300]},
@@ -131,7 +226,7 @@ def start(frida, req: dict, emit):
             if spawned or attempt == 2:
                 raise
             time.sleep(2.0)
-    script = session.create_script(combined_script(probes, bridge))
+    script = session.create_script(combined_script(probes, bridge, capture_logcat=bool(req.get("capture_logcat"))))
     script.on("message", message_handler(emit))
     script.load()
     return session, script, (lambda: device.resume(pid)) if spawned else None

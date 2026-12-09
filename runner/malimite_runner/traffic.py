@@ -25,6 +25,8 @@ SENSITIVE_QUERY = frozenset({
     "session_id", "jwt", "code", "otp", "pin",
 })
 MAX_HEADER_VALUE = 512
+MAX_RAW_HEADER_VALUE = 4096
+MAX_RAW_QUERY = 2048
 MAX_HEADERS = 64
 MAX_BODY_PREVIEW = 8192
 SENSITIVE_BODY_KEYS = SENSITIVE_QUERY | frozenset({
@@ -48,7 +50,7 @@ def redact_value(value: Any, raw_secrets: bool = False) -> dict[str, Any]:
         "preview_masked": "*" * min(len(s), 8),
     }
     if raw_secrets:
-        out["raw"] = s[:MAX_HEADER_VALUE]
+        out["raw"] = s[:MAX_RAW_HEADER_VALUE]
     return out
 
 
@@ -224,7 +226,7 @@ def flow_to_data(flow: dict[str, Any], raw_secrets: bool = False) -> dict[str, A
         "sensitive_req_headers": req_sensitive,
         "req_body": _body(flow.get("size_req"), flow.get("req_content"), str(req_headers.get("content-type") or ""), raw_secrets=raw_secrets),
         "resp_body": _body(flow.get("size_resp"), flow.get("resp_content"), str(resp_headers.get("content-type") or ""), raw_secrets=raw_secrets),
-        **({"query_raw": query_raw[:1024]} if raw_secrets and query_hits else {}),
+        **({"query_raw": query_raw[:MAX_RAW_QUERY]} if raw_secrets and query_hits else {}),
     }
 
 

@@ -245,6 +245,35 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(refused), 1)
         self.assertEqual(self.mgr._sessions["s1"].state, "running")
 
+    async def test_agent_bridge_uses_frida_logcat_when_adb_logcat_is_unavailable_and_redacts(self):
+        captured = []
+
+        class BridgeLikeHandle:
+            def stop(self): pass
+
+        def open_run_with_logcat(serial, package, probes, emit, on_end, cancel=None, capture_logcat=False):
+            captured.append(capture_logcat)
+            emit({"source": "logcat", "kind": "log.line", "probe_id": None, "thread": "1/2", "stack": [],
+                  "data": {"level": "I", "tag": "Auth", "pid": 1, "tid": 2,
+                           "message": "Authorization: Bearer supersecret123"}})
+            return BridgeLikeHandle()
+
+        self.backend.supports_frida_logcat = True
+        self.backend.open_logcat = lambda serial, package, emit: None
+        self.backend.open_run = open_run_with_logcat
+        self.backend.prepare = lambda *a, **kw: None
+        cmd = _start_cmd()
+        cmd["logcat"] = {"enabled": True}
+        await self.mgr.handle_command(cmd)
+        self.assertEqual(captured, [True])
+        logs = [m["event"] for m in self.out if m.get("type") == "event" and m["event"].get("source") == "logcat"]
+        self.assertEqual(len(logs), 1)
+        self.assertNotIn("supersecret123", logs[0]["data"]["message"])
+        self.assertIn("[REDACTED]", logs[0]["data"]["message"])
+
+        await self.mgr.handle_command({"type": "command", "op": "reattach", "session_id": "s1"})
+        self.assertEqual(captured, [True, True])
+
 
 if __name__ == "__main__":
     unittest.main()

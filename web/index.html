@@ -6030,7 +6030,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
               <span>Proxy CA as a system CA <span class="dynl-sub">Rootable emulator only; removed when the session ends. Without it you install the CA by hand, and many apps will not trust it.</span></span></label>
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-raw-secrets" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
-              <span>Capture raw secret values <span class="chip">off = hashed</span> <span class="dynl-sub">Keep masked in the UI by default, while allowing you to unhide headers like Authorization and Cookie with a button. AI agents still only see redacted events.</span></span></label>
+              <span>Capture raw secret values <span class="chip">off = hashed</span> <span class="dynl-sub">Show captured Authorization, Cookie, URL query, and body secret values unmasked in the Traffic inspector (toggleable with Hide secrets). AI agents still only see redacted events.</span></span></label>
           </div>
         </fieldset>
       </div>
@@ -7699,8 +7699,8 @@ function dynPlanUpdate(id) {
       <dt>Probes</dt><dd>${c.probes.length}</dd>
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? dynIntrBadge(maxIntr) : '—'}</dd>
       <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
-        c.sysca ? 'system CA' : 'user CA', ...(c.rawSecrets ? ['unhideable secrets (hidden by default)'] : [])].join(', ') : 'Not captured'}</dd>
-      <dt>Logs</dt><dd>${c.logcat ? (dynIsBridge(c.agent) ? 'Unavailable over Agent bridge (needs adb)' : 'Logcat recorded') : 'Not recorded'}</dd>
+        c.sysca ? 'system CA' : 'user CA', ...(c.rawSecrets ? ['raw secrets unmasked in UI'] : [])].join(', ') : 'Not captured'}</dd>
+      <dt>Logs</dt><dd>${c.logcat ? (dynIsBridge(c.agent) ? 'App logs recorded (via Frida)' : 'Logcat recorded') : 'Not recorded'}</dd>
       ${c.fsdiff || c.screenshots ? `<dt>Capture extras</dt><dd>${[c.fsdiff ? 'Filesystem diff' : '', c.screenshots ? 'Screenshots (5 s)' : ''].filter(Boolean).join(', ')}</dd>` : ''}
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : c.mode === 'automated' ? 'Automated (AI driver)' : 'Manual'}</dd>
       ${c.reinstall ? '<dt>Install</dt><dd>Uninstall first (deletes the app\'s data)</dd>' : ''}
@@ -7750,7 +7750,7 @@ async function dynReview(id) {
     c.traffic && dynIsBridge(c.agent) ? `Redirect all of <strong class="mono">${esc(pkg)}</strong>'s TCP connections to the server's proxy with Malimite Agent (root) until the session ends${c.sysca ? ', with the proxy CA mounted as a system CA' : ''}. Other apps and any VPN on the phone are left alone. Secrets are masked before they are stored.` : '',
     c.traffic && c.agent.agent_version && !dynIsBridge(c.agent) ? `Route ${c.tunnel ? '<strong>all</strong> of' : 'the HTTP(S) traffic of'} <strong class="mono">${esc(pkg)}</strong> through the runner's proxy with Malimite Agent's VPN until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps keep their normal network. Secrets are masked before they leave the runner.` : '',
     c.traffic && !c.agent.agent_version ? `Route <strong>all</strong> of the device's HTTP(S) traffic through the runner's proxy until the session ends${c.sysca ? ', with the proxy CA installed as a system CA' : ''}. Other apps' flows are kept but marked <em>system</em> and never judged; secrets are masked before they leave the runner.` : '',
-    c.logcat && !dynIsBridge(c.agent) ? `Record device logs (<span class="mono">logcat</span>) during the session with sensitive tokens redacted` : '',
+    c.logcat ? `Record ${dynIsBridge(c.agent) ? 'app logs (via Frida)' : 'device logs (<span class="mono">logcat</span>)'} during the session with sensitive tokens redacted` : '',
     c.fsdiff ? `Snapshot the app data directory before and after the run to record a path-only <strong>filesystem diff</strong>` : '',
     c.screenshots ? `Capture foreground screenshots of <strong class="mono">${esc(pkg)}</strong> every 5 seconds while running` : '',
     `Store the runtime events with this scan, and ${c.traffic ? 'remove the proxy and ' : ''}detach everything when you press <strong>Stop &amp; detach</strong>`,
@@ -7815,7 +7815,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     // wasLive and focusOff are per session: leaving the focus view once must not switch it off for every later session.
     // A session started from here counts as having run here even when it fails before the console is drawn (a missing
     // mitmdump, a device that went away): the focus view then shows its error instead of an unchanged launcher.
-    Object.assign(dynView, {sid: s.session_id, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
+    Object.assign(dynView, {sid: s.session_id, session: s, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: s.state, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
       wasLive: true, focusOff: false});
     if (c.mode === 'automated') {
       chatSt(id).prefill = `[dynamic session ${s.session_id} · Automated driver] Inspect the active screen with dynamic_ui_dump, exercise the key flows inside ${dynLaunch.package || 'the target app'} via dynamic_ui_act, and run dynamic_triage_session when finished.\n\n`;
@@ -9010,8 +9010,9 @@ async function dynFlowOpen(id, flowId) {
     dynRenderFlowDetail(id, null);
     return;
   }
+  const autoReveal = !!dynView.session?.capture_raw_secrets;
   dynView.flowSel = flowId;
-  dynView.flowReveal = false;
+  dynView.flowReveal = autoReveal;
   dynView.revealedHdrs = new Set();
   dynRenderFlows(id);
   const box = document.getElementById('dyn-flow-detail');
@@ -9020,7 +9021,7 @@ async function dynFlowOpen(id, flowId) {
     box.innerHTML = `<div class="dyn-evd"><div class="loading"><div class="spinner"></div></div></div>`;
   }
   try {
-    const f = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(flowId)}`);
+    const f = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(flowId)}${autoReveal ? '?reveal=true' : ''}`);
     dynView.flowDetail = f;
     dynRenderFlowDetail(id, f);
     dynFlowEvidence(id, flowId);

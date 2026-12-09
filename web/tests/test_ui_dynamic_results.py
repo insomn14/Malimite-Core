@@ -536,7 +536,8 @@ const dynRenderFlows = () => {{ renderedFlow++; }};
 const dynRenderFlowDetail = (id, f) => {{ flowBox.closest().classList.toggle('has-det', !!f); }};
 const dynRenderLogs = () => {{ renderedLogs++; }};
 const dynFlowEvidence = () => {{}};
-const api = async () => ({{ flow_id: 'f1', scheme: 'https', host: 'api.example.com', port: 443, path: '/', method: 'GET', status: 200 }});
+const calls = [];
+const api = async (p) => {{ calls.push(p); return {{ flow_id: 'f1', scheme: 'https', host: 'api.example.com', port: 443, path: '/', method: 'GET', status: 200 }}; }};
 {fns}
 (async () => {{
   const m1 = chatSessionMeta('[dynamic session 4b36882b27ca4d9badc97bf840e70b03 · flow 5d0');
@@ -547,14 +548,17 @@ const api = async () => ({{ flow_id: 'f1', scheme: 'https', host: 'api.example.c
   dynSelectEvent(ev);
   const evClosed = dynView.sel === null && !splitClasses.ev.has('has-det');
   await dynFlowOpen('scan-1', 'f1');
-  const flowOpen = dynView.flowSel === 'f1' && splitClasses.flow.has('has-det');
+  const flowOpen = dynView.flowSel === 'f1' && splitClasses.flow.has('has-det') && !dynView.flowReveal;
   await dynFlowOpen('scan-1', 'f1');
   const flowClosed = dynView.flowSel === null && dynView.flowDetail === null && !splitClasses.flow.has('has-det');
+  dynView.session = {{ capture_raw_secrets: true }};
+  await dynFlowOpen('scan-1', 'f2');
+  const rawAutoReveal = dynView.flowReveal === true && calls[calls.length - 1].endsWith('/flows/f2?reveal=true');
   dynSelectLog(42);
   const logOpen = dynView.logSel === 42;
   dynSelectLog(42);
   const logClosed = dynView.logSel === null;
-  console.log(JSON.stringify({{ m1, m2, evOpen, evClosed, flowOpen, flowClosed, logOpen, logClosed }}));
+  console.log(JSON.stringify({{ m1, m2, evOpen, evClosed, flowOpen, flowClosed, rawAutoReveal, logOpen, logClosed }}));
 }})();
 """
         proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
@@ -567,6 +571,7 @@ const api = async () => ({{ flow_id: 'f1', scheme: 'https', host: 'api.example.c
         self.assertTrue(out["evClosed"])
         self.assertTrue(out["flowOpen"])
         self.assertTrue(out["flowClosed"])
+        self.assertTrue(out["rawAutoReveal"])
         self.assertTrue(out["logOpen"])
         self.assertTrue(out["logClosed"])
 

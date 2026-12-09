@@ -8,6 +8,7 @@ by (session_id, seq), so resending is always safe.
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import threading
@@ -19,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from . import traffic
+from . import logcat, traffic
 from .backends.android import diff_fs_snapshots
 from .backends.base import Backend, ProbeSpec, RunHandle
 from .config import Config
@@ -57,6 +58,7 @@ class _Session:
     tracker: Any = None
     sampler: Any = None
     logcat: Any = None
+    logcat_via_frida: bool = False
     fsdiff_enabled: bool = False
     fs_before: dict[str, tuple[int, int]] = field(default_factory=dict)
     screenshots_enabled: bool = False
@@ -192,15 +194,19 @@ class SessionManager:
                     self._backend.open_logcat, serial, package,
                     lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
                 sess.logcat = lc
+                sess.logcat_via_frida = lc is None and bool(getattr(self._backend, "supports_frida_logcat", False))
                 self._loop.call_soon_threadsafe(self._emit_raw, sess, {
                     "kind": "runner.progress", "source": "runner", "probe_id": None, "stack": [], "thread": None,
-                    "data": {"step": "logcat", "state": "recording" if lc is not None else "unavailable"}})
+                    "data": {"step": "logcat",
+                             "state": "recording" if (lc is not None or sess.logcat_via_frida) else "unavailable",
+                             **({"via": "frida"} if sess.logcat_via_frida else {})}})
                 if sess.stopping:
                     raise _Stopped()
             handle = await self._step(
                 sess, self._backend.open_run, serial, package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
-                lambda reason: self._loop.call_soon_threadsafe(self._on_run_end, sid, reason), cancel=sess.cancel)
+                lambda reason: self._loop.call_soon_threadsafe(self._on_run_end, sid, reason),
+                cancel=sess.cancel, **self._open_run_kwargs(sess))
         except Exception as exc:  # any failure, including a refused probe, ends the session as error
             if not sess.stopping:
                 log.warning("session %s failed to start: %s", sid, exc)
@@ -474,6 +480,8 @@ class SessionManager:
             # A flow from the tunnel already says it is the app's (only the app is on the agent's VPN).
             if owner is not None and "app_owned" not in raw.get("data", {}):
                 raw.setdefault("data", {})["app_owned"] = owner
+        if raw.get("source") == "logcat" and isinstance(raw.get("data"), dict):
+            raw["data"]["message"] = logcat.redact_log_message(str(raw["data"].get("message") or ""))
         dropped = int(raw.pop("dropped_before", 0) or 0)
         if dropped:
             self._emit_raw(sess, {"kind": "runner.dropped", "source": "runner", "probe_id": None,
@@ -516,6 +524,16 @@ class SessionManager:
                     self._state(sess, "running")
                 return
 
+    def _open_run_kwargs(self, sess: _Session) -> dict[str, Any]:
+        if not sess.logcat_via_frida:
+            return {}
+        try:
+            if "capture_logcat" in inspect.signature(self._backend.open_run).parameters:
+                return {"capture_logcat": True}
+        except (TypeError, ValueError):
+            pass
+        return {}
+
     async def _swap_run_handle(self, sess: _Session, probes: list[ProbeSpec], attach_note: str) -> None:
         sid = sess.session_id
         with self._lock:
@@ -545,7 +563,7 @@ class SessionManager:
                 sess, self._backend.open_run, sess.serial, sess.package, probes,
                 lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
                 lambda reason: self._loop.call_soon_threadsafe(self._on_run_end, sid, reason),
-                cancel=sess.cancel)
+                cancel=sess.cancel, **self._open_run_kwargs(sess))
         except Exception as exc:
             with self._lock:
                 sess.reattaching = False

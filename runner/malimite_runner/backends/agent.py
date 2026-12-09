@@ -51,6 +51,7 @@ _FAILED = {"consent": "The session was not allowed on the phone",
 class AgentBridgeBackend(Backend):
     device_poll_s = 3.0  # phones connect and drop off the bridge at any time
     traffic_needs_socks = True  # the agent's root redirect hands every TCP connection of the app to SOCKS5
+    supports_frida_logcat = True  # capture app logs in-process over Frida when adb logcat is unavailable
     def __init__(self, web_url: str, token: str, api_key: str = "", java_bridge: Path | None = None):
         self._web = web_url.rstrip("/")
         self._token = token
@@ -188,7 +189,8 @@ class AgentBridgeBackend(Backend):
 
     def open_run(self, serial: str, package: str, probes: list[ProbeSpec],
                  emit: Callable[[dict[str, Any]], None],
-                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None) -> RunHandle:
+                 on_end: Callable[[str | None], None], cancel: threading.Event | None = None,
+                 capture_logcat: bool = False) -> RunHandle:
         with self._lock:
             frida = self._frida.get(serial) or {}
             session_id = self._sessions.get(serial, ("", ""))[0]
@@ -216,7 +218,7 @@ class AgentBridgeBackend(Backend):
             return frida_run(f"127.0.0.1:{local}", package, probes, emit, ended, self._java_bridge,
                              cleanup=lambda: self._teardown(serial), python=python, token=token, spawn=spawn,
                              guard=frida_guard(frida), find_pid=lambda: self._app_pid(serial, session_id, package),
-                             cancel=cancel)
+                             cancel=cancel, capture_logcat=capture_logcat)
         except Exception:
             self._teardown(serial)
             raise
