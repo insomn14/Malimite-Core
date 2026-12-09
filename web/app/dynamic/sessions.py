@@ -127,6 +127,7 @@ def _row_out(row: dict[str, Any], event_count: int = 0, recorded_count: int = 0)
     out["options"] = json.loads(row["options_json"] or "{}")   # "Start again with the same plan" reuses them
     out["capture_traffic"] = bool(out["options"].get("capture_traffic"))
     out["capture_logcat"] = bool(out["options"].get("capture_logcat"))
+    out["capture_raw_secrets"] = bool(out["options"].get("capture_raw_secrets"))
     out["consent"] = json.loads(row["consent_json"] or "null")
     out["checklist"] = json.loads(row.get("checklist_json") or "{}")
     out["event_count"] = event_count
@@ -298,7 +299,9 @@ async def create_and_start(scan_id: str, body: SessionCreate, actor: str) -> dic
         "traffic": {"enabled": body.options.capture_traffic,
                     "system_ca": body.options.capture_traffic and body.options.system_ca,
                     **({"mode": body.options.traffic_mode}
-                       if body.options.capture_traffic and body.options.traffic_mode else {})},
+                       if body.options.capture_traffic and body.options.traffic_mode else {}),
+                    **({"raw_secrets": True}
+                       if body.options.capture_traffic and body.options.capture_raw_secrets else {})},
         "logcat": {"enabled": body.options.capture_logcat},
         "bypass_confirmed": bool(bypass_probes),
         "reinstall": body.options.reinstall,
@@ -338,6 +341,14 @@ async def control(session_id: str, op: str) -> dict[str, Any]:
         if device_id:
             from . import agent_hub  # agent_hub imports this module
             await agent_hub.release_session(device_id, session_id)
+        return _row_out(row, 0)
+    if op == "reattach":
+        if row["state"] not in ("running", "paused"):
+            raise InvalidTransition(f"cannot reattach a {row['state']} session")
+        conn = runners.get(row["runner_id"]) if row["runner_id"] else None
+        if conn is None:
+            raise Conflict("The runner for this session is offline.")
+        await conn.send({"type": "command", "op": "reattach", "session_id": session_id})
         return _row_out(row, 0)
     target = {"stop": "stopping", "pause": "paused", "resume": "running"}[op]
     if not transition_allowed(row["state"], target):
@@ -451,13 +462,14 @@ async def ingest_event(runner_id: str, raw: dict[str, Any]) -> int | None:
     row = await _fetch_row(scan_dir, env.session_id)
     if row is None or row["runner_id"] != runner_id:
         return None  # an event for a session this runner does not own is dropped
+    event_data = flows.strip_raw_secrets(env.data) if env.kind == "net.http" else env.data
     async with _connect(scan_dir) as db:
         await db.execute(
             """INSERT OR IGNORE INTO dyn_events (session_id, seq, ts_ms, source, kind, probe_id,
                  severity_hint, thread, stack_json, data_json, redacted)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (env.session_id, env.seq, env.ts_ms, env.source, env.kind, env.probe_id, env.severity_hint,
-             env.thread, json.dumps(env.stack), json.dumps(env.data, ensure_ascii=False),
+             env.thread, json.dumps(env.stack), json.dumps(event_data, ensure_ascii=False),
              1 if env.redacted else 0))
         if env.kind == "net.http":
             await flows.insert_flow(db, env.session_id, env.seq, env.ts_ms, env.data)

@@ -326,6 +326,9 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
 
     def test_batch_selects_rules_and_hands_one_session_with_shared_probes_to_the_launcher(self):
         self.assertIn('id="dynb-open"', self.dom)
+        acts = re.search(r'<div class="vuln-toolbar-acts">.*?</div>', self.dom, re.S).group(0)
+        self.assertIn('id="dynb-open"', acts)
+        self.assertIn('onclick="openAutoEnhance()"', acts)
         # Rules, not occurrences: the four rules probes cover. Two probes cover two rules each, so two are loaded.
         rows = re.search(r'data-batch-rows="([^"]*)"', self.batch).group(1).split(",")
         self.assertEqual(sorted(rows), ["MASTG-TEST-0221", "MASTG-TEST-0232", "MASTG-TEST-0324", "MASTG-TEST-0324b"])

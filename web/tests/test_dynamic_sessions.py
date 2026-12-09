@@ -453,6 +453,27 @@ class SessionLifecycleTests(DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_reattach_forwards_command_while_active_and_refuses_terminal(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            session_id, _ = self._start(ws, runner_id)
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "running"})
+            self._wait_state(session_id, "running")
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "paused"})
+            self._wait_state(session_id, "paused")
+            re = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/reattach")
+            self.assertEqual(re.status_code, 200)
+            self.assertEqual(ws.receive_json(), {"type": "command", "op": "reattach", "session_id": session_id})
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "stopping"})
+            self._wait_state(session_id, "stopping")
+            ws.send_json({"type": "session_state", "session_id": session_id, "state": "done"})
+            self._wait_state(session_id, "done")
+            dead = self.client.post(f"/api/v1/scans/{SCAN}/dynamic/sessions/{session_id}/reattach")
+            self.assertEqual(dead.status_code, 409)
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_stop_while_preparing_is_sent_and_the_runner_ends_it_aborted(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)

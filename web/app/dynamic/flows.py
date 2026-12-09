@@ -16,12 +16,51 @@ import aiosqlite
 MAX_PAGE = 500
 
 
+def _strip_headers_raw(headers: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: ({hk: hv for hk, hv in v.items() if hk != "raw"} if isinstance(v, dict) else v)
+        for k, v in (headers or {}).items()
+    }
+
+
+def _strip_body_raw(body: Any) -> Any:
+    if not isinstance(body, dict) or "raw_preview" not in body:
+        return body
+    return {k: v for k, v in body.items() if k != "raw_preview"}
+
+
+def strip_raw_secrets(d: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy of net.http event data without opt-in unmasked secrets so dyn_events stays redacted_only."""
+    out = {k: v for k, v in (d or {}).items() if k != "query_raw"}
+    if isinstance(out.get("req_headers"), dict):
+        out["req_headers"] = _strip_headers_raw(out["req_headers"])
+    if isinstance(out.get("resp_headers"), dict):
+        out["resp_headers"] = _strip_headers_raw(out["resp_headers"])
+    if isinstance(out.get("req_body"), dict):
+        out["req_body"] = _strip_body_raw(out["req_body"])
+    if isinstance(out.get("resp_body"), dict):
+        out["resp_body"] = _strip_body_raw(out["resp_body"])
+    return out
+
+
+def _has_raw_secrets(req_h: dict[str, Any], resp_h: dict[str, Any], flags: dict[str, Any]) -> bool:
+    for h in (req_h or {}, resp_h or {}):
+        if any(isinstance(v, dict) and "raw" in v for v in h.values()):
+            return True
+    for key in ("req_body", "resp_body"):
+        b = flags.get(key)
+        if isinstance(b, dict) and "raw_preview" in b:
+            return True
+    return bool(flags.get("query_raw"))
+
+
 async def insert_flow(db: aiosqlite.Connection, session_id: str, seq: int, ts_ms: int, d: dict[str, Any]) -> None:
     flow_id = str(d.get("flow_id") or "")
     if not flow_id:
         return
     flags = {"token_in_url": d.get("token_in_url") or [], "sensitive_req_headers": d.get("sensitive_req_headers") or [],
-             "app_owned": d.get("app_owned"), "req_body": d.get("req_body"), "resp_body": d.get("resp_body")}
+             "app_owned": d.get("app_owned"), "req_body": d.get("req_body"), "resp_body": d.get("resp_body"),
+             **({"query_raw": d["query_raw"]} if d.get("query_raw") else {})}
     await db.execute(
         """INSERT OR IGNORE INTO dyn_flows (flow_id, session_id, seq, ts_ms, method, scheme, host, port, path,
              status, req_headers_json, resp_headers_json, cleartext, query, flags_json, size_req, size_resp, redacted)
@@ -32,7 +71,7 @@ async def insert_flow(db: aiosqlite.Connection, session_id: str, seq: int, ts_ms
          (d.get("req_body") or {}).get("size"), (d.get("resp_body") or {}).get("size")))
 
 
-def _out(r: aiosqlite.Row, detail: bool) -> dict[str, Any]:
+def _out(r: aiosqlite.Row, detail: bool, reveal: bool = False) -> dict[str, Any]:
     flags = json.loads(r["flags_json"] or "{}")
     out = {"flow_id": r["flow_id"], "seq": r["seq"], "ts_ms": r["ts_ms"], "method": r["method"],
            "scheme": r["scheme"], "host": r["host"], "port": r["port"], "path": r["path"], "query": r["query"] or "",
@@ -41,10 +80,22 @@ def _out(r: aiosqlite.Row, detail: bool) -> dict[str, Any]:
            "sensitive_req_headers": flags.get("sensitive_req_headers", []),
            "app_owned": flags.get("app_owned")}  # True / False (system or another app) / None (unknown)
     if detail:
-        out["req_headers"] = json.loads(r["req_headers_json"] or "{}")
-        out["resp_headers"] = json.loads(r["resp_headers_json"] or "{}")
-        out["req_body"] = flags.get("req_body")
-        out["resp_body"] = flags.get("resp_body")
+        req_h = json.loads(r["req_headers_json"] or "{}")
+        resp_h = json.loads(r["resp_headers_json"] or "{}")
+        can_reveal = _has_raw_secrets(req_h, resp_h, flags)
+        out["can_reveal"] = can_reveal
+        if reveal:
+            out["req_headers"] = req_h
+            out["resp_headers"] = resp_h
+            out["req_body"] = flags.get("req_body")
+            out["resp_body"] = flags.get("resp_body")
+            if flags.get("query_raw"):
+                out["query_raw"] = flags["query_raw"]
+        else:
+            out["req_headers"] = _strip_headers_raw(req_h)
+            out["resp_headers"] = _strip_headers_raw(resp_h)
+            out["req_body"] = _strip_body_raw(flags.get("req_body"))
+            out["resp_body"] = _strip_body_raw(flags.get("resp_body"))
     return out
 
 
@@ -71,14 +122,14 @@ async def list_flows(scan_dir, session_id: str, after_seq: int = -1, limit: int 
             return [_out(r, False) for r in await cur.fetchall()]
 
 
-async def get_flow(scan_dir, session_id: str, flow_id: str) -> dict[str, Any] | None:
+async def get_flow(scan_dir, session_id: str, flow_id: str, reveal: bool = False) -> dict[str, Any] | None:
     from .sessions import _connect
     async with _connect(scan_dir) as db:
         db.row_factory = aiosqlite.Row
         async with db.execute("SELECT * FROM dyn_flows WHERE session_id = ? AND flow_id = ?",
                               (session_id, flow_id)) as cur:
             row = await cur.fetchone()
-    return _out(row, True) if row else None
+    return _out(row, True, reveal=reveal) if row else None
 
 
 async def pin_events(scan_dir, session_id: str) -> list[dict[str, Any]]:

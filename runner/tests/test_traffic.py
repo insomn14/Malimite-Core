@@ -36,6 +36,38 @@ class FlowToEventTests(unittest.TestCase):
         self.assertEqual(data["req_headers"]["user-agent"], "okhttp")
         self.assertEqual(data["query"], "user=bob&token=<redacted>&page=2")
         self.assertEqual(data["req_body"]["size"], len(b"password=hunter2"))
+        self.assertEqual(data["req_body"]["preview"], "password=<redacted>")
+        self.assertTrue(data["req_body"]["redacted"])
+
+    def test_body_preview_redacts_json_secrets_and_skips_binary(self):
+        data = traffic.flow_to_data(_flow(
+            req_headers=[("Content-Type", "application/json")],
+            req_content=b'{"username":"alice","password":"pw1","nested":{"jwt":"aaa.bbb.ccc"}}',
+            resp_content=b'{"ok":true,"token":"tok99","role":"user"}',
+        ))
+        self.assertIn('"username": "alice"', data["req_body"]["preview"])
+        self.assertIn('"password": "<redacted>"', data["req_body"]["preview"])
+        self.assertIn('"jwt": "<redacted>"', data["req_body"]["preview"])
+        self.assertNotIn("pw1", data["req_body"]["preview"])
+        self.assertIn('"ok": true', data["resp_body"]["preview"])
+        self.assertIn('"token": "<redacted>"', data["resp_body"]["preview"])
+        self.assertNotIn("tok99", data["resp_body"]["preview"])
+
+        bin_data = traffic.flow_to_data(_flow(
+            resp_headers=[("Content-Type", "image/png")],
+            resp_content=b"\x89PNG\r\n\x1a\n\x00\x00\x00",
+        ))
+        self.assertTrue(bin_data["resp_body"]["binary"])
+        self.assertNotIn("preview", bin_data["resp_body"])
+
+    def test_raw_secrets_opt_in_keeps_masked_fields_and_adds_raw_values(self):
+        data = traffic.flow_to_data(_flow(), raw_secrets=True)
+        auth = data["req_headers"]["authorization"]
+        self.assertEqual(auth["preview_masked"], "********")
+        self.assertEqual(auth["raw"], "Bearer very-secret")
+        self.assertEqual(data["req_body"]["preview"], "password=<redacted>")
+        self.assertEqual(data["req_body"]["raw_preview"], "password=hunter2")
+        self.assertEqual(data["query_raw"], "user=bob&token=abc123secret&page=2")
 
     def test_cleartext_and_token_in_url_flags(self):
         data = traffic.flow_to_data(_flow())

@@ -43,6 +43,10 @@ class _Session:
     paused_dropped: int = 0
     handle: RunHandle | None = None
     stopping: bool = False
+    reattaching: bool = False
+    serial: str = ""
+    package: str = ""
+    probes: list[ProbeSpec] = field(default_factory=list)
     workdir: Path | None = None
     proxy: Any = None
     traffic_serial: str | None = None
@@ -103,6 +107,8 @@ class SessionManager:
             self._set_paused(sid, True)
         elif op == "resume":
             self._set_paused(sid, False)
+        elif op == "reattach":
+            await self._reattach(sid)
         else:
             log.warning("unknown command %r", op)
 
@@ -129,13 +135,15 @@ class SessionManager:
                                        "the human confirmation (bypass_confirmed)")
             apk = await asyncio.to_thread(self._fetch_apk, sess, cmd)
             serial, package = str(cmd["serial"]), str(cmd["package"])
+            sess.serial, sess.package, sess.probes = serial, package, probes
             await self._step(sess, self._backend.prepare, serial, str(apk), package, start=cmd, cancel=sess.cancel)
             traffic = cmd.get("traffic") or {}
             if traffic.get("enabled"):
                 # Not abandoned on stop like the other steps: it is bounded by its device timeouts, and a setup
                 # finishing after the teardown would leave the redirect and the CA behind.
                 await asyncio.to_thread(self._start_traffic, sess, serial, package,
-                                       bool(traffic.get("system_ca")), traffic.get("mode"))
+                                       bool(traffic.get("system_ca")), traffic.get("mode"),
+                                       bool(traffic.get("raw_secrets")))
                 if sess.stopping:
                     raise _Stopped()
             if (cmd.get("logcat") or {}).get("enabled"):
@@ -195,7 +203,7 @@ class SessionManager:
             threading.Thread(target=cls._stop_handle, args=(fut.result(), sid), daemon=True).start()
 
     def _start_traffic(self, sess: _Session, serial: str, package: str, system_ca: bool,
-                       mode: str | None = None) -> None:
+                       mode: str | None = None, raw_secrets: bool = False) -> None:
         """Start the proxy first, then point the device at it, so the app's first request is captured.
         Anything that fails here leaves cleanup to _end (it also runs for sessions that never got further)."""
         sid = sess.session_id
@@ -207,6 +215,8 @@ class SessionManager:
             proxy = self._proxy_factory(confdir, socks=mode == "tunnel")
         else:
             proxy = self._proxy_factory(confdir)
+        if raw_secrets and hasattr(proxy, "_raw_secrets"):
+            proxy._raw_secrets = True
         sess.proxy = proxy
         sess.traffic_serial = serial  # set before setup, so a half-done setup is still torn down
         proxy.start(lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw))
@@ -390,12 +400,75 @@ class SessionManager:
 
     # ── run end and state ─────────────────────────────────────────────────────
 
+    def _finish_attach_handle(self, sess: _Session, handle: RunHandle | None, is_reattach: bool = False) -> None:
+        with self._lock:
+            if is_reattach:
+                sess.reattaching = False
+            else:
+                sess.starting = False
+            if not sess.stopping:
+                sess.handle = handle
+                sess.paused = False
+                if sess.state in ("preparing", "paused"):
+                    self._state(sess, "running")
+                return
+
+    async def _reattach(self, sid: str) -> None:
+        sess = self._sessions.get(sid)
+        if sess is None or sess.state in FINAL or sess.stopping or sess.reattaching or not sess.probes:
+            return
+        with self._lock:
+            sess.reattaching = True
+            old_handle, sess.handle = sess.handle, None
+            sess.paused = False
+        if old_handle is not None and hasattr(old_handle, "kill"):
+            try:
+                await asyncio.to_thread(old_handle.kill)
+            except Exception as exc:
+                log.warning("killing prior run of %s before reattach raised: %s", sid, exc)
+        self._emit_raw(sess, {
+            "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+            "data": {"state": "attaching", "package": sess.package,
+                     "notes": [f"Reattaching probes to {sess.package}. Open or restart the app on the phone now."]}})
+        handle = None
+        try:
+            handle = await self._step(
+                sess, self._backend.open_run, sess.serial, sess.package, sess.probes,
+                lambda raw: self._loop.call_soon_threadsafe(self._on_raw_event, sid, raw),
+                lambda reason: self._loop.call_soon_threadsafe(self._on_run_end, sid, reason),
+                cancel=sess.cancel)
+        except Exception as exc:
+            with self._lock:
+                sess.reattaching = False
+            if not sess.stopping:
+                err = str(exc) or exc.__class__.__name__
+                log.warning("reattach of %s failed: %s", sid, err)
+                self._state(sess, "paused")
+                self._emit_raw(sess, {
+                    "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                    "data": {"state": "detached", "package": sess.package, "reason": err,
+                             "notes": [f"Could not reattach to {sess.package}: {err}. Open the app and click Reattach again, or Stop & detach."]}})
+                return
+        if not sess.stopping:
+            self._finish_attach_handle(sess, handle, is_reattach=True)
+            return
+        await asyncio.to_thread(self._finish_stop, sess, handle, *(
+            ("done", None) if handle is not None else ("aborted", STOPPED_WHILE_PREPARING)))
+
     def _on_run_end(self, sid: str, reason: str | None) -> None:
         sess = self._sessions.get(sid)
-        if sess is None or sess.state in FINAL or sess.stopping:
-            return  # a stop ends the session itself, after its cleanup
+        if sess is None or sess.state in FINAL or sess.stopping or sess.reattaching:
+            return  # a stop or deliberate reattach handles the transition itself
         if reason is None:
             self._end(sess, "done")
+        elif sess.probes and sess.state in ("running", "paused"):
+            sess.handle = None
+            sess.paused = False  # keep traffic proxy and logcat recording while waiting for reattach
+            self._state(sess, "paused")
+            self._emit_raw(sess, {
+                "kind": "runner.launch", "source": "runner", "probe_id": None, "stack": [], "thread": None,
+                "data": {"state": "detached", "package": sess.package, "reason": reason,
+                         "notes": [f"{sess.package or 'Target app'} closed or detached ({reason}). Open the app again on the device and click Reattach probes, or Stop & detach to end the session."]}})
         else:
             self._end(sess, "error", reason)
 

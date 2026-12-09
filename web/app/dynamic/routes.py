@@ -271,6 +271,11 @@ async def resume_session(scan_id: str, session_id: str) -> dict[str, Any]:
     return await _control(scan_id, session_id, "resume")
 
 
+@scan_router.post("/scans/{scan_id}/dynamic/sessions/{session_id}/reattach")
+async def reattach_session(scan_id: str, session_id: str) -> dict[str, Any]:
+    return await _control(scan_id, session_id, "reattach")
+
+
 @scan_router.put("/scans/{scan_id}/dynamic/sessions/{session_id}/checklist/{rule_id}")
 async def tick_checklist(scan_id: str, session_id: str, rule_id: str, body: ChecklistTick) -> dict[str, Any]:
     """Guided mode: tick (done=true) or untick the step for one rule. Coverage also needs a probe event."""
@@ -424,9 +429,9 @@ async def list_flows(scan_id: str, session_id: str, after_seq: int = Query(-1, g
 
 
 @scan_router.get("/scans/{scan_id}/dynamic/sessions/{session_id}/flows/{flow_id}")
-async def get_flow(scan_id: str, session_id: str, flow_id: str) -> dict[str, Any]:
+async def get_flow(scan_id: str, session_id: str, flow_id: str, reveal: bool = False) -> dict[str, Any]:
     scan_dir = await _session_dir(scan_id, session_id)
-    flow = await flows.get_flow(scan_dir, session_id, flow_id)
+    flow = await flows.get_flow(scan_dir, session_id, flow_id, reveal=reveal)
     if flow is None:
         raise HTTPException(status_code=404, detail="flow not found")
     return flow

@@ -5,6 +5,7 @@ import hashlib
 import unittest
 from pathlib import Path
 
+from malimite_runner.backends.base import ProbeSpec
 from malimite_runner.backends.fake import FakeBackend
 from malimite_runner.config import Config
 from malimite_runner.session_manager import SessionManager, _Session
@@ -126,6 +127,35 @@ class SessionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.mgr._on_raw_event("s1", {"kind": "storage.prefs.write", "data": {"key": "SECRET"}})
         after = len([m for m in self.out if m.get("type") == "event"])
         self.assertEqual(before, after)
+
+    async def test_app_detach_pauses_session_and_reattach_resumes_with_new_run(self):
+        runs = []
+        opened = []
+
+        class StubHandle:
+            def stop(self): pass
+            def kill(self): pass
+
+        def fake_open(serial, package, probes, emit, on_end, cancel=None):
+            h = StubHandle()
+            runs.append(on_end)
+            opened.append((serial, package, len(probes)))
+            return h
+
+        self.backend.open_run = fake_open
+        self.backend.prepare = lambda *a, **kw: None
+        await self.mgr.handle_command(_start_cmd())
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(self.mgr._sessions["s1"].state, "running")
+
+        self.mgr._on_run_end("s1", "detached: process-terminated")
+        self.assertEqual(self.mgr._sessions["s1"].state, "paused")
+        launch_evs = [m["event"] for m in self.out if m.get("type") == "event" and m["event"]["kind"] == "runner.launch"]
+        self.assertEqual(launch_evs[-1]["data"]["state"], "detached")
+
+        await self.mgr.handle_command({"type": "command", "op": "reattach", "session_id": "s1"})
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(self.mgr._sessions["s1"].state, "running")
 
 
 if __name__ == "__main__":

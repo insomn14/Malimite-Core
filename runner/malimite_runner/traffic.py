@@ -8,6 +8,7 @@ the tests, so what the tests check is what the addon sends.
 import hashlib
 import ipaddress
 import json
+import re
 import threading
 import time
 import uuid
@@ -25,15 +26,33 @@ SENSITIVE_QUERY = frozenset({
 })
 MAX_HEADER_VALUE = 512
 MAX_HEADERS = 64
+MAX_BODY_PREVIEW = 8192
+SENSITIVE_BODY_KEYS = SENSITIVE_QUERY | frozenset({
+    "pass", "secret_key", "private_key", "refresh", "access", "bearer", "credential", "credentials",
+    "ssn", "cvv", "card_number", "pin_code",
+})
+_BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}", re.IGNORECASE)
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+_KV_SECRET_RE = re.compile(
+    r"""(["']?(?:password|passwd|pwd|pass|secret|secret_key|private_key|token|access_token|refresh_token|id_token|api_key|apikey|authorization|jwt|otp|pin|pin_code|cvv)["']?\s*[:=]\s*["']?)([^"'\s,&}\]]+)""",
+    re.IGNORECASE,
+)
+_BINARY_PREFIXES = ("image/", "audio/", "video/", "font/", "application/octet-stream", "application/pdf", "application/zip")
 
 
-def redact_value(value: Any) -> dict[str, Any]:
+def redact_value(value: Any, raw_secrets: bool = False) -> dict[str, Any]:
     s = "" if value is None else str(value)
-    return {"len": len(s), "sha256_8": hashlib.sha256(s.encode("utf-8", "replace")).hexdigest()[:8],
-            "preview_masked": "*" * min(len(s), 8)}
+    out: dict[str, Any] = {
+        "len": len(s),
+        "sha256_8": hashlib.sha256(s.encode("utf-8", "replace")).hexdigest()[:8],
+        "preview_masked": "*" * min(len(s), 8),
+    }
+    if raw_secrets:
+        out["raw"] = s[:MAX_HEADER_VALUE]
+    return out
 
 
-def _headers(raw: Any) -> tuple[dict[str, Any], list[str]]:
+def _headers(raw: Any, raw_secrets: bool = False) -> tuple[dict[str, Any], list[str]]:
     """Return (headers with sensitive values redacted, names of the sensitive headers that were present)."""
     out: dict[str, Any] = {}
     sensitive: list[str] = []
@@ -41,7 +60,7 @@ def _headers(raw: Any) -> tuple[dict[str, Any], list[str]]:
     for name, value in list(items)[:MAX_HEADERS]:
         lname = str(name).lower()
         if lname in SENSITIVE_HEADERS:
-            out[lname] = redact_value(value)
+            out[lname] = redact_value(value, raw_secrets=raw_secrets)
             sensitive.append(lname)
         else:
             out[lname] = str(value)[:MAX_HEADER_VALUE]
@@ -71,24 +90,123 @@ def _query(query: str) -> tuple[str, list[str]]:
     return "&".join(shown), hits
 
 
-def _body(size: int | None, content: bytes | None) -> dict[str, Any] | None:
+def _redact_json_value(obj: Any) -> tuple[Any, bool]:
+    changed = False
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            norm = str(k).lower().replace("-", "_")
+            if norm in SENSITIVE_BODY_KEYS and v not in (None, "", []):
+                out[k] = "<redacted>"
+                changed = True
+            else:
+                rv, c = _redact_json_value(v)
+                out[k] = rv
+                changed = changed or c
+        return out, changed
+    if isinstance(obj, list):
+        out_list = []
+        for item in obj:
+            rv, c = _redact_json_value(item)
+            out_list.append(rv)
+            changed = changed or c
+        return out_list, changed
+    if isinstance(obj, str):
+        red, c = _redact_free_text(obj)
+        return red, c
+    return obj, False
+
+
+def _redact_free_text(text: str) -> tuple[str, bool]:
+    changed = False
+
+    def _sub(pat, repl, s):
+        nonlocal changed
+        out, n = pat.subn(repl, s)
+        if n:
+            changed = True
+        return out
+
+    s = _sub(_BEARER_RE, r"\1<redacted>", text)
+    s = _sub(_JWT_RE, "<jwt:redacted>", s)
+    s = _sub(_KV_SECRET_RE, r"\1<redacted>", s)
+    return s, changed
+
+
+def _redact_body_text(text: str, ctype: str) -> tuple[str, bool]:
+    ct = (ctype or "").lower()
+    stripped = text.lstrip()
+    if "json" in ct or stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(text)
+            red_obj, changed = _redact_json_value(parsed)
+            return json.dumps(red_obj, ensure_ascii=False), changed
+        except ValueError:
+            pass
+    if "x-www-form-urlencoded" in ct or ("=" in text and "\n" not in text and "<" not in text and " " not in stripped):
+        pairs = parse_qsl(text, keep_blank_values=True)
+        if pairs:
+            changed = False
+            out = []
+            for name, value in pairs[:128]:
+                if name.lower().replace("-", "_") in SENSITIVE_BODY_KEYS and value:
+                    out.append(f"{name}=<redacted>")
+                    changed = True
+                else:
+                    rv, c = _redact_free_text(value)
+                    out.append(f"{name}={rv}")
+                    changed = changed or c
+            return "&".join(out), changed
+    return _redact_free_text(text)
+
+
+def _decode_text_body(content: bytes, content_type: str) -> str | None:
+    ct = (content_type or "").lower()
+    if any(ct.startswith(p) for p in _BINARY_PREFIXES) or b"\x00" in content[:4096]:
+        return None
+    try:
+        text = content[:MAX_BODY_PREVIEW * 2].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    ctrl = sum(1 for ch in text[:1024] if ord(ch) < 32 and ch not in "\t\r\n")
+    if text and ctrl / min(len(text), 1024) > 0.05:
+        return None
+    return text
+
+
+def _body(size: int | None, content: bytes | None, content_type: str = "",
+          raw_secrets: bool = False) -> dict[str, Any] | None:
     if content is None and not size:
         return None
     info: dict[str, Any] = {"size": int(size if size is not None else len(content or b""))}
+    if content_type:
+        info["content_type"] = content_type.split(";", 1)[0].strip()[:128]
     if content:
         info["sha256_8"] = hashlib.sha256(content).hexdigest()[:8]
+        text = _decode_text_body(content, content_type)
+        if text is None:
+            info["binary"] = True
+        else:
+            red, redacted = _redact_body_text(text, content_type)
+            info["preview"] = red[:MAX_BODY_PREVIEW]
+            info["redacted"] = redacted
+            if raw_secrets and redacted:
+                info["raw_preview"] = text[:MAX_BODY_PREVIEW]
+            if len(content) > MAX_BODY_PREVIEW * 2 or len(red) > MAX_BODY_PREVIEW:
+                info["truncated"] = True
     return info
 
 
-def flow_to_data(flow: dict[str, Any]) -> dict[str, Any]:
+def flow_to_data(flow: dict[str, Any], raw_secrets: bool = False) -> dict[str, Any]:
     """`flow` is the addon's neutral view of a finished flow:
     {flow_id?, method, scheme, host, port, path, query, status, req_headers, resp_headers,
      req_content?, resp_content?, size_req?, size_resp?}. Returns the `data` of a net.http event."""
     scheme = str(flow.get("scheme") or "").lower()
     host = str(flow.get("host") or "")
-    req_headers, req_sensitive = _headers(flow.get("req_headers"))
-    resp_headers, _ = _headers(flow.get("resp_headers"))
-    query_shown, query_hits = _query(str(flow.get("query") or ""))
+    req_headers, req_sensitive = _headers(flow.get("req_headers"), raw_secrets=raw_secrets)
+    resp_headers, _ = _headers(flow.get("resp_headers"), raw_secrets=raw_secrets)
+    query_raw = str(flow.get("query") or "")
+    query_shown, query_hits = _query(query_raw)
     cleartext = scheme == "http" and not is_loopback_or_private(host)
     return {
         "flow_id": flow.get("flow_id") or uuid.uuid4().hex[:16],
@@ -104,14 +222,15 @@ def flow_to_data(flow: dict[str, Any]) -> dict[str, Any]:
         "cleartext": cleartext,
         "token_in_url": query_hits,
         "sensitive_req_headers": req_sensitive,
-        "req_body": _body(flow.get("size_req"), flow.get("req_content")),
-        "resp_body": _body(flow.get("size_resp"), flow.get("resp_content")),
+        "req_body": _body(flow.get("size_req"), flow.get("req_content"), str(req_headers.get("content-type") or ""), raw_secrets=raw_secrets),
+        "resp_body": _body(flow.get("size_resp"), flow.get("resp_content"), str(resp_headers.get("content-type") or ""), raw_secrets=raw_secrets),
+        **({"query_raw": query_raw[:1024]} if raw_secrets and query_hits else {}),
     }
 
 
-def flow_to_event(flow: dict[str, Any]) -> dict[str, Any]:
+def flow_to_event(flow: dict[str, Any], raw_secrets: bool = False) -> dict[str, Any]:
     """A raw runner event (no session_id, seq or ts: the session manager adds them)."""
-    data = flow_to_data(flow)
+    data = flow_to_data(flow, raw_secrets=raw_secrets)
     severity = "MEDIUM" if data["cleartext"] or data["token_in_url"] else "INFO"
     return {"kind": "net.http", "source": "mitm", "probe_id": None, "thread": None, "stack": [],
             "data": data, "severity_hint": severity}

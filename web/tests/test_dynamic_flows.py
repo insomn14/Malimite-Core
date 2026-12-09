@@ -159,6 +159,43 @@ class FlowStorageTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_raw_secrets_are_hidden_by_default_and_revealed_only_on_request(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            body = base._body(f"{runner_id}:emu-5554")
+            body["options"] = {"capture_traffic": True, "capture_raw_secrets": True}
+            r = self.client.post(BUNDLE_SESSIONS, json=body)
+            self.assertEqual(r.status_code, 201, r.text)
+            sid = r.json()["session_id"]
+            start = ws.receive_json()
+            self.assertEqual(start["traffic"], {"enabled": True, "system_ca": False, "raw_secrets": True})
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            ev = _flow_event(
+                sid, 1, "f_secret", path="/auth",
+                req_headers={"authorization": {"len": 16, "sha256_8": "12345678", "preview_masked": "********",
+                                               "raw": "Bearer topsecret"}},
+                req_body={"size": 12, "sha256_8": "aaaa1111", "preview": "password=<redacted>",
+                          "redacted": True, "raw_preview": "password=abc"},
+            )
+            ws.send_json({"type": "event", "event": ev})
+            ws.receive_json()
+
+            masked = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows/f_secret").json()
+            self.assertTrue(masked["can_reveal"])
+            self.assertNotIn("raw", masked["req_headers"]["authorization"])
+            self.assertNotIn("raw_preview", masked["req_body"])
+            self.assertNotIn("topsecret", json.dumps(masked))
+
+            ev_rows = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/events").json()
+            self.assertNotIn("topsecret", json.dumps(ev_rows))
+
+            revealed = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows/f_secret", params={"reveal": "true"}).json()
+            self.assertEqual(revealed["req_headers"]["authorization"]["raw"], "Bearer topsecret")
+            self.assertEqual(revealed["req_body"]["raw_preview"], "password=abc")
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_replayed_event_does_not_duplicate_a_flow(self):
         cm, ws, sid = self._session_with_flows()
         try:

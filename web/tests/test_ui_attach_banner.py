@@ -56,6 +56,13 @@ class AttachBannerTests(unittest.TestCase):
         self.assertTrue(self._run("stopping", ["attached"])["hidden"])
         self.assertTrue(self._run("running", [])["hidden"])  # spawn mode: no launch event, no banner
 
+    def test_detached_banner_prompts_reattach_while_paused(self):
+        out = self._run("paused", ["attaching", "waiting", "attached", "detached"])
+        self.assertFalse(out["hidden"])
+        self.assertEqual(out["cls"], ["alert-warn"])
+        self.assertIn("com.example closed or detached", out["text"])
+        self.assertIn("Reattach probes", out["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

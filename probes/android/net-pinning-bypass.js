@@ -141,17 +141,50 @@ Java.perform(function () {
     }
   });
 
-  // 5. OkHttp CertificatePinner (3.x/4.x): the single class behind most Android pinning. Returning without
-  //    throwing accepts the certificate for that host.
+  // 5. OkHttp CertificatePinner (3.x/4.x/5.x): the single class behind most Android pinning. In OkHttp 4+, Kotlin
+  //    compiles the internal helper as `check$okhttp`. Returning without throwing accepts the certificate.
   tryHook(function () {
     var Pinner = Java.use('okhttp3.CertificatePinner');
-    if (Pinner.check) {
-      Pinner.check.overloads.forEach(function (ov) {
+    ['check', 'check$okhttp'].forEach(function (mname) {
+      if (!Pinner[mname]) return;
+      Pinner[mname].overloads.forEach(function (ov) {
         var params = ov.argumentTypes;
         var hostIsString = params.length && String(params[0].className) === 'java.lang.String';
         ov.implementation = function () {
-          report('okhttp3.CertificatePinner.check', hostIsString ? arguments[0] : null);
+          report('okhttp3.CertificatePinner.' + mname, hostIsString ? arguments[0] : null);
           // void overloads: just return. No throw means the pin check passed.
+        };
+      });
+    });
+  });
+
+  // 5b. Android Network Security Config pinning & Conscrypt CertPinManager (Android 7+ network_security_config).
+  tryHook(function () {
+    var NSTM = Java.use('android.security.net.config.NetworkSecurityTrustManager');
+    if (NSTM.checkPins) {
+      NSTM.checkPins.implementation = function () {
+        report('android.security.net.config.NetworkSecurityTrustManager.checkPins', null);
+      };
+    }
+    if (NSTM.checkServerTrusted) {
+      NSTM.checkServerTrusted.overloads.forEach(function (ov) {
+        ov.implementation = function () {
+          var host = ov.argumentTypes.length >= 3 && String(ov.argumentTypes[2].className) === 'java.lang.String'
+            ? arguments[2] : null;
+          report('android.security.net.config.NetworkSecurityTrustManager.checkServerTrusted', host);
+          return ov.returnType && String(ov.returnType.className) === 'java.util.List'
+            ? Java.use('java.util.ArrayList').$new() : undefined;
+        };
+      });
+    }
+  });
+  tryHook(function () {
+    var PinMgr = Java.use('com.android.org.conscrypt.CertPinManager');
+    if (PinMgr.checkChainPinning) {
+      PinMgr.checkChainPinning.overloads.forEach(function (ov) {
+        ov.implementation = function () {
+          report('com.android.org.conscrypt.CertPinManager.checkChainPinning',
+            ov.argumentTypes.length && String(ov.argumentTypes[0].className) === 'java.lang.String' ? arguments[0] : null);
         };
       });
     }

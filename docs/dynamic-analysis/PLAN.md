@@ -634,3 +634,11 @@ Revisi ini memeriksa `main` @ `9a11f3c` (38 commit setelah `e2b8b39`) dan menyes
 3. Branch docs digabung dengan `main` agar referensi kode akurat.
 
 **Kandidat integrasi UI yang tersedia di `main`**: tombol "Verify dynamically" di kartu rule dan di drawer Assessment (bagian "Dynamic checking" sudah ada); batch memakai pola modal Select/Log Auto Enhance; empty state Vulnerabilities sudah menyebut "consider running dynamic analysis as well".
+
+---
+
+## 16. Backlog (Post-D2 Follow-ups)
+
+- **Expand Android dynamic probe coverage & rule clarity (`Verify dynamically…`)** *(2026-12-09)*: Keep the current 8 rule mappings across `probes/android/` for now, and revisit later:
+  1. Audit remaining static Android `MASTG-TEST-*` rules from real scans (e.g. insecure `TrustManager`/`HostnameVerifier`, `SQLite` plaintext storage, `Clipboard`, `Biometric`, weak `Random`/PRNG, etc.) and add runtime Frida probes + declarative verdicts where runtime behavior can conclusively decide the rule.
+  2. Keep purely structural/manifest/key-origin rules excluded (or explicitly explain static-only vs runtime-verifiable coverage in the **Verify dynamically…** modal).

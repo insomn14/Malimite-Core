@@ -352,8 +352,10 @@ select.ctl{appearance:none;-webkit-appearance:none;padding-right:2.1rem;cursor:p
 .aifix-field{display:flex;align-items:center;gap:.3rem;font-size:.78rem;font-weight:500;color:var(--text)}
 
 /* Auto Enhance (bulk AI Fix modal) */
-.vuln-toolbar{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin:-.35rem 0 1rem}
-.vuln-toolbar p{margin:0;font-size:.75rem;color:var(--muted)}
+.vuln-toolbar{display:flex;align-items:center;justify-content:space-between;gap:.6rem .9rem;flex-wrap:wrap;margin:0 0 .9rem}
+.vuln-toolbar p{margin:0;font-size:.78rem;color:var(--muted)}
+.vuln-toolbar-acts{display:inline-flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin-left:auto}
+.vuln-toolbar-acts .btn{display:inline-flex;align-items:center;gap:.35rem;height:32px}
 .btn-ae{background:#eef0ff;color:var(--accent);border:1px solid #c7d0ff}.btn-ae:hover{background:#e0e5ff}
 .ae-banner{display:flex;align-items:center;gap:.6rem;background:#f5f3ff;border:1px solid #ddd6fe;color:#5b21b6;border-radius:var(--radius);padding:.5rem .8rem;font-size:.8rem;margin-bottom:.9rem}
 .ae-overlay{position:fixed;inset:0;background:rgba(17,24,39,.45);z-index:300;display:flex;align-items:center;justify-content:center;padding:1.25rem}
@@ -1388,7 +1390,12 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .api-row a{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:720px){.dl-grid{grid-template-columns:1fr}.sd-actions{width:100%}}
 
-/* ── Config tab (centralized LLM provider credentials) ── */
+/* ── Config tab (centralized LLM provider credentials + AI agent definitions) ── */
+#config-page{gap:0}
+#config-page .dy-head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:.5rem 1rem;margin-bottom:.9rem}
+#config-page .dy-head .sub{color:var(--muted);font-size:.85rem;flex-basis:100%;margin:-.2rem 0 0}
+#cfg-view{display:flex;flex-direction:column;gap:1rem;min-width:0}
+#cfg-view .cfgp-intro,#cfg-view .cfgp-head{margin-bottom:0}
 .cfgp-intro{display:flex;align-items:center;gap:1rem;padding:1rem 1.2rem;background:linear-gradient(135deg,#eef0ff,#f7f3ff);border:1px solid #e0e2f7;border-radius:14px;margin-bottom:1.25rem}
 .cfgp-intro .si{width:42px;height:42px;border-radius:12px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;flex:none}
 .cfgp-intro-main{flex:1;min-width:0}
@@ -1480,7 +1487,10 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 
 /* Dynamic tab (D1) */
 .dyn-stack{display:flex;flex-direction:column;gap:1rem}
-.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dyn-sessions,.dyn-stack.is-focus>.dyn-verdicts,.dyn-stack.is-focus>.dyn-results{display:none}
+.dyns-sub{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin-bottom:.1rem}
+.dyn-stack.is-focus>.dyns-sub,.dyn-stack.is-focus>.dynl,.dyn-stack.is-focus>.dynl-page,.dyn-stack.is-focus>.dyn-sessions,.dyn-stack.is-focus>.dyn-verdicts,.dyn-stack.is-focus>.dyn-results,.dyn-stack.is-focus>#dyn-agent-card,.dyn-stack.is-focus>#dyn-console-empty{display:none!important}
+.dyn-stack.is-focus>#dyn-console{display:flex!important}
+#dyn-results[hidden],#dyn-console[hidden],#dyn-console-empty[hidden],#dyn-verdicts[hidden],#dyn-agent-card[hidden],#dyn-launch[hidden]{display:none!important}
 .dyn-focus-bar{display:none;font-size:.8rem;color:var(--muted);gap:.5rem;align-items:center;flex-wrap:wrap}
 .dyn-stack.is-focus .dyn-focus-bar{display:flex}
 /* The Dynamic tab gets the mockup's width (1440px) so the console's three columns fit; focus mode also hides the
@@ -1520,18 +1530,79 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynlc-h h4{margin:0;font-size:.92rem;display:flex;align-items:center;gap:.4rem}
 .dynlc-h .muted{margin-left:auto;font-size:.76rem;text-align:right}
 .dynlc-body{padding:.6rem 1rem .9rem;max-height:640px;overflow:auto}
-.dynlc-main .dyn-tabs{display:flex;align-items:flex-end;gap:.25rem;padding:0 .75rem;border-bottom:1px solid var(--border);flex-wrap:wrap}
-.dyn-tab{background:none;border:0;border-bottom:2px solid transparent;padding:.75rem .7rem .6rem;font:inherit;font-size:.88rem;font-weight:600;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem}
+.dynlc-main .dyn-tabs{display:flex;align-items:flex-end;gap:.35rem;padding:.15rem .85rem 0;border-bottom:1px solid var(--border);background:#fafbfd;flex-wrap:wrap}
+.dyn-tab{background:none;border:0;border-bottom:2px solid transparent;padding:.7rem .75rem .6rem;font:inherit;font-size:.88rem;font-weight:600;color:#4b5563;cursor:pointer;display:inline-flex;align-items:center;gap:.4rem;transition:color .12s,border-color .12s}
+.dyn-tab:hover{color:var(--text)}
 .dyn-tab[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
 .dyn-tab:disabled{cursor:not-allowed;color:#6b7280}
 .dyn-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.dyn-tab .tab-n{font-size:.7rem;padding:0 .4rem;border-radius:999px;background:#f3f4f6;color:#374151}
-.dyn-tabs .dyn-evopt-r{margin:0 0 .45rem auto}
-.dynlc-main .dyn-evbar{padding:.55rem .75rem;margin:0;border-bottom:1px solid var(--border)}
-.dynlc-main .dyn-filter{margin:0;padding:.5rem .75rem;border-bottom:1px solid var(--border)}
-.dynlc-main .dyn-events,.dynlc-main .dyn-flows{border:0;border-radius:0;max-height:420px;overflow:auto}
-.dynlc-main .dyn-evd{border:0;border-top:1px solid var(--border);border-radius:0;margin:0;padding:.85rem 1rem}
-.dynlc-main .dyn-cap{padding:.35rem .75rem 0}
+.dyn-tab .tab-n{font-size:.7rem;padding:.02rem .45rem;border-radius:999px;background:#eceef3;color:#374151;font-variant-numeric:tabular-nums}
+.dyn-tab[aria-selected="true"] .tab-n{background:#eef0ff;color:var(--accent)}
+.dyn-tabs .dyn-evopt-r{margin:0 0 .45rem auto;gap:.6rem;display:inline-flex;align-items:center}
+.dyn-toolbar{display:flex;align-items:center;gap:.5rem .75rem;flex-wrap:wrap;padding:.6rem .85rem;border-bottom:1px solid var(--border);background:var(--surface)}
+.dyn-toolbar .dyn-srcs{flex:1 1 auto}
+.dyn-toolbar .dyn-filter{margin:0;padding:0;border:0;flex:1 1 220px;max-width:340px;position:relative}
+.dyn-toolbar .dyn-filter input{width:100%;max-width:none;height:32px;font-size:.82rem}
+.dyn-sort{display:inline-flex;align-items:center;gap:.3rem;flex:none}
+.dyn-sort select{height:32px;font-size:.8rem;padding:0 .5rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text)}
+.dyn-sort-dir{height:32px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .55rem;font-size:.78rem;font-weight:600;white-space:nowrap}
+.dynlc.is-wide{grid-template-columns:minmax(0,1fr)}
+.dynlc.is-wide>.dynlc-side{display:none}
+.dyn-pane-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,1.05fr);align-items:stretch;min-width:0}
+.dyn-pane-split.is-traffic{grid-template-columns:minmax(270px,.38fr) minmax(0,.62fr)}
+.dyn-pane-list{display:flex;flex-direction:column;min-width:0;min-height:0}
+.dyn-pane-det{border-left:1px solid var(--border);background:#fcfcfd;min-width:0;height:620px;max-height:70vh;overflow:auto}
+.dynlc-main .dyn-evbar{padding:0;margin:0;border:0;flex:1 1 auto;gap:.45rem}
+.dynlc-main .dyn-events,.dynlc-main .dyn-flows,.dynlc-main .dyn-logs{border:0;border-radius:0;height:620px;max-height:70vh;overflow:auto;flex:1 1 auto}
+.dynlc-main .dyn-evd{border:0;border-radius:0;margin:0;padding:.95rem 1.1rem;background:transparent;min-height:100%}
+.dynlc-main .dyn-cap{padding:.45rem .85rem;border-top:1px solid var(--border);margin:0;background:#fafbfd}
+.dyn-det-head{display:flex;flex-direction:column;gap:.5rem;padding-bottom:.65rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
+.dyn-det-top{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+.dyn-det-url{width:100%;background:#f8f9fc;border:1px solid var(--border);border-radius:6px;padding:.35rem .55rem;overflow-wrap:anywhere;word-break:break-all;max-height:72px;overflow:auto;line-height:1.4}
+.dyn-det-head h4{margin:0;display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.dyn-det-acts{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap;flex:none}
+.dyn-ev-size{flex:none;white-space:nowrap}
+.dyn-evd-empty-box{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:360px;padding:1.5rem;color:var(--muted);gap:.45rem}
+.dyn-evd-empty-box .ico{width:28px;height:28px;opacity:.45}
+.dyn-http-m{display:inline-block;min-width:3.2rem;text-align:center;padding:.05rem .35rem;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.7rem;font-weight:700;background:#f3f4f6;color:#374151;border:1px solid #d1d5db}
+.dyn-http-m.m-GET{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
+.dyn-http-m.m-POST,.dyn-http-m.m-PUT,.dyn-http-m.m-PATCH{background:#fef3c7;color:#92400e;border-color:#fcd34d}
+.dyn-http-m.m-DELETE{background:#fef2f2;color:#b91c1c;border-color:#fca5a5}
+.dyn-http-st{display:inline-flex;align-items:center;flex:none;white-space:nowrap;padding:.05rem .4rem;border-radius:999px;font-size:.7rem;font-weight:700;font-variant-numeric:tabular-nums;background:#f3f4f6;color:#374151}
+.dyn-http-st.s2{background:#dcfce7;color:#15803d}
+.dyn-http-st.s3{background:#eff6ff;color:#1d4ed8}
+.dyn-http-st.s4,.dyn-http-st.s5{background:#fef2f2;color:#b91c1c}
+.dyn-frame-sys{opacity:.68}
+.dyn-frame-app{font-weight:600;color:var(--text)}
+.dyn-frame-btn{display:inline-flex;align-items:center;margin-left:.45rem;padding:.05rem .45rem;border-radius:6px;border:1px solid #c7d0ff;background:#eef0ff;color:var(--accent);font-family:inherit;font-size:.72rem;font-weight:600;text-decoration:none}
+.dyn-frame-btn:hover{background:#e0e5ff}
+/* Burp-style Request / Response HTTP inspector inside Traffic detail */
+#dyn-flow-detail{container-type:inline-size}
+.dyn-burp-bar{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin:.6rem 0}
+.dyn-burp-tabs{display:inline-flex;gap:2px;padding:2px;border-radius:8px;background:#eceef3}
+.dyn-burp-tabs button{border:0;background:transparent;padding:.25rem .6rem;border-radius:6px;font:inherit;font-size:.74rem;font-weight:600;color:#4b5563;cursor:pointer}
+.dyn-burp-tabs button.active{background:#fff;color:var(--accent);box-shadow:0 1px 2px rgba(16,24,40,.1)}
+.dyn-burp-grid{display:grid;grid-template-columns:1fr;gap:.75rem}
+.dyn-burp-grid.is-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+@container (max-width:520px){.dyn-burp-grid.is-split{grid-template-columns:1fr}}
+.dyn-burp-pane{border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden;display:flex;flex-direction:column;min-width:0}
+.dyn-burp-ph{display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding:.45rem .7rem;background:#f8f9fc;border-bottom:1px solid var(--border);font-size:.78rem;font-weight:700}
+.dyn-burp-ph-meta{display:inline-flex;align-items:center;gap:.35rem;font-weight:500;color:var(--muted);font-size:.72rem}
+.dyn-burp-body{padding:.6rem .75rem;display:flex;flex-direction:column;gap:.55rem;min-width:0}
+.dyn-burp-line{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;font-weight:650;color:var(--text);background:#f3f4f6;padding:.35rem .55rem;border-radius:6px;overflow-wrap:anywhere;word-break:break-all;max-height:76px;overflow:auto}
+.dyn-burp-hdrs{width:100%;border-collapse:collapse;font-size:.75rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.dyn-burp-hdrs td{padding:.2rem .3rem;border-bottom:1px solid #f1f2f4;vertical-align:top;overflow-wrap:anywhere}
+.dyn-burp-hdrs tr:last-child td{border-bottom:0}
+.dyn-burp-hdrs td:first-child{color:#4338ca;font-weight:600;width:1%;white-space:nowrap;padding-right:.75rem}
+.dyn-burp-hdrs td:last-child{word-break:break-word}
+.dyn-burp-subh{display:flex;align-items:center;justify-content:space-between;gap:.4rem;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.dyn-burp-pre{background:#f8fafc;border:1px solid var(--border);border-radius:6px;padding:.55rem .65rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.76rem;line-height:1.48;white-space:pre-wrap;word-break:break-word;margin:0;max-height:290px;overflow:auto}
+.dyn-burp-raw{max-height:400px;background:#0f172a;color:#e2e8f0;border-color:#1e293b}
+.dyn-burp-empty{color:var(--muted);font-size:.76rem;font-style:italic;padding:.25rem 0}
+.dyn-mask-pill{display:inline-flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+.dyn-secret-val{color:#9a3412;background:#fff7ed;border:1px solid #fed7aa;padding:.05rem .35rem;border-radius:4px;word-break:break-all}
+.dyn-reveal-btn{margin-left:.35rem;font-size:.72rem;font-weight:600}
+@container (max-width:780px){.dyn-pane-split,.dyn-pane-split.is-traffic{grid-template-columns:minmax(0,1fr)}.dyn-pane-det{height:auto;max-height:520px;border-left:0;border-top:1px solid var(--border)}.dynlc-main .dyn-events,.dynlc-main .dyn-flows,.dynlc-main .dyn-logs{height:auto;max-height:360px}.dyn-evd-empty-box{min-height:120px}}
 .dyn-evcount{margin-left:auto;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .dyn-ev.is-match{background:#fff5f7}
 .dyn-ev.is-match.sel{background:#f5f5ff}
@@ -1541,7 +1612,6 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-src-logcat{color:#374151;border-color:#9ca3af}
 .dyn-src-fsdiff{color:#92400e;border-color:#f59e0b;background:#fffbeb}
 .dyn-src-runner{color:#4b5563}
-.dynlc-main .dyn-logs{border:0;border-radius:0;max-height:420px;overflow:auto}
 .dyn-log-lvl{display:inline-block;min-width:1.4rem;text-align:center;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.72rem;font-weight:700;padding:.05rem .25rem;border:1px solid var(--border);background:#f9fafb;color:#374151}
 .dyn-log-lvl-E,.dyn-log-lvl-F,.dyn-log-lvl-A{border-color:#fca5a5;background:#fef2f2;color:#b91c1c}
 .dyn-log-lvl-W{border-color:#fcd34d;background:#fffbeb;color:#92400e}
@@ -1561,9 +1631,12 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-results{display:flex;flex-direction:column;gap:1rem}
 .dynr-head{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
 .dynr-head h2{margin:0;font-size:1.5rem;margin-right:auto}
-.dynr{display:grid;grid-template-columns:280px minmax(0,1fr);gap:1rem;align-items:start}
-.dynr-list{display:flex;flex-direction:column;gap:.6rem}
-.dynr-s{display:block;width:100%;text-align:left;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.7rem .85rem;cursor:pointer}
+.dynr{display:grid;grid-template-columns:265px minmax(0,1fr);gap:1rem;align-items:start}
+.dynr-side{display:flex;flex-direction:column;gap:.6rem;min-width:0}
+.dynr-list{display:flex;flex-direction:column;gap:.55rem}
+.dynr-side .pager{margin-top:.25rem;gap:.45rem;font-size:.74rem}
+.dynr-side .pager-btns button{min-width:28px;height:28px;padding:0 .45rem;font-size:.74rem}
+.dynr-s{display:block;width:100%;text-align:left;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.65rem .8rem;cursor:pointer}
 .dynr-s:hover{border-color:#a5b4fc}
 .dynr-s[aria-current="true"]{border:2px solid var(--accent);padding:calc(.7rem - 1px) calc(.85rem - 1px);box-shadow:0 0 0 3px #eef2ff}
 .dynr-s:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -1571,10 +1644,12 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynr-s .badge{margin-left:.4rem;vertical-align:1px}
 .dynr-s .l{display:block;font-size:.78rem;color:#4b5563;margin-top:.2rem}
 .dynr-detail{margin:0;padding:1.1rem 1.25rem}
-.dynr-dh{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap}
+.dynr-dh{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .dynr-dh h3{margin:0;font-size:1.05rem}
 .dynr-dh .muted{font-size:.85rem}
 .dynr-dh .btn{margin-left:auto}
+.dynr-dh-acts{margin-left:auto;display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.dynr-dh-acts .btn{margin-left:0}
 .dynr-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:.75rem;margin:1rem 0}
 .dynr-tile{border:1px solid var(--border);border-radius:var(--radius);padding:.8rem .9rem}
 .dynr-tile b{display:block;font-size:1.6rem;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -1582,8 +1657,12 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynr-tile span.s{display:block;font-size:.75rem;color:#4b5563}
 .dynr-bar{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin-bottom:.6rem}
 .dynr-bar .muted{margin-left:auto;font-size:.8rem}
+.dynr-side-q{margin-bottom:.5rem}
+.dynr-side-q input{width:100%;max-width:none;height:32px;font-size:.82rem}
+.dynr-bar #dyn-res-q{flex:1 1 180px;max-width:260px;height:32px;font-size:.82rem;margin-left:auto}
+.dynr-bar #dyn-res-q + .muted{margin-left:.25rem}
 .dynr-table td{vertical-align:middle}
-.dynr-table td.t{white-space:normal;min-width:14rem}
+.dynr-table td.t{white-space:normal;min-width:10rem}
 .dynr-table .sub{display:block;font-size:.72rem;color:#4b5563;margin-top:.15rem;white-space:normal}
 .dyn-stack{container-type:inline-size}
 @container (max-width:1150px){.dynlc{grid-template-columns:240px minmax(0,1fr)}.dynlc>.dynlc-rules{grid-column:1/-1}}
@@ -1701,6 +1780,39 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-table-wrap{overflow-x:auto}
 #agents-table td:first-child{white-space:normal;min-width:15rem}
 #agents-table td:last-child{text-align:right}
+.ag-modal{width:min(720px,100%)}
+.ag-head{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;padding:1.2rem 1.4rem .9rem;border-bottom:1px solid var(--border)}
+.ag-head-main{display:flex;align-items:flex-start;gap:.75rem;min-width:0}
+.ag-head-ico{width:38px;height:38px;border-radius:10px;background:#eef0ff;color:var(--accent);display:flex;align-items:center;justify-content:center;flex:none}
+.ag-head-ico svg{width:18px;height:18px}
+.ag-head h3{margin:0;font-size:1.1rem;line-height:1.3;display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.ag-head p{margin:.2rem 0 0;font-size:.8rem;color:var(--muted);line-height:1.4}
+.ag-close{width:32px;height:32px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.ag-close:hover{background:#f1f2f4;color:var(--text)}
+.ag-close:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ag-body{padding:1rem 1.4rem 1.2rem;gap:1rem}
+.ag-tpl{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;padding:.65rem .8rem;background:#f8f9fc;border:1px solid var(--border);border-radius:10px}
+.ag-tpl-lbl{font-size:.74rem;font-weight:700;color:var(--muted);margin-right:.15rem}
+.ag-tpl-btn{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:.22rem .65rem;font:inherit;font-size:.74rem;font-weight:600;cursor:pointer}
+.ag-tpl-btn:hover{border-color:#c3c6f2;background:#f7f7ff}
+.ag-tpl-btn.is-active{border-color:var(--accent);background:#eef0ff;color:var(--accent)}
+.ag-sec{display:flex;flex-direction:column;gap:.65rem;padding:.85rem .95rem;border:1px solid var(--border);border-radius:12px;background:var(--surface)}
+.ag-sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.ag-sec-title{font-size:.8rem;font-weight:750;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
+.ag-sec-hint{font-size:.74rem;color:var(--muted)}
+.ag-sec label{font-size:.78rem;font-weight:650;color:var(--text);gap:.25rem}
+.ag-sec .cfgp-row2{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}
+.ag-check-card{display:flex!important;flex-direction:row!important;align-items:flex-start;gap:.6rem!important;padding:.6rem .75rem;border:1px solid var(--border);border-radius:10px;background:#fafbfd;font-size:.8rem!important;font-weight:500!important;line-height:1.45;cursor:pointer}
+.ag-check-card:hover{border-color:#c3c6f2;background:#f7f7ff}
+.ag-check-card input{margin-top:.2rem;flex:none}
+.ag-tools-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem;max-height:190px;overflow:auto;padding:.15rem .05rem}
+.ag-tool-chip{display:flex!important;flex-direction:row!important;align-items:center;gap:.45rem!important;padding:.4rem .6rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:.76rem!important;font-weight:500!important;cursor:pointer;min-width:0}
+.ag-tool-chip:hover{border-color:#c3c6f2;background:#f7f7ff}
+.ag-tool-chip:has(input:checked){border-color:var(--accent);background:#eef0ff;color:var(--accent);font-weight:600!important}
+.ag-tool-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.73rem}
+.ag-foot{align-items:center}
+.ag-foot .cfgp-note{margin-right:auto;margin-top:0}
+@media(max-width:640px){.ag-sec .cfgp-row2,.ag-tools-grid{grid-template-columns:1fr}}
 .dyn-table{width:100%;border-collapse:collapse;font-size:.88rem}
 .dyn-table th,.dyn-table td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);white-space:nowrap}
 .dyn-console-head{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-bottom:.5rem}
@@ -1758,8 +1870,9 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dynv-panel.is-refuted{border-color:#a3cfbb;background:#f0f8f4}
 .dynv-panel{border:1px solid var(--border);border-radius:8px;padding:.7rem .85rem;background:var(--bg)}
 .dynv-panel.is-confirmed{border-color:#fca5a5;background:#fef2f2}
-.dynv-head{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;font-size:.85rem}
+.dynv-head{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem;font-size:.85rem}
 .dynv-head .dyn-spacer{flex:1}
+.dynv-acts{display:inline-flex;align-items:center;gap:.4rem;flex:none;margin-left:auto}
 .dynv-note{font-size:.82rem;margin-top:.45rem}
 .dynv-meta{font-size:.74rem;color:var(--muted);margin-top:.4rem}
 .dynv-occ{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.3rem;font-size:.8rem}
@@ -1905,8 +2018,8 @@ textarea.ctl.dyn-ov-reason{height:auto;min-height:5rem;padding:.5rem .75rem;resi
   </span>
   <a class="nav-link" href="#/" data-route="home">Home</a>
   <a class="nav-link" href="#/scans" data-route="scans">Scans</a>
-  <a class="nav-link" href="#/learned" data-route="learned">Learned Rules</a>
   <a class="nav-link" href="#/dynamic" data-route="dynamic" id="nav-dynamic" hidden>Dynamic</a>
+  <a class="nav-link" href="#/learned" data-route="learned">Learned Rules</a>
   <a class="nav-link" href="#/config" data-route="config">Config</a>
   <span class="nav-spacer"></span>
   <a class="nav-rec" id="nav-rec" href="#/dynamic" hidden>
@@ -2602,7 +2715,7 @@ function renderScanOptionsHtml(file, prefs, configData) {
           </span>
         </div>
         <p class="cfg-desc">Improve finding descriptions and security analysis with AI. Providers are
-          connected once in <a href="#/config">Config</a> — no key needed here.</p>
+          connected once in <a href="#/config/providers">Config</a> — no key needed here.</p>
         ${anyConfigured ? `
         <div class="llm-body">
           <div class="llm-fields">
@@ -2619,10 +2732,10 @@ function renderScanOptionsHtml(file, prefs, configData) {
               <input id="llm-max-functions" class="ctl" type="number" min="0" max="50000" step="1" inputmode="numeric" placeholder="default"
                 title="Cap on functions sent to the LLM, largest first (default: 1500 on the native iOS engine, no cap elsewhere)."/></label>
           </div>
-          <div class="cfg-note" id="llm-note">${ico('info')}<span>Using the provider connected in <a href="#/config">Config</a>.</span></div>
+          <div class="cfg-note" id="llm-note">${ico('info')}<span>Using the provider connected in <a href="#/config/providers">Config</a>.</span></div>
         </div>` : `
         <div class="cfg-alert warn">${ico('alert')}
-          <span>No LLM provider is connected yet. <a href="#/config">Open the Config tab</a> to add an API key or OAuth session, then come back here.</span>
+          <span>No LLM provider is connected yet. <a href="#/config/providers">Open the Config tab</a> to add an API key or OAuth session, then come back here.</span>
         </div>`}
       </section>
 
@@ -3605,6 +3718,33 @@ route('learned', async function() {
    itself; it only shows providers this page reports as configured. */
 let _configCache = null;   // last GET /config/providers response, reused by renderHomeOptions()
 let _configOpenForm = null; // provider id whose inline Connect/Edit form is expanded
+const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents']];
+const CFG_SUB_LS = 'malimite.configSub';
+let _configSub = 'providers';
+
+function resolveConfigSub(sub) {
+  let saved = null;
+  try { saved = localStorage.getItem(CFG_SUB_LS); } catch (_) { /* optional */ }
+  const want = [sub, saved].find(k => CFG_SUBS.some(([s]) => s === k)) || 'providers';
+  try { localStorage.setItem(CFG_SUB_LS, want); } catch (_) { /* optional */ }
+  _configSub = want;
+  return want;
+}
+
+window.setConfigSub = function(k) {
+  if (!CFG_SUBS.some(([s]) => s === k) || _configSub === k) return;
+  location.hash = '#/config/' + k;
+};
+
+window.cfgTabsKeydown = function(ev) {
+  const keys = CFG_SUBS.map(s => s[0]), i = keys.indexOf(_configSub);
+  const j = ev.key === 'ArrowRight' ? (i + 1) % keys.length : ev.key === 'ArrowLeft' ? (i + keys.length - 1) % keys.length
+    : ev.key === 'Home' ? 0 : ev.key === 'End' ? keys.length - 1 : -1;
+  if (j < 0 || j === i) return;
+  ev.preventDefault();
+  location.hash = '#/config/' + keys[j];
+  requestAnimationFrame(() => document.getElementById('cfg-tab-' + keys[j])?.focus());
+};
 
 function configProviderStatus(data, provider) {
   return (data?.providers || []).find(p => p.provider === provider) || {configured: false, source: 'none', masked: {}, fields: {}};
@@ -3811,14 +3951,25 @@ function cfgpAdded(data, p) {
   return st.configured && !(p === 'ollama' && st.source === 'env');
 }
 
-function renderConfigPage(data) {
+function renderConfigPage(data, sub) {
   // Only providers the user has added (or the server's .env already provides) get a card; the rest
   // are added from the "Add LLM Provider" dialog. Claude OAuth keeps its own card (login flow);
   // Ollama's always-on default is not "added" until saved from the dialog.
-  const cards = CONFIG_PROVIDER_ORDER.filter(p => p === 'claude-oauth' || cfgpAdded(data, p)).map(p => renderConfigProviderCard(data, p)).join('')
-    + (data.providers || []).filter(p => p.custom).map(p => renderCustomProviderCard(data, p)).join('');
-  return `
-    <div class="page-wrap" id="config-page">
+  const active = CFG_SUBS.some(([s]) => s === sub) ? sub : _configSub;
+  _configSub = active;
+  const provCards = CONFIG_PROVIDER_ORDER.filter(p => p === 'claude-oauth' || cfgpAdded(data, p));
+  const customCards = (data?.providers || []).filter(p => p.custom);
+  const cards = provCards.map(p => renderConfigProviderCard(data, p)).join('')
+    + customCards.map(p => renderCustomProviderCard(data, p)).join('');
+  const counts = {
+    providers: CONFIG_PROVIDER_ORDER.filter(p => cfgpAdded(data, p)).length + customCards.length,
+    agents: (_agentsCache?.agents || []).length,
+  };
+  const tabsHtml = CFG_SUBS.map(([k, label]) =>
+    `<button type="button" role="tab" id="cfg-tab-${k}" data-cfgsub="${k}" aria-controls="cfg-view" aria-selected="${k === active}"`
+    + ` tabindex="${k === active ? 0 : -1}" class="${k === active ? 'active' : ''}" onclick="setConfigSub('${k}')">${label}<span class="n">${counts[k]}</span></button>`
+  ).join('');
+  const providersView = `
       <div class="cfgp-intro">
         <div class="si">${ico('sparkles')}</div>
         <div class="cfgp-intro-main">
@@ -3833,8 +3984,20 @@ function renderConfigPage(data) {
         </div>
         <button type="button" class="btn btn-primary" onclick="openCustomProvider()">${ico('plus')} Add LLM Provider</button>
       </div>
-      <div class="cfgp-grid">${cards}</div>
-      ${renderAgentsSection()}
+      <div class="cfgp-grid">${cards}</div>`;
+  const agentsView = renderAgentsSection() || `<div class="card"><div class="empty-state">No AI agents loaded.</div></div>`;
+  return `
+    <div class="page-wrap" id="config-page">
+      <div class="dy-head">
+        <h1 class="page-title">Config</h1>
+        <p class="sub">Centralized LLM provider credentials and AI Assistant agent definitions.</p>
+      </div>
+      <div class="dyng-sub">
+        <div class="seg" id="cfg-tabs" role="tablist" aria-label="Config sections" onkeydown="cfgTabsKeydown(event)">${tabsHtml}</div>
+      </div>
+      <div id="cfg-view" role="tabpanel" aria-labelledby="cfg-tab-${active}">
+        ${active === 'agents' ? agentsView : providersView}
+      </div>
     </div>`;
 }
 
@@ -3905,45 +4068,97 @@ function renderAgentForm() {
   const d = _agentsCache;
   const creating = _agentOpenForm === '__new__' || !d.agents.some(a => a.id === _agentOpenForm && !a.builtin);
   const a = (creating ? _agentDraft : d.agents.find(x => x.id === _agentOpenForm)) || {};
+  const copySource = creating && a._copyFrom ? a._copyFrom : '';
   const sel = (v, x) => v === x ? ' selected' : '';
   const allow = new Set(a.tools_allowlist || []);
+  const allAgents = d.agents || [];
+  const tplKey = a._tpl ?? (creating && !copySource ? 'blank' : '');
+  const tplHtml = creating && !copySource && allAgents.length ? `
+    <div class="ag-tpl">
+      <span class="ag-tpl-lbl">Start from:</span>
+      <button type="button" class="ag-tpl-btn${tplKey === 'blank' ? ' is-active' : ''}" onclick="agApplyTemplate('')">Blank</button>
+      ${allAgents.map(t => `<button type="button" class="ag-tpl-btn${tplKey === t.id ? ' is-active' : ''}" onclick="agApplyTemplate('${escAttr(t.id)}')">${esc(t.name)}</button>`).join('')}
+    </div>` : '';
+  const title = copySource
+    ? `Duplicate AI Agent <span class="badge badge-info">from ${esc(copySource)}</span>`
+    : (creating ? 'Create AI Agent' : `Edit ${esc(a.name || a.id)}`);
+  const subtitle = copySource
+    ? 'Adjust the ID, role, or safety scope for this copy. Changes will not affect the original agent.'
+    : (creating
+      ? 'Configure a specialized assistant with its own model, permission cap, and tool access.'
+      : `Editing definition "${esc(a.id)}". Server safety limits still enforce every call.`);
+  const tools = d.tools || [];
+  const toolsHtml = tools.map(t =>
+    `<label class="ag-tool-chip" title="${escAttr(t)}"><input type="checkbox" class="ag-tool" value="${escAttr(t)}"${allow.has(t) ? ' checked' : ''} onchange="agToolsChanged()"><span>${esc(t)}</span></label>`
+  ).join('');
   return `
-    <div class="card" id="agent-form">
-      <h3>${creating ? 'New agent' : 'Edit ' + esc(a.name || a.id)}</h3>
-      <div class="cfgp-form">
-        <div class="cfgp-row2">
-          <label>Id<input class="ctl" id="ag-id" value="${escAttr(a.id || '')}" ${creating ? '' : 'disabled'} placeholder="traffic-analyst"></label>
-          <label>Name<input class="ctl" id="ag-name" value="${escAttr(a.name || '')}" placeholder="Traffic Analyst"></label>
+    <div class="ae-overlay" id="agent-form" onclick="if(event.target===this)closeAgentForm()">
+      <div class="cm-modal ag-modal" role="dialog" aria-modal="true" aria-labelledby="ag-dlg-title">
+        <div class="ag-head">
+          <div class="ag-head-main">
+            <div class="ag-head-ico">${ico(copySource ? 'copy' : 'sparkles')}</div>
+            <div>
+              <h3 id="ag-dlg-title">${title}</h3>
+              <p>${subtitle}</p>
+            </div>
+          </div>
+          <button type="button" class="ag-close" onclick="closeAgentForm()" aria-label="Close dialog">${ico('x')}</button>
         </div>
-        <label>Description<input class="ctl" id="ag-desc" value="${escAttr(a.description || '')}" placeholder="What this agent is for"></label>
-        <div class="cfgp-row2">
-          <label>Provider<select class="ctl" id="ag-provider" onchange="agentProviderChanged()">${providerDropdownOptionsHtml(_configCache, a.provider || '', 'Scan default')}</select></label>
-          <label>Model<input class="ctl" id="ag-model" value="${escAttr(a.model || '')}" placeholder="provider default"></label>
+        <div class="cm-body ag-body">
+          ${tplHtml}
+          <div class="ag-sec">
+            <div class="ag-sec-head"><span class="ag-sec-title">Identity</span><span class="ag-sec-hint">Name shown in the assistant picker</span></div>
+            <div class="cfgp-row2">
+              <label>Name<input class="ctl" id="ag-name" value="${escAttr(a.name || '')}" placeholder="e.g. API Security Reviewer" oninput="agNameInput(this.value)"></label>
+              <label>Agent ID<input class="ctl" id="ag-id" value="${escAttr(a.id || '')}" ${creating ? '' : 'disabled'} placeholder="e.g. api-reviewer" oninput="this.dataset.touched='1'" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <label>Description<input class="ctl" id="ag-desc" value="${escAttr(a.description || '')}" placeholder="Short summary of what this agent focuses on"></label>
+          </div>
+
+          <div class="ag-sec">
+            <div class="ag-sec-head"><span class="ag-sec-title">Model &amp; Fallback</span><span class="ag-sec-hint">Defaults to the scan provider when left blank</span></div>
+            <div class="cfgp-row2">
+              <label>Provider<select class="ctl" id="ag-provider" onchange="agentProviderChanged()">${providerDropdownOptionsHtml(_configCache, a.provider || '', 'Scan default')}</select></label>
+              <label>Model<input class="ctl" id="ag-model" value="${escAttr(a.model || '')}" placeholder="provider default"></label>
+            </div>
+            <div id="ag-caps">${agentToolWarning(a.provider || '')}</div>
+            <div class="cfgp-row2">
+              <label>Fallback provider<select class="ctl" id="ag-fb-provider">${providerDropdownOptionsHtml(_configCache, (a.fallback || [])[0]?.provider || '', 'None')}</select></label>
+              <label>Fallback model<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}" placeholder="optional"></label>
+            </div>
+          </div>
+
+          <div class="ag-sec">
+            <div class="ag-sec-head"><span class="ag-sec-title">Permissions &amp; Safety</span><span class="ag-sec-hint">Can only narrow the session limits</span></div>
+            <div class="cfgp-row2">
+              <label>Permission cap<select class="ctl" id="ag-cap" title="The most this agent may ever do. It only narrows the session's own mode, never raises it: 'bypass' means it adds no limit of its own.">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c === 'bypass' ? 'bypass (no extra limit)' : c)}</option>`).join('')}</select></label>
+              <label>Data policy<select class="ctl" id="ag-policy">${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
+            </div>
+            <div class="cfgp-row2">
+              <label>Max device actions<input class="ctl" id="ag-actions" type="number" min="1" value="${escAttr((a.budget || {}).max_actions || '')}" placeholder="server limit"></label>
+              <label>Max tool rounds<input class="ctl" id="ag-turns" type="number" min="1" value="${escAttr((a.budget || {}).max_turns || '')}" placeholder="server limit"></label>
+            </div>
+            <label class="ag-check-card"><input type="checkbox" id="ag-spawn" ${a.can_spawn ? 'checked' : ''}>
+              <span><strong>Allow sub-agent delegation</strong><br><span class="muted small">May call spawn_agent / await_agents. Spawned sub-agents can never delegate further or exceed this agent's permissions.</span></span></label>
+          </div>
+
+          <div class="ag-sec">
+            <div class="ag-sec-head"><span class="ag-sec-title">Role Prompt</span><span class="ag-sec-hint">Appended to system prompt (max 4 KB)</span></div>
+            <textarea class="ctl" id="ag-role" rows="4" style="height:auto;padding:.55rem .75rem" placeholder="Focus on network traffic, certificate pinning, and insecure storage...">${esc(a.role_prompt || '')}</textarea>
+          </div>
+
+          <div class="ag-sec">
+            <div class="ag-sec-head">
+              <span class="ag-sec-title">Allowed Tools</span>
+              <span class="ag-sec-hint"><span id="ag-tools-count">${allow.size ? `${allow.size} selected` : 'All tools allowed'}</span>${tools.length ? ` · <button type="button" class="btn-link" onclick="agClearTools()">Allow all</button>` : ''}</span>
+            </div>
+            <div class="ag-tools-grid" id="ag-tools">${toolsHtml}</div>
+          </div>
         </div>
-        <div id="ag-caps">${agentToolWarning(a.provider || '')}</div>
-        <div class="cfgp-row2">
-          <label>Fallback provider<select class="ctl" id="ag-fb-provider">${providerDropdownOptionsHtml(_configCache, (a.fallback || [])[0]?.provider || '', 'None')}</select></label>
-          <label>Fallback model<input class="ctl" id="ag-fb-model" value="${escAttr((a.fallback || [])[0]?.model || '')}" placeholder="optional"></label>
-        </div>
-        <div class="cfgp-row2">
-          <label>Permission cap<select class="ctl" id="ag-cap" title="The most this agent may ever do. It only narrows the session's own mode, never raises it: 'bypass' means it adds no limit of its own.">${(d.caps || []).map(c => `<option value="${escAttr(c)}"${sel(a.permission_cap || 'ask', c)}>${esc(c === 'bypass' ? 'bypass (no extra limit)' : c)}</option>`).join('')}</select></label>
-          <label>Data policy<select class="ctl" id="ag-policy">${(d.data_policies || []).map(c => `<option value="${escAttr(c)}"${sel(a.data_policy || 'redacted_only', c)}>${esc(c)}</option>`).join('')}</select></label>
-        </div>
-        <div class="cfgp-row2">
-          <label>Max device actions<input class="ctl" id="ag-actions" type="number" min="1" value="${escAttr((a.budget || {}).max_actions || '')}" placeholder="server limit"></label>
-          <label>Max tool rounds<input class="ctl" id="ag-turns" type="number" min="1" value="${escAttr((a.budget || {}).max_turns || '')}" placeholder="server limit"></label>
-        </div>
-        <label>Role prompt (appended to the system prompt, max 4 KB)
-          <textarea class="ctl" id="ag-role" rows="4" style="height:auto;padding:.5rem .75rem" placeholder="Focus on network traffic; report pinning gaps.">${esc(a.role_prompt || '')}</textarea></label>
-        <label class="ag-check"><input type="checkbox" id="ag-spawn" ${a.can_spawn ? 'checked' : ''}>
-          May delegate to sub-agents (spawn_agent / await_agents). A sub-agent it starts can never delegate
-          further, and never gets more than this agent has.</label>
-        <label>Tools this agent may call (none selected = every tool)
-          <select class="ctl" id="ag-tools" multiple size="8" style="height:auto">${(d.tools || []).map(t => `<option value="${escAttr(t)}"${allow.has(t) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
-        <div id="ag-note" class="cfgp-note"></div>
-        <div class="cfgp-actions">
-          <button class="btn btn-primary" onclick="saveAgent()">Save</button>
-          <button class="btn btn-ghost" onclick="closeAgentForm()">Cancel</button>
+        <div class="cm-foot ag-foot">
+          <div id="ag-note" class="cfgp-note"></div>
+          <button type="button" class="btn btn-outline" onclick="closeAgentForm()">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="saveAgent()">${copySource ? 'Create copy' : (creating ? 'Create agent' : 'Save changes')}</button>
         </div>
       </div>
     </div>`;
@@ -3953,16 +4168,66 @@ let _agentDraft = {};
 
 function rerenderConfig() { if (_configCache) render(renderConfigPage(_configCache)); }
 
-window.newAgent = function() { _agentDraft = {permission_cap: 'ask', data_policy: 'redacted_only'}; _agentOpenForm = '__new__'; rerenderConfig(); document.getElementById('agent-form')?.scrollIntoView({block: 'nearest'}); };
-window.editAgent = function(id) { _agentOpenForm = id; rerenderConfig(); document.getElementById('agent-form')?.scrollIntoView({block: 'nearest'}); };
+function _slugAgentId(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+}
+
+window.agNameInput = function(name) {
+  const idEl = document.getElementById('ag-id');
+  if (!idEl || idEl.disabled || idEl.dataset.touched === '1') return;
+  idEl.value = _slugAgentId(name);
+};
+
+window.agApplyTemplate = function(sourceId) {
+  if (!sourceId) {
+    _agentDraft = {permission_cap: 'ask', data_policy: 'redacted_only', _tpl: 'blank'};
+  } else {
+    const src = (_agentsCache?.agents || []).find(x => x.id === sourceId);
+    if (!src) return;
+    _agentDraft = {...src, id: (src.id + '-custom').slice(0, 32), name: src.name + ' Custom', builtin: false, _tpl: src.id};
+  }
+  _agentOpenForm = '__new__';
+  rerenderConfig();
+  requestAnimationFrame(() => document.getElementById('ag-name')?.focus());
+};
+
+window.agToolsChanged = function() {
+  const n = document.querySelectorAll('#agent-form input.ag-tool:checked').length;
+  const el = document.getElementById('ag-tools-count');
+  if (el) el.textContent = n ? `${n} selected` : 'All tools allowed';
+};
+
+window.agClearTools = function() {
+  document.querySelectorAll('#agent-form input.ag-tool:checked').forEach(el => { el.checked = false; });
+  agToolsChanged();
+};
+
+window.newAgent = function() {
+  _agentDraft = {permission_cap: 'ask', data_policy: 'redacted_only', _tpl: 'blank'};
+  _agentOpenForm = '__new__';
+  rerenderConfig();
+  requestAnimationFrame(() => document.getElementById('ag-name')?.focus());
+};
+window.editAgent = function(id) {
+  _agentOpenForm = id;
+  rerenderConfig();
+  requestAnimationFrame(() => document.getElementById('ag-name')?.focus());
+};
 window.closeAgentForm = function() { _agentOpenForm = null; _agentDraft = {}; rerenderConfig(); };
 window.copyAgent = function(id) {
   const a = (_agentsCache?.agents || []).find(x => x.id === id);
   if (!a) return;
-  _agentDraft = {...a, id: (a.id + '-copy').slice(0, 32), name: a.name + ' (copy)', builtin: false};
+  _agentDraft = {...a, id: (a.id + '-copy').slice(0, 32), name: a.name + ' Copy', builtin: false, _copyFrom: a.name || a.id};
   _agentOpenForm = '__new__';
   rerenderConfig();
+  requestAnimationFrame(() => document.getElementById('ag-name')?.focus());
 };
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && _agentOpenForm && document.getElementById('agent-form')) {
+    ev.preventDefault();
+    closeAgentForm();
+  }
+});
 window.agentProviderChanged = function() {
   const box = document.getElementById('ag-caps');
   if (box) box.innerHTML = agentToolWarning(document.getElementById('ag-provider')?.value || '');
@@ -3978,13 +4243,13 @@ window.saveAgent = async function() {
   const fbp = val('ag-fb-provider');
   const body = {
     name: val('ag-name'), description: val('ag-desc'), role_prompt: document.getElementById('ag-role')?.value || '',
-    tools_allowlist: [...(document.getElementById('ag-tools')?.selectedOptions || [])].map(o => o.value),
+    tools_allowlist: [...document.querySelectorAll('#agent-form input.ag-tool:checked')].map(o => o.value),
     provider: val('ag-provider'), model: val('ag-model'),
     fallback: fbp ? [{provider: fbp, model: val('ag-fb-model')}] : [],
     permission_cap: val('ag-cap'), budget, data_policy: val('ag-policy'),
     can_spawn: !!document.getElementById('ag-spawn')?.checked,
   };
-  if (!id || !body.name) { if (note) { note.textContent = 'Id and name are required.'; note.className = 'cfgp-note err'; } return; }
+  if (!id || !body.name) { if (note) { note.textContent = 'Name and Agent ID are required.'; note.className = 'cfgp-note err'; } return; }
   try {
     await api(`/agents/${encodeURIComponent(id)}`, {method: 'PUT', headers: {'Content-Type': 'application/json'},
                                                      body: JSON.stringify(body)});
@@ -3996,8 +4261,11 @@ window.saveAgent = async function() {
   }
 };
 window.deleteAgent = async function(id) {
-  if (!confirm(`Delete the agent definition "${id}"? Chats that still name it fall back to the Orchestrator.`)) return;
-  try { await api(`/agents/${encodeURIComponent(id)}`, {method: 'DELETE'}); } catch (e) { alert(e.message); return; }
+  if (!await uiConfirm(`Delete the agent definition "${id}"? Chats that still name it fall back to the Orchestrator.`, {
+    title: 'Delete AI Agent', confirmLabel: 'Delete', danger: true,
+  })) return;
+  try { await api(`/agents/${encodeURIComponent(id)}`, {method: 'DELETE'}); }
+  catch (e) { await uiAlert(e.message || String(e), {title: 'Delete failed'}); return; }
   if (_agentOpenForm === id) _agentOpenForm = null;
   await fetchAgents();
   rerenderConfig();
@@ -4536,15 +4804,16 @@ window.refreshOauthStatusCfg = async function() {
   }
 };
 
-route('config', async function() {
+route('config', async function(sub) {
   render('<div class="page-wrap"><div class="loading"><div class="spinner"></div></div></div>');
+  const want = resolveConfigSub(sub);
   let data;
   try { data = await fetchConfigProviders(); }
   catch (e) { render(`<div class="page-wrap"><div class="alert alert-error">${esc(e.message)}</div></div>`); return; }
   _configOpenForm = null;
   _agentOpenForm = null;
   await fetchAgents();
-  render(renderConfigPage(data));
+  render(renderConfigPage(data, want));
   refreshOauthStatusCfg();
 });
 
@@ -4771,9 +5040,12 @@ const dynView = { scanId: null, sid: null, events: [], seen: new Set(), lastSeq:
                   session: null, verdicts: null, overrides: null, recTimer: null, focusOff: false,
                   wasLive: false,          // the open session ran while this page was open: keep the focus view once it ends
                   scrollToConsole: false,  // a session picked from the table: bring its console into view
+                  sub: 'sessions', pendingSub: null,
                   error: null, filter: '', ctl: null, probes: null,
-                  src: 'all', only: false, follow: true, sel: null, evr: null, cnt: null, progAt: 0,   // the event list
-                  view: 'events', flows: [], flowSeq: -1, flowSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
+                  src: 'all', only: false, follow: true, sel: null, evr: null, cnt: null, progAt: 0, panelsHidden: false, evSort: 'time', evDir: 'asc',   // the event list
+                  view: 'events', flows: [], flowSeq: -1, flowSel: null, flowFilter: 'all', flowSort: 'time', flowDir: 'asc', flowPane: 'split', flowFmt: 'pretty', flowDetail: null, flowReveal: false, revealedHdrs: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0, flowHost: '', flowQ: '', flowTimer: null,
+                  sessPage: 1, sessSize: 6, sessQ: '', resPage: 1, resSize: 15, resQ: '', verdPage: 1, verdSize: 15, verdF: 'all', verdQ: '',
+                  logLvl: 'all', logQ: '', logSel: null,
                   tickPending: new Set(), tickGen: 0 };   // guided checklist requests in flight, and a tick counter
 const DYN_BADGE = {created:'queued', preparing:'running', running:'running', paused:'queued', stopping:'running',
                    device_lost:'error', done:'done', error:'error', aborted:'error'};
@@ -4981,24 +5253,79 @@ async function dynHistoryToggle(btn, id, rule) {
   } catch (e) { out.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
 }
 // Scan › Dynamic: every rule with a session verdict or an override, from the history summary.
+function dynVerdRows() {
+  const rules = dynView.hist?.rules || [];
+  const f = dynView.verdF || 'all';
+  const q = (dynView.verdQ || '').trim().toLowerCase();
+  return rules.filter(r => {
+    const eff = r.effective || 'NONE';
+    if (f !== 'all' && eff !== f) return false;
+    if (!q) return true;
+    const title = dynLaunch.titles.get(r.rule_id) || '';
+    return `${r.rule_id} ${title}`.toLowerCase().includes(q);
+  });
+}
+
+function dynVerdictsRowsHtml(id, rules) {
+  return rules.map((r, i) => `
+    <tr data-rule="${escAttr(r.rule_id)}">
+      <td><button type="button" class="btn-link dynh-tog" aria-expanded="false" aria-controls="dynvh-${i}" onclick="dynHistoryToggle(this,'${escAttr(id)}','${escAttr(r.rule_id)}')">${ico('arrowRight')}<span class="mono">${esc(r.rule_id)}</span></button>
+        <span class="muted" style="font-size:.8rem">${esc(dynLaunch.titles.get(r.rule_id) || '')}</span></td>
+      <td>${r.effective ? dynVerdictChip(r.effective) : '<span class="muted">none</span>'} ${r.override ? dynOverMark() : ''}</td>
+      <td>${esc(String(r.sessions ?? 0))}</td>
+      <td>${r.last_session_verdict ? dynVerdictChip(r.last_session_verdict) : '<span class="muted">none</span>'}</td>
+    </tr>
+    <tr class="dynh-row" id="dynvh-${i}" hidden><td colspan="4"><div class="dynh-body"></div></td></tr>`).join('');
+}
+
+function dynRenderVerdicts() {
+  const card = document.getElementById('dyn-verdicts');
+  const tbody = document.getElementById('dyn-verd-tbody');
+  const pager = document.getElementById('dyn-verd-pager');
+  if (!card || !tbody) return;
+  const rows = dynVerdRows();
+  const size = dynView.verdSize || 15;
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  const page = Math.min(Math.max(1, dynView.verdPage || 1), pages);
+  dynView.verdPage = page;
+  const shown = rows.slice((page - 1) * size, page * size);
+  tbody.innerHTML = shown.length ? dynVerdictsRowsHtml(dynView.scanId, shown)
+    : '<tr><td colspan="4" class="muted">No rule matches this filter.</td></tr>';
+  const chips = document.querySelectorAll('#dyn-verd-bar .dyn-srcchip');
+  chips.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.vf === (dynView.verdF || 'all'))));
+  if (pager) {
+    pager.innerHTML = rows.length ? pagerHtml(page, pages, rows.length, size, 'dynverdpage', [15, 25, 50]) : '';
+    dynWirePager('dyn-verd-pager', 'dynverdpage', p => { dynView.verdPage = p; dynRenderVerdicts(); }, s => { dynView.verdSize = s; dynView.verdPage = 1; dynRenderVerdicts(); });
+  }
+}
+
+function dynSetVerdFilter(f) { dynView.verdF = f || 'all'; dynView.verdPage = 1; dynRenderVerdicts(); }
+function dynSetVerdQuery(q) { dynView.verdQ = q || ''; dynView.verdPage = 1; dynRenderVerdicts(); }
+
 function dynVerdictsCard(id, hist) {
   const rules = hist?.rules || [];
   if (!rules.length) return '';
+  const size = dynView.verdSize || 15;
+  const pages = Math.max(1, Math.ceil(rules.length / size));
+  const page = Math.min(Math.max(1, dynView.verdPage || 1), pages);
+  const shown = rules.slice((page - 1) * size, page * size);
+  const counts = {};
+  for (const r of rules) { const k = r.effective || 'NONE'; counts[k] = (counts[k] || 0) + 1; }
+  const chips = [['all', `All ${rules.length}`], ['CONFIRMED', 'Confirmed'], ['REFUTED', 'Refuted'], ['INCONCLUSIVE', 'Inconclusive'], ['NOT_REPRODUCED', 'Not reproduced']]
+    .filter(([k]) => k === 'all' || counts[k])
+    .map(([k, l]) => `<button type="button" class="dyn-srcchip" data-vf="${k}" aria-pressed="${(dynView.verdF || 'all') === k}" onclick="dynSetVerdFilter('${k}')">${esc(l)}${k !== 'all' ? ` <span class="muted">${counts[k]}</span>` : ''}</button>`).join('');
   return `
       <div class="card dyn-verdicts" id="dyn-verdicts">
         <h3>Verdicts</h3>
         <p class="muted" style="margin:.25rem 0 .75rem;font-size:.85rem">One verdict per rule: a reviewer's override if there is one, else the latest finalized session that decided the rule. A later session that could not tell (inconclusive, or one that ended in error) does not hide an earlier result. Open a rule to see its history.</p>
+        <div class="dynr-bar" id="dyn-verd-bar" role="group" aria-label="Filter verdicts" style="margin-bottom:.75rem">
+          ${chips}
+          <input class="ctl" type="search" id="dyn-verd-q" aria-label="Filter rules by id or title" placeholder="Search rule…" value="${escAttr(dynView.verdQ || '')}" oninput="dynSetVerdQuery(this.value)" style="margin-left:auto;max-width:240px;height:32px;font-size:.82rem">
+        </div>
         <div class="dyn-table-wrap"><table class="dyn-table">
           <thead><tr><th>Rule</th><th>Effective verdict</th><th>Sessions</th><th>Last session said</th></tr></thead>
-          <tbody>${rules.map((r, i) => `
-            <tr data-rule="${escAttr(r.rule_id)}">
-              <td><button type="button" class="btn-link dynh-tog" aria-expanded="false" aria-controls="dynvh-${i}" onclick="dynHistoryToggle(this,'${id}','${escAttr(r.rule_id)}')">${ico('arrowRight')}<span class="mono">${esc(r.rule_id)}</span></button>
-                <span class="muted" style="font-size:.8rem">${esc(dynLaunch.titles.get(r.rule_id) || '')}</span></td>
-              <td>${r.effective ? dynVerdictChip(r.effective) : '<span class="muted">none</span>'} ${r.override ? dynOverMark() : ''}</td>
-              <td>${esc(String(r.sessions ?? 0))}</td>
-              <td>${r.last_session_verdict ? dynVerdictChip(r.last_session_verdict) : '<span class="muted">none</span>'}</td>
-            </tr>
-            <tr class="dynh-row" id="dynvh-${i}" hidden><td colspan="4"><div class="dynh-body"></div></td></tr>`).join('')}</tbody></table></div>
+          <tbody id="dyn-verd-tbody">${dynVerdictsRowsHtml(id, shown)}</tbody></table></div>
+        <div class="pager" id="dyn-verd-pager">${pagerHtml(page, pages, rules.length, size, 'dynverdpage', [15, 25, 50])}</div>
       </div>`;
 }
 // Only the DYN- prefix is removed. A letter suffix is a separate catalog rule, sometimes the opposite of its base
@@ -5038,7 +5365,11 @@ async function tabDynamic(el, id, detail, nav = {}) {
   if (dynView.scanId !== id) {
     abortDynamicStream();
     Object.assign(dynView, {scanId: id, sid: null, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, evidence: null,
-      prov: null, match: null, matchSig: '', resF: 'all'});
+      sub: dynView.pendingSub || 'sessions', pendingSub: null, prov: null, match: null, matchSig: '', resF: 'all', resQ: '',
+      sessPage: 1, sessQ: '', resPage: 1, verdPage: 1, verdF: 'all', verdQ: ''});
+  } else if (dynView.pendingSub) {
+    dynView.sub = dynView.pendingSub;
+    dynView.pendingSub = null;
   }
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   const [devices, probes, sessions, findings, agents, hist, runnerList] = await Promise.all([
@@ -5075,16 +5406,19 @@ async function tabDynamic(el, id, detail, nav = {}) {
     Object.assign(dynView, {sid: sessions[0].session_id, events: [], seen: new Set(), lastSeq: -1, wasLive: false, focusOff: false});
   }
   el.innerHTML = dynHtml(id, devices, probes, sessions, detail, pre, agents, hist, launch);
+  dynApplySub();
+  dynWirePager('dyn-sess-pager', 'dynsesspage', p => { dynView.sessPage = p; dynRenderSessList(); }, s => { dynView.sessSize = s; dynView.sessPage = 1; dynRenderSessList(); });
+  dynWirePager('dyn-verd-pager', 'dynverdpage', p => { dynView.verdPage = p; dynRenderVerdicts(); }, s => { dynView.verdSize = s; dynView.verdPage = 1; dynRenderVerdicts(); });
   dynAgentLoad(id);   // its own fetches; the rest of the tab does not wait for them
   if (launch) {
     const o = pre?.options || {};
-    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-logcat', o.capture_logcat], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-reinstall', o.reinstall]]) {
+    for (const [k, on] of [['dyn-traffic', o.capture_traffic], ['dyn-logcat', o.capture_logcat], ['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-raw-secrets', o.capture_raw_secrets], ['dyn-reinstall', o.reinstall]]) {
       const box = document.getElementById(k);
       if (box && on) box.checked = true;
     }
     dynPlanUpdate(id);
     // dynPlanUpdate enables the traffic sub-switches; tick them again now that they can be.
-    for (const [k, on] of [['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel']]) {
+    for (const [k, on] of [['dyn-sysca', o.system_ca], ['dyn-tunnel', o.traffic_mode === 'tunnel'], ['dyn-raw-secrets', o.capture_raw_secrets]]) {
       const box = document.getElementById(k);
       if (box && on && !box.disabled) box.checked = true;
     }
@@ -5269,7 +5603,7 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
           <div class="dynl-sws">
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-traffic" aria-controls="dyn-traffic-more" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>HTTP(S) traffic (mitmproxy)</label>
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-logcat" onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>Device logs (logcat)</label>
-            ${[['Filesystem diff'], ['Screenshots every 5 s'], ['Capture raw secret values', 'off = hashed']].map(([t, chip]) => `
+            ${[['Filesystem diff'], ['Screenshots every 5 s']].map(([t, chip]) => `
             <label class="dynl-sw is-off"><span class="switch"><input type="checkbox" disabled><span class="switch-track"></span></span>${esc(t)}${chip ? ` <span class="chip">${esc(chip)}</span>` : ''} <span class="chip off">Planned</span></label>`).join('')}
           </div>
           <div class="dynl-subsw" id="dyn-traffic-more" hidden>
@@ -5278,6 +5612,8 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
               <span>All of the app's traffic <span class="dynl-sub" id="dyn-tunnel-why"></span></span></label>
             <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-sysca" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
               <span>Proxy CA as a system CA <span class="dynl-sub">Rootable emulator only; removed when the session ends. Without it you install the CA by hand, and many apps will not trust it.</span></span></label>
+            <label class="dynl-sw"><span class="switch"><input type="checkbox" id="dyn-raw-secrets" disabled onchange="dynPlanUpdate('${id}')"><span class="switch-track"></span></span>
+              <span>Capture raw secret values <span class="chip">off = hashed</span> <span class="dynl-sub">Keep masked in the UI by default, while allowing you to unhide headers like Authorization and Cookie with a button. AI agents still only see redacted events.</span></span></label>
           </div>
         </fieldset>
       </div>
@@ -5286,15 +5622,86 @@ function dynHtml(id, devices, probes, sessions, detail, pre = null, agents = [],
       </div>`;
   // Without sessions the launcher is the tab's home, so the scan's Verdicts card (overrides) stays reachable below it.
   if (launch) return `<div class="dyn-stack" id="dyn-stack">${launcher}${sessions.length ? '' : dynVerdictsCard(id, hist) + dynAgentCard(id)}</div>`;
-  // The results view (mockup screen 4). A session that never observed the app has no console: its card says why.
+  // The results view (mockup screen 4) split into sub-menu sections: Sessions, Intercept & Logs, Verdicts, AI Assistant.
   const cur = sessions.find(s => s.session_id === dynView.sid);
+  const evCount = cur ? (dynView.events.length && dynView.sid === cur.session_id ? dynView.events.length : (cur.event_count || cur.recorded_count || 0)) : 0;
+  const subTabs = [
+    ['sessions', 'Sessions', sessions.length],
+    ['console', 'Intercept &amp; Logs', evCount, 'dyns-n-console'],
+    ['verdicts', 'Verdicts', (hist?.rules || []).length],
+    ['agent', 'AI Assistant', null],
+  ];
+  const consoleBlock = cur && !dynNeverRan(cur) ? dynConsoleShell(id)
+    : `<div class="card" id="dyn-console-empty"><div class="empty-state"><strong>Nothing recorded for this session</strong>
+        This session ended before recording any timeline events, HTTP traffic, or logs.
+        <div style="margin-top:.75rem"><button type="button" class="btn btn-outline btn-sm" onclick="dynSetSub('sessions')">Back to Sessions</button></div>
+      </div></div>`;
   return `
     <div class="dyn-stack" id="dyn-stack">
+      ${dynSubNavHtml(subTabs, dynView.sub || 'sessions')}
       ${dynResultsHtml(id, sessions)}
-      ${cur && !dynNeverRan(cur) ? dynConsoleShell(id) : ''}
+      ${consoleBlock}
       ${dynVerdictsCard(id, hist)}
       ${dynAgentCard(id)}
     </div>`;
+}
+
+function dynSubNavHtml(items, active) {
+  const act = items.some(([k]) => k === active) ? active : items[0][0];
+  return `<div class="dyns-sub" id="dyns-sub">
+    <div class="seg" id="dyns-tabs" role="tablist" aria-label="Dynamic sections" onkeydown="dynsTabKey(event)">
+      ${items.map(([k, label, count, cntId]) => `<button type="button" role="tab" id="dyns-tab-${k}" data-dynsub="${k}" aria-selected="${k === act}" tabindex="${k === act ? 0 : -1}" class="${k === act ? 'active' : ''}" onclick="dynSetSub('${k}')">${label}${count != null ? `<span class="n"${cntId ? ` id="${cntId}"` : ''}>${count}</span>` : ''}</button>`).join('')}
+    </div>
+  </div>`;
+}
+
+function dynApplySub() {
+  const stack = document.getElementById('dyn-stack');
+  if (!stack) return;
+  const tabs = [...document.querySelectorAll('#dyns-tabs [data-dynsub]')];
+  const valid = tabs.map(t => t.dataset.dynsub);
+  if (!valid.length) return;
+  let active = dynView.sub || valid[0];
+  if (!valid.includes(active)) active = valid[0];
+  dynView.sub = active;
+  for (const t of tabs) {
+    const on = t.dataset.dynsub === active;
+    t.classList.toggle('active', on);
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+  }
+  const hasResults = !!document.getElementById('dyn-results');
+  const panels = [
+    ['dyn-launch', !hasResults && active === 'sessions'],
+    ['dyn-results', hasResults && active === 'sessions'],
+    ['dyn-console', active === 'console'],
+    ['dyn-console-empty', active === 'console'],
+    ['dyn-verdicts', active === 'verdicts'],
+    ['dyn-agent-card', active === 'agent'],
+  ];
+  for (const [elId, show] of panels) {
+    const el = document.getElementById(elId);
+    if (el) el.hidden = !show;
+  }
+}
+
+function dynSetSub(sub) {
+  dynView.sub = sub;
+  dynApplySub();
+  if (sub === 'console') {
+    if (dynView.view === 'traffic' && dynView.scanId) dynFlowsStart(dynView.scanId);
+    if (dynView.view === 'logs') dynRenderLogs();
+  }
+}
+
+function dynsTabKey(ev) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) return;
+  const tabs = [...ev.currentTarget.querySelectorAll('[role="tab"]')];
+  const i = tabs.indexOf(document.activeElement);
+  const n = ev.key === 'Home' ? 0 : ev.key === 'End' ? tabs.length - 1 : (i + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  ev.preventDefault();
+  tabs[n].focus();
+  tabs[n].click();
 }
 
 /* ── AI Assistant on this scan's dynamic analysis (D4a) ──────────────────────────────────────
@@ -5511,14 +5918,75 @@ function dynResCard(s) {
       <strong>#${n} · ${esc(s.device_label || 'device')}</strong>${dynBadge(s.state)}
       <span class="l">${esc(meta)}</span><span class="l">${esc(dynCountsLine(s))}</span></button>`;
 }
+function dynWirePager(boxId, attr, onPage, onSize) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  box.onclick = ev => {
+    const b = ev.target.closest(`[data-${attr}]`);
+    if (b && !b.disabled) onPage(Number(b.getAttribute(`data-${attr}`)));
+  };
+  const sel = box.querySelector('select.pager-size');
+  if (sel) sel.onchange = () => onSize(Number(sel.value));
+}
+
+function dynSessFiltered(sessions) {
+  const q = (dynView.sessQ || '').trim().toLowerCase();
+  if (!q) return sessions;
+  return sessions.filter(s => {
+    const n = dynSessNo(s.session_id);
+    const hay = `${n ? '#' + n : ''} ${s.session_id || ''} ${s.device_label || ''} ${s.package || ''} ${s.state || ''} ${s.mode || ''} ${s.consent?.scope_note || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function dynSessSlice(sessions) {
+  const filtered = dynSessFiltered(sessions);
+  const size = dynView.sessSize || 6;
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  if (dynView.sid && !dynView._sessManualPage) {
+    const idx = filtered.findIndex(s => s.session_id === dynView.sid);
+    if (idx >= 0) dynView.sessPage = Math.floor(idx / size) + 1;
+  }
+  dynView._sessManualPage = false;
+  const page = Math.min(Math.max(1, dynView.sessPage || 1), pages);
+  dynView.sessPage = page;
+  return {page, pages, size, total: filtered.length, shown: filtered.slice((page - 1) * size, page * size)};
+}
+
+function dynSetSessQuery(q) {
+  dynView.sessQ = q || '';
+  dynView.sessPage = 1;
+  dynRenderSessList();
+}
+
+function dynRenderSessList() {
+  const box = document.getElementById('dyn-res-list');
+  const pager = document.getElementById('dyn-sess-pager');
+  const sessions = dynView.sessions || [];
+  if (!box) return;
+  dynView._sessManualPage = true;
+  const {page, pages, size, total, shown} = dynSessSlice(sessions);
+  box.innerHTML = shown.length ? shown.map(dynResCard).join('') : `<div class="muted" style="padding:.75rem">No sessions match.</div>`;
+  if (pager) {
+    pager.innerHTML = total > size || size > 6 ? pagerHtml(page, pages, total, size, 'dynsesspage', [6, 12, 24]) : '';
+    dynWirePager('dyn-sess-pager', 'dynsesspage', p => { dynView.sessPage = p; dynRenderSessList(); }, s => { dynView.sessSize = s; dynView.sessPage = 1; dynRenderSessList(); });
+  }
+}
+
 function dynResultsHtml(id, sessions) {
+  const {page, pages, size, total, shown} = dynSessSlice(sessions);
+  const pagerMarkup = total > size || size > 6 ? pagerHtml(page, pages, total, size, 'dynsesspage', [6, 12, 24]) : '';
   return `
     <section class="dyn-results" id="dyn-results" aria-labelledby="dyn-res-h">
       <div class="dynr-head"><h2 id="dyn-res-h">Dynamic</h2>
         <button type="button" class="btn btn-ghost" disabled title="Side-by-side comparison of two sessions is planned (D6)">Compare sessions<span class="dyn-planned">Planned</span></button>
         <button type="button" class="btn btn-primary" onclick="dynNewSession()">${ico('play')} New session</button></div>
       <div class="dynr">
-        <div class="dynr-list" id="dyn-res-list" role="navigation" aria-label="Sessions of this scan">${sessions.map(dynResCard).join('')}</div>
+        <div class="dynr-side">
+          <div class="dynr-side-q"><input class="ctl" type="search" id="dyn-sess-q" aria-label="Search sessions" placeholder="Search sessions (#, app, device, state)…" value="${escAttr(dynView.sessQ || '')}" oninput="dynSetSessQuery(this.value)"></div>
+          <div class="dynr-list" id="dyn-res-list" role="navigation" aria-label="Sessions of this scan">${shown.length ? shown.map(dynResCard).join('') : '<div class="muted" style="padding:.75rem">No sessions match.</div>'}</div>
+          <div class="pager" id="dyn-sess-pager">${pagerMarkup}</div>
+        </div>
         <div class="card dynr-detail" id="dyn-res-detail"><div class="loading"><div class="spinner"></div></div></div>
       </div>
     </section>`;
@@ -5604,6 +6072,67 @@ function dynResRows() {
   for (const r of dynLaunch.titles.keys()) if (!have.has(r)) rows.push({rule: r, verdict: 'NOT_TESTED', v: null});
   return rows.sort((a, b) => DYN_RES_ORDER.indexOf(a.verdict) - DYN_RES_ORDER.indexOf(b.verdict) || a.rule.localeCompare(b.rule));
 }
+function dynResFiltered(rows) {
+  const f = dynView.resF || 'all';
+  const q = (dynView.resQ || '').trim().toLowerCase();
+  const eff = new Map((dynView.hist?.rules || []).map(r => [r.rule_id, r]));
+  return rows.filter(r => {
+    if (f !== 'all' && r.verdict !== f) return false;
+    if (!q) return true;
+    const e = eff.get(r.rule);
+    const ev = r.v?.evidence?.length || 0;
+    const hay = [
+      r.rule,
+      dynLaunch.titles.get(r.rule) || '',
+      dynLaunch.sev?.get(r.rule) || 'none',
+      dynVerdictName(r.verdict),
+      r.verdict,
+      e?.effective ? dynVerdictName(e.effective) : '',
+      ev ? `${ev} event${ev === 1 ? '' : 's'} evidence` : '0',
+    ].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function dynRenderResultsRows() {
+  const tbody = document.getElementById('dyn-res-tbody');
+  const pager = document.getElementById('dyn-res-pager');
+  const countEl = document.getElementById('dyn-res-count');
+  if (!tbody) return;
+  const rows = dynResRows();
+  const shownAll = dynResFiltered(rows);
+  const rSize = dynView.resSize || 15;
+  const rPages = Math.max(1, Math.ceil(shownAll.length / rSize));
+  const rPage = Math.min(Math.max(1, dynView.resPage || 1), rPages);
+  dynView.resPage = rPage;
+  const shown = shownAll.slice((rPage - 1) * rSize, rPage * rSize);
+  const eff = new Map((dynView.hist?.rules || []).map(r => [r.rule_id, r]));
+  const body = shown.map(r => {
+    const e = eff.get(r.rule), ev = r.v?.evidence?.length || 0;
+    // The scan's verdict for the rule can come from another session or a reviewer (VERDICT_OVERRIDES.md); say so.
+    const other = r.verdict !== 'NOT_TESTED' && e?.effective && (e.override || e.effective !== r.verdict);
+    const by = e?.override ? "a reviewer's override" : e?.session_id ? `session #${dynSessNo(e.session_id) ?? e.session_id.slice(0, 8)}` : '';
+    return `<tr><td class="mono">${esc(r.rule)}</td>
+      <td class="t">${esc(dynLaunch.titles.get(r.rule) || 'No static finding in this scan')}</td>
+      <td>${dynLaunch.sev?.get(r.rule) ? sevBadgeLevel(dynLaunch.sev.get(r.rule)) : '<span class="muted">none</span>'}</td>
+      <td>${dynVerdictChip(r.verdict)}${other ? `<span class="sub">Scan verdict: ${esc(dynVerdictName(e.effective))}${by ? ', from ' + esc(by) : ''}</span>` : ''}</td>
+      <td>${ev ? `<button type="button" class="btn-link" onclick="dynShowEvidence('${escAttr(r.rule)}')">${ev} event${ev === 1 ? '' : 's'}</button>` : '<span class="muted">0</span>'}</td>
+      <td>${dynLaunch.titles.has(r.rule) ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynReviewRule('${escAttr(r.rule)}')" aria-label="Review ${escAttr(r.rule)} in Vulnerabilities">Review</button>` : ''}</td></tr>`;
+  }).join('');
+  tbody.innerHTML = body || `<tr><td colspan="6" class="muted">${(dynView.resQ || '').trim() ? 'No rules match this search.' : 'No rule has this verdict.'}</td></tr>`;
+  if (countEl) countEl.textContent = `Showing ${shown.length} of ${shownAll.length}`;
+  if (pager) {
+    pager.innerHTML = shownAll.length ? pagerHtml(rPage, rPages, shownAll.length, rSize, 'dynrespage', [15, 25, 50]) : '';
+    dynWirePager('dyn-res-pager', 'dynrespage', p => { dynView.resPage = p; dynRenderResultsRows(); }, s => { dynView.resSize = s; dynView.resPage = 1; dynRenderResultsRows(); });
+  }
+}
+
+function dynResSearch(q) {
+  dynView.resQ = q || '';
+  dynView.resPage = 1;
+  dynRenderResultsRows();
+}
+
 function dynRenderResults() {
   const box = document.getElementById('dyn-res-detail'), s = dynView.session;
   if (!box || !s) return;
@@ -5611,8 +6140,12 @@ function dynRenderResults() {
   const state = dynView.state || s.state, live = DYN_ACTIVE.includes(state);
   const meta = [s.device_label, dynCap(s.mode), `${(s.probes || []).length} probes`, dynDur({...s, state}),
     c.accepted ? `authorized by ${c.actor || 'unknown'}${c.scope_note ? ' (' + c.scope_note + ')' : ''}` : ''].filter(Boolean).join(' · ');
+  const hasConsole = !!document.getElementById('dyn-console');
   const head = `<div class="dynr-dh"><h3 tabindex="-1">Session #${n ?? ''}</h3><span class="muted">${esc(meta)}</span>
-    <button type="button" class="btn btn-ghost btn-sm" onclick="dynExportEvidence(this)" ${live ? 'disabled title="Available once the session has ended"' : 'title="Download this session\'s record, verdicts, events and traffic as one JSON file"'}>${ico('download')} Export evidence</button></div>`;
+    <span class="dynr-dh-acts">
+      ${hasConsole ? `<button type="button" class="btn btn-outline btn-sm" onclick="dynSetSub('console')">${ico('terminal')} Timeline, Traffic &amp; Logs</button>` : ''}
+      <button type="button" class="btn btn-ghost btn-sm" onclick="dynExportEvidence(this)" ${live ? 'disabled title="Available once the session has ended"' : 'title="Download this session\'s record, verdicts, events and traffic as one JSON file"'}>${ico('download')} Export evidence</button>
+    </span></div>`;
   const err = state === 'error' && s.error ? `<div class="alert alert-warn" style="margin-top:.75rem">${ico('alert')} This session ended in error: ${esc(s.error)} A session that ended in error never hides a verdict another session decided.</div>` : '';
   if (live) {
     box.innerHTML = head + '<p class="muted" style="margin:.75rem 0 0">This session is live. Its results appear here once it has ended and is finalized; the console below shows what it records.</p>';
@@ -5642,33 +6175,23 @@ function dynRenderResults() {
     <div class="dynr-tile"><b>${count(k)}</b>${dynVerdictChip(k)}<span class="s">${esc(k === 'CONFIRMED' && sevLine ? sevLine : DYN_RES_TILE[k])}</span></div>`).join('');
   const chips = [['all', `All ${rows.length}`], ...kinds.map(k => [k, dynCap(dynVerdictName(k))])]
     .map(([k, l]) => `<button type="button" class="dyn-srcchip" data-k="${k}" aria-pressed="${f === k}" onclick="dynResFilter('${k}')">${esc(l)}</button>`).join('');
-  const shown = rows.filter(r => f === 'all' || r.verdict === f);
-  const eff = new Map((dynView.hist?.rules || []).map(r => [r.rule_id, r]));
-  const body = shown.map(r => {
-    const e = eff.get(r.rule), ev = r.v?.evidence?.length || 0;
-    // The scan's verdict for the rule can come from another session or a reviewer (VERDICT_OVERRIDES.md); say so.
-    const other = r.verdict !== 'NOT_TESTED' && e?.effective && (e.override || e.effective !== r.verdict);
-    const by = e?.override ? "a reviewer's override" : e?.session_id ? `session #${dynSessNo(e.session_id) ?? e.session_id.slice(0, 8)}` : '';
-    return `<tr><td class="mono">${esc(r.rule)}</td>
-      <td class="t">${esc(dynLaunch.titles.get(r.rule) || 'No static finding in this scan')}</td>
-      <td>${dynLaunch.sev?.get(r.rule) ? sevBadgeLevel(dynLaunch.sev.get(r.rule)) : '<span class="muted">none</span>'}</td>
-      <td>${dynVerdictChip(r.verdict)}${other ? `<span class="sub">Scan verdict: ${esc(dynVerdictName(e.effective))}${by ? ', from ' + esc(by) : ''}</span>` : ''}</td>
-      <td>${ev ? `<button type="button" class="btn-link" onclick="dynShowEvidence('${escAttr(r.rule)}')">${ev} event${ev === 1 ? '' : 's'}</button>` : '<span class="muted">0</span>'}</td>
-      <td>${dynLaunch.titles.has(r.rule) ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynReviewRule('${escAttr(r.rule)}')" aria-label="Review ${escAttr(r.rule)} in Vulnerabilities">Review</button>` : ''}</td></tr>`;
-  }).join('');
   box.innerHTML = head + err + `<div class="dynr-tiles">${tiles}</div>
-    <div class="dynr-bar" role="group" aria-label="Show rules">${chips}<span class="muted" aria-live="polite">Showing ${shown.length} of ${rows.length}</span></div>
+    <div class="dynr-bar" role="group" aria-label="Show rules">${chips}<input class="ctl" type="search" id="dyn-res-q" aria-label="Search rule, finding, static severity, or verdict" placeholder="Search rule, finding, static, verdict…" value="${escAttr(dynView.resQ || '')}" oninput="dynResSearch(this.value)"><span class="muted" id="dyn-res-count" aria-live="polite"></span></div>
     <div class="dyn-table-wrap"><table class="dyn-table dynr-table"><thead><tr><th>Rule</th><th>Finding</th><th>Static</th><th>Dynamic verdict</th><th>Evidence</th><th>Action</th></tr></thead>
-      <tbody>${body || '<tr><td colspan="6" class="muted">No rule has this verdict.</td></tr>'}</tbody></table></div>`;
+      <tbody id="dyn-res-tbody"></tbody></table></div>
+    <div class="pager" id="dyn-res-pager"></div>`;
+  dynRenderResultsRows();
 }
 function dynResFilter(k) {
   dynView.resF = k;
+  dynView.resPage = 1;
   dynRenderResults();
   document.querySelector(`#dyn-res-detail .dynr-bar [data-k="${k}"]`)?.focus();
 }
 function dynReviewRule(rule) { vulnPendingQ = rule; vulnPendingFrom = 'Dynamic'; goTab(dynView.scanId, 'vulnerabilities'); }
-// "n events": the rule's first evidence event, selected in the console below.
+// "n events": the rule's first evidence event, selected in the Intercept & Logs sub-tab.
 function dynShowEvidence(rule) {
+  dynSetSub('console');
   const seqs = dynView.verdicts?.get(rule)?.evidence || [];
   const e = dynView.events.find(x => seqs.includes(x.seq));
   if (dynView.view !== 'events') dynSetView(dynView.scanId, 'events');
@@ -5736,6 +6259,7 @@ function dynConsoleShell(id) {
           <button type="button" class="btn btn-ghost" disabled title="An AI agent that drives the app during a session is planned">${ico('sparkles')} AI agent<span class="dyn-planned">Planned</span></button>
           <button type="button" class="btn btn-ghost" id="dyn-pause" onclick="dynControl('${id}','pause')">Pause capture</button>
           <button type="button" class="btn btn-ghost" id="dyn-resume" onclick="dynControl('${id}','resume')">Resume capture</button>
+          <button type="button" class="btn btn-outline" id="dyn-reattach" onclick="dynControl('${id}','reattach')" title="Reattach Frida probes if the app was closed or restarted on the device">Reattach probes</button>
           <button type="button" class="btn btn-danger-solid" id="dyn-stop" onclick="dynStopDetach('${id}')" aria-keyshortcuts="Alt+Shift+X"
             title="Stop the session and detach. Alt+Shift+X stops at once, without asking.">${ico('stop')} Stop &amp; detach<kbd class="dyn-kbd">Alt+Shift+X</kbd></button>
         </div>
@@ -5743,7 +6267,7 @@ function dynConsoleShell(id) {
       <div id="dyn-attach" class="alert dyn-attach" role="status" aria-live="polite" hidden></div>
       <div id="dyn-ended" class="dync-ended" role="status" hidden></div>
       <div id="dyn-error"></div>
-      <div class="dynlc">
+      <div class="dynlc${dynView.panelsHidden ? ' is-wide' : ''}" id="dyn-workbench">
         <aside class="card dynlc-side" aria-labelledby="dyn-probes-h">
           <div class="dynlc-h"><h4 id="dyn-probes-h">${ico('plug')} Probes</h4><span class="muted" id="dyn-probes-n"></span></div>
           <div class="dynlc-body" id="dyn-side-probes"></div></aside>
@@ -5754,36 +6278,84 @@ function dynConsoleShell(id) {
               <button type="button" role="tab" class="dyn-tab" id="dyn-view-traffic" aria-controls="dyn-pane-traffic" aria-selected="${dynView.view === 'traffic'}" tabindex="${dynView.view === 'traffic' ? 0 : -1}" onclick="dynSetView('${id}','traffic')">Traffic <span class="tab-n" id="dyn-n-traffic">0</span></button>
               <button type="button" role="tab" class="dyn-tab" id="dyn-view-logs" aria-controls="dyn-pane-logs" aria-selected="${dynView.view === 'logs'}" tabindex="${dynView.view === 'logs' ? 0 : -1}" onclick="dynSetView('${id}','logs')">Logs <span class="tab-n" id="dyn-n-logs">0</span></button>
             </div>
-            <label class="dyn-evopt dyn-evopt-r"><span class="switch"><input type="checkbox" id="dyn-follow" ${dynView.follow ? 'checked' : ''} onchange="dynSetFollow(this.checked)"><span class="switch-track"></span></span> Follow live</label>
+            <div class="dyn-evopt-r">
+              <label class="dyn-evopt"><span class="switch"><input type="checkbox" id="dyn-follow" ${dynView.follow ? 'checked' : ''} onchange="dynSetFollow(this.checked)"><span class="switch-track"></span></span> Follow live</label>
+              <button type="button" class="btn btn-ghost btn-sm" id="dyn-panels-btn" onclick="dynTogglePanels()" title="Expand the Timeline, Traffic, and Logs workbench across the full width">${dynView.panelsHidden ? 'Show panels' : 'Wide view'}</button>
+            </div>
           </div>
           <div id="dyn-pane-events" role="tabpanel" aria-labelledby="dyn-view-events" ${dynView.view === 'events' ? '' : 'hidden'}>
-            <div class="dyn-evbar">
-              <div class="dyn-srcs" id="dyn-srcs" role="group" aria-label="Show events from"></div>
-              <label class="dyn-evopt" title="Only events from probes that verify a rule with an open finding in this scan"><input type="checkbox" id="dyn-only" ${dynView.only ? 'checked' : ''} onchange="dynSetOnly(this.checked)"> Only matches a static finding</label>
+            <div class="dyn-toolbar">
+              <div class="dyn-evbar">
+                <div class="dyn-srcs" id="dyn-srcs" role="group" aria-label="Show events from"></div>
+                <label class="dyn-evopt" title="Only events from probes that verify a rule with an open finding in this scan"><input type="checkbox" id="dyn-only" ${dynView.only ? 'checked' : ''} onchange="dynSetOnly(this.checked)"> Matches static</label>
+              </div>
+              <div class="dyn-filter"><input class="ctl" type="search" id="dyn-filter" aria-label="Filter events by kind" placeholder="Filter by kind, e.g. crypto. or detect…" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
+              <div class="dyn-sort">
+                <select id="dyn-ev-sort" class="ctl" aria-label="Order timeline by" onchange="dynSetEvSort(this.value)">
+                  <option value="time" ${(dynView.evSort || 'time') === 'time' ? 'selected' : ''}>Order: Time</option>
+                  <option value="kind" ${dynView.evSort === 'kind' ? 'selected' : ''}>Order: Kind</option>
+                  <option value="src" ${dynView.evSort === 'src' ? 'selected' : ''}>Order: Source</option>
+                </select>
+                <button type="button" class="btn btn-ghost btn-sm dyn-sort-dir" id="dyn-ev-dir" onclick="dynFlipEvDir()" title="Reverse timeline order" aria-label="Reverse timeline order">${dynSortDirLabel(dynView.evSort || 'time', dynView.evDir || 'asc')}</button>
+              </div>
               <span class="dyn-evcount" id="dyn-evcount"></span>
             </div>
-            <div class="dyn-filter"><input class="ctl" type="search" id="dyn-filter" aria-label="Filter events by kind" placeholder="Filter by kind, e.g. crypto. or detect" value="${escAttr(dynView.filter)}" oninput="dynSetFilter(this.value)"></div>
-            <div id="dyn-events" class="dyn-events" aria-label="Events"></div>
-            <p class="dyn-cap" id="dyn-ev-cap" hidden></p>
-            <div id="dyn-ev-detail" class="dyn-evd" role="region" aria-label="Event detail"></div>
+            <div class="dyn-pane-split">
+              <div class="dyn-pane-list">
+                <div id="dyn-events" class="dyn-events" aria-label="Events"></div>
+                <p class="dyn-cap" id="dyn-ev-cap" hidden></p>
+              </div>
+              <div class="dyn-pane-det">
+                <div id="dyn-ev-detail" class="dyn-evd" role="region" aria-label="Event detail"></div>
+              </div>
+            </div>
           </div>
           <div id="dyn-pane-traffic" role="tabpanel" aria-labelledby="dyn-view-traffic" ${dynView.view === 'traffic' ? '' : 'hidden'}>
-            <div class="dyn-filter"><input class="ctl" type="search" id="dyn-flow-q" aria-label="Filter traffic by host, path or method" placeholder="Filter by host, path or method" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
-            <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
-            <div id="dyn-flow-detail"></div>
+            <div class="dyn-toolbar">
+              <div class="dyn-srcs" id="dyn-flow-chips" role="group" aria-label="Filter traffic">
+                ${[['all', 'All'], ['app', 'App only'], ['clear', 'Cleartext'], ['secret', 'Secrets']].map(([k, l]) =>
+                  `<button type="button" class="dyn-srcchip" data-ff="${k}" aria-pressed="${(dynView.flowFilter || 'all') === k}" onclick="dynSetFlowFilter('${k}')">${l}</button>`).join('')}
+              </div>
+              <div class="dyn-filter"><input class="ctl" type="search" id="dyn-flow-q" aria-label="Filter traffic by host, path or method" placeholder="Filter by host, path, method or status…" value="${escAttr(dynView.flowQ)}" oninput="dynFlowFilter(this.value)"></div>
+              <div class="dyn-sort">
+                <select id="dyn-flow-sort" class="ctl" aria-label="Order traffic by" onchange="dynSetFlowSort(this.value)">
+                  <option value="time" ${(dynView.flowSort || 'time') === 'time' ? 'selected' : ''}>Order: Time</option>
+                  <option value="status" ${dynView.flowSort === 'status' ? 'selected' : ''}>Order: Status</option>
+                  <option value="size" ${dynView.flowSort === 'size' ? 'selected' : ''}>Order: Size</option>
+                  <option value="method" ${dynView.flowSort === 'method' ? 'selected' : ''}>Order: Method</option>
+                  <option value="host" ${dynView.flowSort === 'host' ? 'selected' : ''}>Order: Host</option>
+                </select>
+                <button type="button" class="btn btn-ghost btn-sm dyn-sort-dir" id="dyn-flow-dir" onclick="dynFlipFlowDir()" title="Reverse traffic order" aria-label="Reverse traffic order">${dynSortDirLabel(dynView.flowSort || 'time', dynView.flowDir || 'asc')}</button>
+              </div>
+              <span class="dyn-evcount" id="dyn-flow-count"></span>
+            </div>
+            <div class="dyn-pane-split is-traffic">
+              <div class="dyn-pane-list">
+                <div id="dyn-flows" class="dyn-flows" aria-live="polite"></div>
+              </div>
+              <div class="dyn-pane-det">
+                <div id="dyn-flow-detail"><div class="dyn-evd"><div class="dyn-evd-empty-box">${ico('globe')}<span>Select a request to inspect its URL, headers, and attach evidence.</span></div></div></div>
+              </div>
+            </div>
             <div id="dyn-net" style="padding:0 1rem"></div>
           </div>
           <div id="dyn-pane-logs" role="tabpanel" aria-labelledby="dyn-view-logs" ${dynView.view === 'logs' ? '' : 'hidden'}>
-            <div class="dyn-evbar">
+            <div class="dyn-toolbar">
               <div class="dyn-srcs" id="dyn-log-lvls" role="group" aria-label="Filter logs by level">
                 ${[['all', 'All'], ['E', 'Error'], ['W', 'Warn'], ['I', 'Info'], ['D', 'Debug'], ['V', 'Verbose']].map(([k, l]) =>
                   `<button type="button" class="dyn-srcchip" data-lvl="${k}" aria-pressed="${(dynView.logLvl || 'all') === k}" onclick="dynSetLogLvl('${k}')">${l}</button>`).join('')}
               </div>
+              <div class="dyn-filter"><input class="ctl" type="search" id="dyn-log-q" aria-label="Filter logs by tag or message" placeholder="Filter by tag, message or pid…" value="${escAttr(dynView.logQ || '')}" oninput="dynLogFilter(this.value)"></div>
               <span class="dyn-evcount" id="dyn-log-count">0 lines</span>
             </div>
-            <div class="dyn-filter"><input class="ctl" type="search" id="dyn-log-q" aria-label="Filter logs by tag or message" placeholder="Filter by tag, message or pid" value="${escAttr(dynView.logQ || '')}" oninput="dynLogFilter(this.value)"></div>
-            <div id="dyn-logs" class="dyn-logs" aria-label="Device logs"></div>
-            <div id="dyn-log-detail" class="dyn-evd" role="region" aria-label="Log detail"></div>
+            <div class="dyn-pane-split">
+              <div class="dyn-pane-list">
+                <div id="dyn-logs" class="dyn-logs" aria-label="Device logs"></div>
+              </div>
+              <div class="dyn-pane-det">
+                <div id="dyn-log-detail" class="dyn-evd" role="region" aria-label="Log detail"></div>
+              </div>
+            </div>
           </div>
         </section>
         <aside class="card dynlc-side dynlc-rules" aria-labelledby="dyn-rules-h">
@@ -5805,6 +6377,7 @@ function dynTabKey(ev) {
 function dynFocusOff() {
   dynView.focusOff = true;
   document.getElementById('dyn-stack')?.classList.remove('is-focus');
+  dynApplySub();
 }
 
 // The focus bar says what the focus is on: a live session, or one that has just ended.
@@ -6042,6 +6615,7 @@ function dynChosen() {
           logcat: !!document.getElementById('dyn-logcat')?.checked,
           sysca: !!document.getElementById('dyn-sysca')?.checked,
           tunnel: !!document.getElementById('dyn-tunnel')?.checked,
+          rawSecrets: !!document.getElementById('dyn-raw-secrets')?.checked,
           reinstall: !!document.getElementById('dyn-reinstall')?.checked,
           agent: dev ? (dynLaunch.devices?.get(dev.value) || {}) : {},
           mode: document.querySelector('input[name="dyn-mode"]:checked')?.value === 'guided' ? 'guided' : 'manual'};
@@ -6087,6 +6661,11 @@ function dynPlanUpdate(id) {
       ? 'Malimite Agent packet tunnel: also apps that ignore the proxy setting, such as Flutter apps.'
       : devNow.agent_version ? 'Needs Malimite Agent 0.2.0 or later on this device.' : 'Needs Malimite Agent on this device.';
   }
+  const rawEl = document.getElementById('dyn-raw-secrets');
+  if (rawEl) {
+    rawEl.disabled = !document.getElementById('dyn-traffic')?.checked;
+    if (rawEl.disabled) rawEl.checked = false;
+  }
   const scope = document.getElementById('dyn-traffic-scope');
   if (scope) scope.textContent = dynIsBridge(devNow)
     ? 'Through the server\'s proxy. Malimite Agent redirects only this app\'s connections with root; other apps and any VPN on the phone are left alone. Secrets are masked before they are stored. Nothing is modified in transit, and pinned connections are reported, not bypassed.'
@@ -6115,7 +6694,7 @@ function dynPlanUpdate(id) {
       <dt>Probes</dt><dd>${c.probes.length}</dd>
       <dt>Max intrusiveness</dt><dd>${c.probes.length ? dynIntrBadge(maxIntr) : '—'}</dd>
       <dt>Traffic</dt><dd>${c.traffic ? [dynIsBridge(c.agent) ? 'This app, redirected by Malimite Agent (root)' : c.tunnel ? 'All of the app\'s traffic (tunnel)' : c.agent.agent_version ? 'This app, via Malimite Agent' : 'Whole device',
-        c.sysca ? 'system CA' : 'user CA'].join(', ') : 'Not captured'}</dd>
+        c.sysca ? 'system CA' : 'user CA', ...(c.rawSecrets ? ['unhideable secrets (hidden by default)'] : [])].join(', ') : 'Not captured'}</dd>
       <dt>Logs</dt><dd>${c.logcat ? (dynIsBridge(c.agent) ? 'Unavailable over Agent bridge (needs adb)' : 'Logcat recorded') : 'Not recorded'}</dd>
       <dt>Mode</dt><dd>${c.mode === 'guided' ? 'Guided, with a checklist' : 'Manual'}</dd>
       ${c.reinstall ? '<dt>Install</dt><dd>Uninstall first (deletes the app\'s data)</dd>' : ''}
@@ -6213,6 +6792,7 @@ async function dynStart(id, scopeNote = '', chosen = null) {
     mode: c.mode,
     probes: c.probes.map(p => ({id: p.id})),
     options: {capture_traffic: c.traffic, capture_logcat: !!c.logcat, system_ca: c.sysca, reinstall: !!c.reinstall,
+      ...(c.traffic && c.rawSecrets ? {capture_raw_secrets: true} : {}),
       ...(c.traffic && c.agent.agent_version ? {traffic_mode: c.tunnel ? 'tunnel' : 'proxy'} : {})},
     consent: {accepted: true, statement_version: '2026-11', scope_note: scopeNote || ''},
     ...(c.probes.some(p => p.intrusiveness === 'bypass') ? {confirm_bypass: true} : {}),
@@ -6235,13 +6815,15 @@ async function dynStart(id, scopeNote = '', chosen = null) {
 
 function dynOpen(id, sid) {
   abortDynamicStream();
-  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', endedAt: 0,
+  Object.assign(dynView, {sid, events: [], seen: new Set(), sel: null, evr: null, follow: true, lastSeq: -1, state: null, error: null, view: 'events', flows: [], flowSeq: -1, flowSel: null, logQ: '', logLvl: 'all', logSel: null, prov: null, match: null, matchSig: '', resF: 'all', resPage: 1, endedAt: 0,
     wasLive: false, focusOff: false, scrollToConsole: true});
   goTab(id, 'dynamic');
 }
 
 async function dynControl(id, op) {
   if (!dynView.sid) return;
+  const rb = op === 'reattach' ? document.getElementById('dyn-reattach') : null;
+  if (rb) { rb.disabled = true; rb.textContent = 'Reattaching…'; }
   try {
     const s = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/${op}`, {method: 'POST'});
     // The stream can deliver the end state (done after stop) before this reply, which still says "stopping".
@@ -6249,6 +6831,11 @@ async function dynControl(id, op) {
     if (!['done', 'error', 'aborted'].includes(dynView.state)) dynSetState(s.state, s.error);
   } catch (e) {
     document.getElementById('dyn-error').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  } finally {
+    if (rb && !['done', 'error', 'aborted'].includes(dynView.state)) {
+      rb.disabled = !(dynView.state === 'running' || dynView.state === 'paused');
+      rb.textContent = 'Reattach probes';
+    }
   }
 }
 
@@ -6856,6 +7443,7 @@ function dynSetState(state, error) {
     document.getElementById('dyn-console')?.remove();
     document.querySelector('.dyn-focus-bar')?.remove();
     dynView.focusOff = true;
+    if (dynView.sub === 'console') { dynView.sub = 'sessions'; dynApplySub(); }
   }
   if (active) dynView.wasLive = true;
   if (dynView.session?.mode === 'guided') dynRenderSide();
@@ -6870,16 +7458,18 @@ function dynSetState(state, error) {
   // pushing them far below. "Show the launcher and sessions" leaves it. A past session opened from the table has
   // not run here (wasLive is false), so it opens as before.
   const focus = (active || (!!state && dynView.wasLive)) && !dynView.focusOff;
+  if (focus) { dynView.sub = 'console'; dynApplySub(); }
   document.getElementById('dyn-stack')?.classList.toggle('is-focus', focus);
   dynFocusText();
   dynSyncRow();
   // The launcher was drawn while this session held the device: bring it up to date now that the session is over.
   if (wasActive && !active && state) dynRefreshDevices(dynView.scanId, dynView.sid);
   if (changed && state) dynNavRecRefresh();   // the navigation's REC chip follows at once, not on its next poll
-  for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-stop', active]]) {
+  for (const [sel, on] of [['dyn-pause', state === 'running'], ['dyn-resume', state === 'paused'], ['dyn-reattach', state === 'running' || state === 'paused'], ['dyn-stop', active]]) {
     const b = document.getElementById(sel);
-    if (b) { b.disabled = !on; if (sel !== 'dyn-stop') b.hidden = !on && (sel === 'dyn-resume' || state === 'paused'); }
+    if (b) { b.disabled = !on; if (sel !== 'dyn-stop') b.hidden = !on && (sel === 'dyn-resume' || sel === 'dyn-reattach' || state === 'paused'); }
   }
+  dynAttachBanner();
   if (!active && state && !dynView.verdicts) dynProvSchedule();
 }
 
@@ -6924,52 +7514,365 @@ async function dynFlowsStart(id) {
   }, 2000);
 }
 
+function dynTogglePanels() {
+  dynView.panelsHidden = !dynView.panelsHidden;
+  document.getElementById('dyn-workbench')?.classList.toggle('is-wide', dynView.panelsHidden);
+  const b = document.getElementById('dyn-panels-btn');
+  if (b) b.textContent = dynView.panelsHidden ? 'Show panels' : 'Wide view';
+}
+
+function dynCopyText(btn, targetId) {
+  const el = document.getElementById(targetId);
+  const text = el ? el.textContent : '';
+  if (!text || !navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => {
+    const prev = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(() => { if (btn) btn.textContent = prev; }, 1200);
+  }).catch(() => {});
+}
+
+function dynSetFlowFilter(ff) {
+  dynView.flowFilter = ff || 'all';
+  document.querySelectorAll('#dyn-flow-chips .dyn-srcchip').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.ff === dynView.flowFilter));
+  });
+  dynRenderFlows(dynView.scanId);
+}
+
+function dynSortDirLabel(by, dir) {
+  const desc = dir === 'desc';
+  if (by === 'time') return desc ? '↓ Newest' : '↑ Oldest';
+  if (by === 'size') return desc ? '↓ Largest' : '↑ Smallest';
+  if (by === 'status') return desc ? '↓ 5xx–1xx' : '↑ 1xx–5xx';
+  return desc ? '↓ Z–A' : '↑ A–Z';
+}
+
+function dynCompareFlows(a, b, by, dir) {
+  const m = dir === 'desc' ? -1 : 1;
+  const dt = ((a.ts_ms || 0) - (b.ts_ms || 0)) || ((a.seq || 0) - (b.seq || 0));
+  if (by === 'status') {
+    if (a.status == null && b.status != null) return 1;
+    if (a.status != null && b.status == null) return -1;
+    if (a.status != null && b.status != null && a.status !== b.status) return (a.status - b.status) * m;
+    return dt;
+  }
+  if (by === 'size') {
+    const sa = a.size_resp ?? -1, sb = b.size_resp ?? -1;
+    if (sa !== sb) return (sa - sb) * m;
+    return dt;
+  }
+  if (by === 'method') {
+    const c = String(a.method || '').localeCompare(String(b.method || ''));
+    return c ? c * m : dt;
+  }
+  if (by === 'host') {
+    const c = String((a.host || '') + (a.path || '')).localeCompare(String((b.host || '') + (b.path || '')));
+    return c ? c * m : dt;
+  }
+  return dt * m;
+}
+
+function dynSetFlowSort(by) {
+  dynView.flowSort = by || 'time';
+  dynRenderFlows(dynView.scanId);
+}
+
+function dynFlipFlowDir() {
+  dynView.flowDir = (dynView.flowDir || 'asc') === 'asc' ? 'desc' : 'asc';
+  dynRenderFlows(dynView.scanId);
+}
+
 function dynFlowFilter(v) { dynView.flowQ = v || ''; dynRenderFlows(dynView.scanId); }
 
 function dynRenderFlows(id) {
   const nT = document.getElementById('dyn-n-traffic');
   if (nT) nT.textContent = String(dynView.flows.length);
+  const fBy = dynView.flowSort || 'time';
+  const fDir = dynView.flowDir || 'asc';
+  const fBtn = document.getElementById('dyn-flow-dir');
+  if (fBtn) fBtn.textContent = dynSortDirLabel(fBy, fDir);
+  const fSel = document.getElementById('dyn-flow-sort');
+  if (fSel && fSel.value !== fBy) fSel.value = fBy;
   const box = document.getElementById('dyn-flows');
   if (!box) return;
   const q = dynView.flowQ.trim().toLowerCase();
-  const rows = dynView.flows.filter(f => !q || `${f.method} ${f.host} ${f.path}`.toLowerCase().includes(q));
+  const ff = dynView.flowFilter || 'all';
+  const rows = dynView.flows.filter(f => {
+    if (ff === 'app' && f.app_owned === false) return false;
+    if (ff === 'clear' && !f.cleartext) return false;
+    if (ff === 'secret' && !(f.token_in_url || []).length) return false;
+    return !q || `${f.method} ${f.host} ${f.path} ${f.status ?? ''}`.toLowerCase().includes(q);
+  }).sort((a, b) => dynCompareFlows(a, b, fBy, fDir));
+  const cnt = document.getElementById('dyn-flow-count');
+  if (cnt) cnt.textContent = `${rows.length} request${rows.length === 1 ? '' : 's'}`;
   if (!rows.length) {
-    box.innerHTML = `<div class="muted" style="padding:.75rem">${dynView.flows.length ? 'No requests match this filter.'
+    box.innerHTML = `<div class="muted" style="padding:1rem">${dynView.flows.length ? 'No requests match these filters.'
       : dynView.session?.capture_traffic ? 'No traffic yet. Use the app on the device.' : 'This session does not capture traffic. Turn on "Capture HTTP(S) traffic" when starting a session.'}</div>`;
     return;
   }
   const kb = n => n == null ? '' : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
-  box.innerHTML = rows.map(f => `
+  const stCls = st => st == null ? '' : st >= 400 ? 's4' : st >= 300 ? 's3' : st >= 200 ? 's2' : '';
+  box.innerHTML = rows.map(f => {
+    const m = String(f.method || 'GET').toUpperCase();
+    return `
     <button type="button" class="dyn-ev${f.flow_id === dynView.flowSel ? ' sel' : ''}${f.cleartext ? ' is-match' : ''}" data-fid="${escAttr(f.flow_id)}" aria-pressed="${f.flow_id === dynView.flowSel}" aria-controls="dyn-flow-detail" onclick="dynFlowOpen('${id}',this.dataset.fid)">
-      <span class="dyn-ev-t mono">${esc(dynTimeMs(f.ts_ms))}</span><span class="dyn-src dyn-src-mitm">${esc(String(f.scheme || 'http').toUpperCase())}</span>
-      <span class="dyn-ev-txt" title="${escAttr(f.host + f.path)}"><span class="dyn-ev-k">${esc(f.method)}</span> ${esc(f.host)}${esc(f.path)}${(f.token_in_url || []).length ? ' &lt;secret in URL&gt;' : ''}
-        <span class="muted">${esc(f.status == null ? '-' : f.status)}${f.size_resp != null ? ' · ' + esc(kb(f.size_resp)) : ''}</span></span>
+      <span class="dyn-ev-t mono">${esc(dynTimeMs(f.ts_ms))}</span>
+      <span class="dyn-http-m m-${escAttr(m)}">${esc(m)}</span>
+      <span class="dyn-ev-txt" title="${escAttr(f.host + f.path)}">${esc(f.host)}<span class="muted">${esc(f.path)}</span>${(f.token_in_url || []).length ? ' <span class="badge badge-high">secret in URL</span>' : ''}</span>
+      <span class="dyn-http-st ${stCls(f.status)}">${esc(f.status == null ? '-' : f.status)}</span>
+      ${f.size_resp != null ? `<span class="muted small mono dyn-ev-size">${esc(kb(f.size_resp))}</span>` : ''}
       ${f.cleartext ? '<span class="dyn-ev-rule">cleartext</span>' : ''}${f.app_owned === false ? '<span class="badge badge-queued" title="Sent by the system or another app, not the app under test. It is not judged.">system</span>' : f.app_owned === true ? '<span class="badge badge-done" title="Sent by the app under test">app</span>' : ''}
-    </button>`).join('');
+    </button>`;
+  }).join('');
+}
+
+function dynSetFlowPane(pane) {
+  dynView.flowPane = pane || 'split';
+  if (dynView.flowDetail) dynRenderFlowDetail(dynView.scanId, dynView.flowDetail);
+}
+
+function dynSetFlowFmt(fmt) {
+  dynView.flowFmt = fmt || 'pretty';
+  if (dynView.flowDetail) dynRenderFlowDetail(dynView.scanId, dynView.flowDetail);
+}
+
+function dynCopyValue(btn, text) {
+  if (!text || !navigator.clipboard) return;
+  navigator.clipboard.writeText(text).then(() => {
+    const prev = btn.textContent;
+    btn.textContent = 'Copied';
+    setTimeout(() => { if (btn) btn.textContent = prev; }, 1200);
+  }).catch(() => {});
+}
+
+function dynIsHdrRevealed(kind, k) {
+  return !!(dynView.flowReveal || (dynView.revealedHdrs && dynView.revealedHdrs.has(`${kind}:${k}`)));
+}
+
+function dynHasRawLoaded(f) {
+  const inH = h => Object.values(h || {}).some(v => typeof v === 'object' && v && v.raw != null);
+  return !!(f && (inH(f.req_headers) || inH(f.resp_headers) || f.req_body?.raw_preview != null || f.resp_body?.raw_preview != null || f.query_raw));
+}
+
+async function dynEnsureFlowSecrets() {
+  const f = dynView.flowDetail;
+  if (!f || !f.can_reveal || dynHasRawLoaded(f) || !dynView.scanId || !dynView.sid) return f;
+  try {
+    const full = await api(`/scans/${dynView.scanId}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(f.flow_id)}?reveal=true`);
+    dynView.flowDetail = full;
+    return full;
+  } catch (_) {
+    return f;
+  }
+}
+
+async function dynToggleHdrReveal(kind, key) {
+  if (!dynView.revealedHdrs) dynView.revealedHdrs = new Set();
+  const id = `${kind}:${key}`;
+  if (dynView.revealedHdrs.has(id) || dynView.flowReveal) {
+    dynView.flowReveal = false;
+    dynView.revealedHdrs.delete(id);
+  } else {
+    dynView.revealedHdrs.add(id);
+    await dynEnsureFlowSecrets();
+  }
+  if (dynView.flowDetail) dynRenderFlowDetail(dynView.scanId, dynView.flowDetail);
+}
+
+async function dynToggleFlowReveal() {
+  dynView.flowReveal = !dynView.flowReveal;
+  if (!dynView.flowReveal && dynView.revealedHdrs) dynView.revealedHdrs.clear();
+  else if (dynView.flowReveal) await dynEnsureFlowSecrets();
+  if (dynView.flowDetail) dynRenderFlowDetail(dynView.scanId, dynView.flowDetail);
+}
+
+function dynFlowHeaderText(h, kind = 'req') {
+  return Object.entries(h || {}).map(([k, v]) => {
+    if (typeof v !== 'object' || !v) return `${k}: ${v}`;
+    if (dynIsHdrRevealed(kind, k) && v.raw != null) return `${k}: ${v.raw}`;
+    return `${k}: [masked, ${v.len} chars, sha256:${v.sha256_8}]`;
+  }).join('\n');
+}
+
+function dynFormatBody(bodyObj, reveal = false) {
+  if (!bodyObj || (!bodyObj.size && !bodyObj.preview)) {
+    return {kind: 'empty', text: '', note: '(empty body)'};
+  }
+  if (bodyObj.binary) {
+    return {kind: 'binary', text: '', note: `Binary payload (${bodyObj.size ?? 0} B${bodyObj.content_type ? ' · ' + bodyObj.content_type : ''}${bodyObj.sha256_8 ? ' · sha256:' + bodyObj.sha256_8 : ''})`};
+  }
+  const rawOrRed = reveal && bodyObj.raw_preview != null ? bodyObj.raw_preview : bodyObj.preview;
+  if (rawOrRed == null) {
+    return {kind: 'legacy', text: '', note: `Body not captured in this flow (${bodyObj.size ?? 0} B${bodyObj.sha256_8 ? ' · sha256:' + bodyObj.sha256_8 : ''})`};
+  }
+  let text = String(rawOrRed);
+  const t = text.trim();
+  if ((t.startsWith('{') || t.startsWith('[')) && !bodyObj.truncated) {
+    try { text = JSON.stringify(JSON.parse(t), null, 2); } catch (_) {}
+  }
+  return {kind: 'text', text, redacted: !!bodyObj.redacted, revealed: !!(reveal && bodyObj.raw_preview != null), truncated: !!bodyObj.truncated, size: bodyObj.size, sha: bodyObj.sha256_8, ctype: bodyObj.content_type};
+}
+
+function dynFlowRawReq(f) {
+  const q = dynView.flowReveal && f.query_raw ? f.query_raw : f.query;
+  const path = `${f.path || '/'}${q ? '?' + q : ''}`;
+  const hdrs = dynFlowHeaderText(f.req_headers, 'req');
+  const body = dynFormatBody(f.req_body, !!dynView.flowReveal);
+  const head = `${String(f.method || 'GET').toUpperCase()} ${path} HTTP/1.1\nHost: ${f.host}${f.port && !((f.scheme === 'http' && f.port === 80) || (f.scheme === 'https' && f.port === 443)) ? ':' + f.port : ''}${hdrs ? '\n' + hdrs : ''}`;
+  return body.kind === 'text' ? `${head}\n\n${body.text}` : head;
+}
+
+function dynFlowRawResp(f) {
+  const hdrs = dynFlowHeaderText(f.resp_headers, 'resp');
+  const body = dynFormatBody(f.resp_body, !!dynView.flowReveal);
+  const head = `HTTP/1.1 ${f.status == null ? '—' : f.status}${hdrs ? '\n' + hdrs : ''}`;
+  return body.kind === 'text' ? `${head}\n\n${body.text}` : body.kind === 'empty' ? head : `${head}\n\n${body.note}`;
+}
+
+function dynFlowCurl(f) {
+  const sq = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const q = dynView.flowReveal && f.query_raw ? f.query_raw : f.query;
+  const url = `${f.scheme}://${f.host}:${f.port}${f.path}${q ? '?' + q : ''}`;
+  const parts = ['curl', '-X', String(f.method || 'GET').toUpperCase(), sq(url)];
+  for (const [k, v] of Object.entries(f.req_headers || {})) {
+    const val = typeof v === 'object' && v
+      ? (dynIsHdrRevealed('req', k) && v.raw != null ? v.raw : `<redacted:${v.len}>`)
+      : v;
+    parts.push('-H', sq(`${k}: ${val}`));
+  }
+  const b = dynFormatBody(f.req_body, !!dynView.flowReveal);
+  if (b.kind === 'text' && b.text) parts.push('--data-raw', sq(b.text));
+  return parts.join(' ');
+}
+
+function dynBurpHeadersTable(headersObj, kind = 'req') {
+  const entries = Object.entries(headersObj || {});
+  if (!entries.length) return '<div class="dyn-burp-empty">(no headers)</div>';
+  return `<table class="dyn-burp-hdrs"><tbody>${entries.map(([k, v]) => {
+    let val;
+    if (typeof v === 'object' && v) {
+      const shown = dynIsHdrRevealed(kind, k);
+      if (shown) {
+        val = v.raw != null
+          ? `<span class="mono dyn-secret-val">${esc(v.raw)}</span><button type="button" class="btn-link dyn-reveal-btn" aria-pressed="true" onclick="dynToggleHdrReveal('${escAttr(kind)}','${escAttr(k)}')">Hide</button>`
+          : `<span class="dyn-mask-pill"><span class="mono">${esc(v.preview_masked || '********')}</span> <span class="muted small">Masked on runner (${esc(v.len)} chars · sha256:${esc(v.sha256_8)}). Enable "Capture raw secret values" on a new session to unhide.</span></span><button type="button" class="btn-link dyn-reveal-btn" aria-pressed="true" onclick="dynToggleHdrReveal('${escAttr(kind)}','${escAttr(k)}')">Hide</button>`;
+      } else {
+        val = `<span class="dyn-mask-pill" title="Hidden by default"><span class="mono">${esc(v.preview_masked || '********')}</span> <span class="badge badge-queued">masked · ${esc(v.len)} chars · sha256:${esc(v.sha256_8)}</span></span><button type="button" class="btn-link dyn-reveal-btn" aria-pressed="false" onclick="dynToggleHdrReveal('${escAttr(kind)}','${escAttr(k)}')">Unhide</button>`;
+      }
+    } else {
+      val = esc(v);
+    }
+    return `<tr><td>${esc(k)}</td><td>${val}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function dynRenderFlowPane(kind, f, fmt) {
+  const isReq = kind === 'req';
+  const bodyObj = isReq ? f.req_body : f.resp_body;
+  const hdrs = isReq ? f.req_headers : f.resp_headers;
+  const size = isReq ? (f.size_req ?? 0) : (f.size_resp ?? 0);
+  const rawText = isReq ? dynFlowRawReq(f) : dynFlowRawResp(f);
+  const rawId = isReq ? 'dyn-flow-raw-req' : 'dyn-flow-raw-resp';
+  const bodyId = isReq ? 'dyn-flow-body-req' : 'dyn-flow-body-resp';
+  const hdrId = isReq ? 'dyn-flow-hdr-req' : 'dyn-flow-hdr-resp';
+  const q = dynView.flowReveal && f.query_raw ? f.query_raw : f.query;
+  const firstLine = isReq
+    ? `${String(f.method || 'GET').toUpperCase()} ${f.path || '/'}${q ? '?' + q : ''} HTTP/1.1`
+    : `HTTP/1.1 ${f.status == null ? 'No response status' : f.status}`;
+  const b = dynFormatBody(bodyObj, !!dynView.flowReveal);
+  const badges = [
+    b.ctype ? `<span class="chip">${esc(b.ctype)}</span>` : '',
+    b.redacted && !b.revealed ? `<span class="badge badge-medium" title="Sensitive secrets in body were masked by the runner">redacted</span>` : '',
+    b.revealed ? `<span class="badge badge-queued" title="Showing unmasked body preview">unhidden</span>` : '',
+    b.truncated ? `<span class="chip">truncated preview</span>` : '',
+  ].filter(Boolean).join(' ');
+  const content = fmt === 'raw'
+    ? `<pre class="dyn-burp-pre dyn-burp-raw" id="${rawId}">${esc(rawText)}</pre>`
+    : `<div class="dyn-burp-line">${esc(firstLine)}</div>
+       <div class="dyn-burp-subh"><span>Headers (${Object.keys(hdrs || {}).length})</span><button type="button" class="btn-link" onclick="dynCopyText(this,'${hdrId}')">Copy</button></div>
+       <div style="display:none" id="${hdrId}">${esc(dynFlowHeaderText(hdrs, kind))}</div>
+       ${dynBurpHeadersTable(hdrs, kind)}
+       <div class="dyn-burp-subh"><span>Body ${badges}</span>${b.kind === 'text' ? `<button type="button" class="btn-link" onclick="dynCopyText(this,'${bodyId}')">Copy body</button>` : ''}</div>
+       ${b.kind === 'text' ? `<pre class="dyn-burp-pre" id="${bodyId}">${esc(b.text)}</pre>` : `<div class="dyn-burp-empty">${esc(b.note)}</div>`}`;
+  return `
+    <div class="dyn-burp-pane">
+      <div class="dyn-burp-ph">
+        <span>${isReq ? 'Request' : 'Response'}</span>
+        <span class="dyn-burp-ph-meta">${esc(size)} B${bodyObj?.sha256_8 ? ` · sha256:${esc(bodyObj.sha256_8)}` : ''}
+          · <button type="button" class="btn-link" onclick="dynCopyText(this,'${rawId}-hidden')">Copy raw</button></span>
+      </div>
+      <div style="display:none" id="${rawId}-hidden">${esc(rawText)}</div>
+      <div class="dyn-burp-body">${content}</div>
+    </div>`;
+}
+
+function dynRenderFlowDetail(id, f) {
+  const box = document.getElementById('dyn-flow-detail');
+  if (!box || !f) return;
+  const q = dynView.flowReveal && f.query_raw ? f.query_raw : f.query;
+  const fullUrl = `${f.scheme}://${f.host}:${f.port}${f.path}${q ? '?' + q : ''}`;
+  const stCls = f.status == null ? '' : f.status >= 400 ? 's4' : f.status >= 300 ? 's3' : f.status >= 200 ? 's2' : '';
+  const m = String(f.method || 'GET').toUpperCase();
+  const pane = dynView.flowPane || 'split';
+  const fmt = dynView.flowFmt || 'pretty';
+  const hasMasked = Object.values(f.req_headers || {}).some(v => typeof v === 'object' && v)
+    || Object.values(f.resp_headers || {}).some(v => typeof v === 'object' && v)
+    || !!f.req_body?.redacted || !!f.resp_body?.redacted || !!(f.token_in_url || []).length;
+  const panes = pane === 'req' ? dynRenderFlowPane('req', f, fmt)
+    : pane === 'resp' ? dynRenderFlowPane('resp', f, fmt)
+    : dynRenderFlowPane('req', f, fmt) + dynRenderFlowPane('resp', f, fmt);
+  box.innerHTML = `
+    <div class="dyn-evd">
+      <div class="dyn-det-head">
+        <div class="dyn-det-top">
+          <div style="display:flex;align-items:center;gap:.4rem;flex-wrap:wrap">
+            <span class="dyn-http-m m-${escAttr(m)}">${esc(m)}</span>
+            <span class="dyn-http-st ${stCls}">${esc(f.status == null ? 'No status' : 'HTTP ' + f.status)}</span>
+            ${f.cleartext ? '<span class="badge badge-medium">cleartext</span>' : ''}
+            ${f.app_owned === true ? '<span class="badge badge-done">app</span>' : f.app_owned === false ? '<span class="badge badge-queued">system</span>' : ''}
+          </div>
+          <div class="dyn-det-acts">
+            <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-url')">Copy URL</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-flow-curl')">Copy cURL</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${escAttr(id)}','${escAttr(f.flow_id)}')">◎ Mark as evidence</button>
+          </div>
+        </div>
+        <div class="dyn-det-url mono small" id="dyn-flow-url">${esc(fullUrl)}</div>
+      </div>
+      <div style="display:none" id="dyn-flow-curl">${esc(dynFlowCurl(f))}</div>
+      <div id="dyn-flow-ev"></div>
+      <div class="dyn-burp-bar">
+        <div class="dyn-burp-tabs" role="group" aria-label="HTTP inspector panes">
+          ${[['split', 'Split (Req | Resp)'], ['req', 'Request'], ['resp', 'Response']].map(([k, l]) =>
+            `<button type="button" class="${pane === k ? 'active' : ''}" onclick="dynSetFlowPane('${k}')">${l}</button>`).join('')}
+        </div>
+        <div style="display:inline-flex;align-items:center;gap:.5rem;flex-wrap:wrap">
+          ${hasMasked ? `<button type="button" class="btn btn-ghost btn-sm" id="dyn-flow-reveal-btn" aria-pressed="${!!dynView.flowReveal}" onclick="dynToggleFlowReveal()" title="${f.can_reveal ? 'Toggle hidden authorization/token values for this flow' : 'Sensitive values were masked on the runner for this session'}">${dynView.flowReveal ? 'Hide secrets' : 'Unhide secrets'}</button>` : ''}
+          <div class="dyn-burp-tabs" role="group" aria-label="HTTP payload format">
+            ${[['pretty', 'Pretty'], ['raw', 'Raw']].map(([k, l]) =>
+              `<button type="button" class="${fmt === k ? 'active' : ''}" onclick="dynSetFlowFmt('${k}')">${l}</button>`).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="dyn-burp-grid${pane === 'split' ? ' is-split' : ''}">${panes}</div>
+    </div>`;
 }
 
 async function dynFlowOpen(id, flowId) {
   dynView.flowSel = flowId;
+  dynView.flowReveal = false;
+  dynView.revealedHdrs = new Set();
   dynRenderFlows(id);
   const box = document.getElementById('dyn-flow-detail');
+  if (box) box.innerHTML = `<div class="dyn-evd"><div class="loading"><div class="spinner"></div></div></div>`;
   try {
     const f = await api(`/scans/${id}/dynamic/sessions/${dynView.sid}/flows/${encodeURIComponent(flowId)}`);
-    const hdr = h => Object.entries(h || {}).map(([k, v]) =>
-      `${k}: ${typeof v === 'object' ? `[masked, ${v.len} chars, sha256:${v.sha256_8}]` : v}`).join('\n');
-    box.innerHTML = `
-      <div class="dyn-evd">
-        <div class="dyn-flow-detail-head">
-          <div class="mono"><strong>${esc(f.method)}</strong> ${esc(f.scheme)}://${esc(f.host)}:${esc(f.port)}${esc(f.path)}${f.query ? '?' + esc(f.query) : ''}</div>
-          <button type="button" class="btn btn-outline btn-sm" onclick="dynMarkEvidence('${id}','${escAttr(flowId)}')">◎ Mark as evidence</button>
-        </div>
-        <div class="muted">Status ${esc(f.status == null ? '-' : f.status)}${f.cleartext ? ' · cleartext' : ''} · request ${esc(f.size_req ?? 0)} B · response ${esc(f.size_resp ?? 0)} B. Masked values are not recoverable here by design.</div>
-        <div id="dyn-flow-ev"></div>
-        <div class="vuln-section-title">Request headers</div><pre class="dyn-pre">${esc(hdr(f.req_headers))}</pre>
-        <div class="vuln-section-title">Response headers</div><pre class="dyn-pre">${esc(hdr(f.resp_headers))}</pre>
-      </div>`;
+    dynView.flowDetail = f;
+    dynRenderFlowDetail(id, f);
     dynFlowEvidence(id, flowId);
   } catch (e) {
-    box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+    box.innerHTML = `<div class="dyn-evd"><div class="alert alert-error">${esc(e.message)}</div></div>`;
   }
 }
 
@@ -7107,23 +8010,27 @@ function dynLaunchText(d) {
   if (d?.state === 'waiting') return `Open ${pkg} now, then wait for 'Probes active' before using it`;
   if (d?.state === 'attached') return 'Probes active: exercise the app now';
   if (d?.state === 'attaching') return `Attach mode: ${pkg} is attached once you open it`;
+  if (d?.state === 'detached') return `${pkg} closed or detached${d?.reason ? ' (' + d.reason + ')' : ''}: open it and click Reattach probes`;
   return `Launch: ${d?.state || 'unknown'}`;
 }
 
 function dynAttachBanner() {
   const box = document.getElementById('dyn-attach');
   if (!box) return;
-  const le = dynView.events.findLast(e => e.kind === 'runner.launch' && ['waiting', 'attached'].includes(e.data?.state));
+  const le = dynView.events.findLast(e => e.kind === 'runner.launch' && ['waiting', 'attached', 'detached'].includes(e.data?.state));
   const live = ['preparing', 'running', 'paused'].includes(dynView.state);
   box.hidden = !le || !live;
   if (box.hidden) return;
   const pkg = le.data.package || dynView.session?.package || 'the app';
   const waiting = le.data.state === 'waiting';
-  box.classList.toggle('alert-warn', waiting);
-  box.classList.toggle('is-active', !waiting);
+  const detached = le.data.state === 'detached';
+  box.classList.toggle('alert-warn', waiting || detached);
+  box.classList.toggle('is-active', !waiting && !detached);
   box.innerHTML = waiting
     ? `<span><strong>Open <span class="mono">${esc(pkg)}</span> on the phone now</strong>, then wait for <strong>Probes active</strong> before using it. Anything you do in the app before that is not observed.</span>`
-    : `<span><strong>Probes active:</strong> exercise the app now.</span>`;
+    : detached
+      ? `<span><strong><span class="mono">${esc(pkg)}</span> closed or detached.</strong> Re-open it on the phone, then click <strong>Reattach probes</strong> to keep this session going (traffic &amp; logs stay active).</span><button type="button" class="btn btn-primary btn-sm" style="margin-left:auto" onclick="dynControl(dynView.scanId,'reattach')">Reattach probes</button>`
+      : `<span><strong>Probes active:</strong> exercise the app now.</span>`;
 }
 
 function dynRenderEvents() {
@@ -7216,16 +8123,45 @@ function dynRenderSrcChips(c) {
     if (b.dataset.src === 'logcat' || b.dataset.src === 'fsdiff') b.hidden = !c[b.dataset.src] && dynView.src !== b.dataset.src;
   });
 }
+function dynCompareEvents(a, b, by, dir) {
+  const m = dir === 'desc' ? -1 : 1;
+  const dt = ((a.ts_ms || 0) - (b.ts_ms || 0)) || ((a.seq || 0) - (b.seq || 0));
+  if (by === 'kind') {
+    const c = String(a.kind || '').localeCompare(String(b.kind || ''));
+    return c ? c * m : dt;
+  }
+  if (by === 'src') {
+    const c = String(a.source || '').localeCompare(String(b.source || ''));
+    return c ? c * m : dt;
+  }
+  return dt * m;
+}
+
+function dynSetEvSort(by) { dynView.evSort = by || 'time'; dynRenderList(); }
+
+function dynFlipEvDir() {
+  dynView.evDir = (dynView.evDir || 'asc') === 'asc' ? 'desc' : 'asc';
+  dynRenderList();
+}
+
 function dynRenderList() {
   const c = dynCounts();
   const nE = document.getElementById('dyn-n-events');
   if (nE) nE.textContent = String(c.all);
+  const nC = document.getElementById('dyns-n-console');
+  if (nC) nC.textContent = String(c.all);
   const nT = document.getElementById('dyn-n-traffic');
   if (nT) nT.textContent = String(dynView.flowSeq >= 0 ? dynView.flows.length : c.mitm);
   const nL = document.getElementById('dyn-n-logs');
   if (nL) nL.textContent = String(c.logcat);
   if (dynView.view === 'logs') dynRenderLogs();
   dynRenderSrcChips(c);
+  const by = dynView.evSort || 'time';
+  const dir = dynView.evDir || 'asc';
+  const dirBtn = document.getElementById('dyn-ev-dir');
+  if (dirBtn) dirBtn.textContent = dynSortDirLabel(by, dir);
+  const sortSel = document.getElementById('dyn-ev-sort');
+  if (sortSel && sortSel.value !== by) sortSel.value = by;
   const box = document.getElementById('dyn-events');
   if (!box) return;
   if (!box._wired) {
@@ -7235,12 +8171,14 @@ function dynRenderList() {
       const b = ev.target.closest('.dyn-ev');
       if (b) dynSelectEvent(dynView.events.find(e => String(e.seq) === b.dataset.seq) || null);
     });
-    box.addEventListener('scroll', () => {   // scrolling up leaves the live tail; the user's own scroll, not ours
+    box.addEventListener('scroll', () => {   // scrolling away leaves the live tail; the user's own scroll, not ours
       if (performance.now() - (dynView.progAt || 0) < 150) return;
-      if (dynView.follow && box.scrollHeight - box.scrollTop - box.clientHeight > 40) dynSetFollow(false);
+      const revTop = (dynView.evSort || 'time') === 'time' && (dynView.evDir || 'asc') === 'desc';
+      const away = revTop ? box.scrollTop > 40 : box.scrollHeight - box.scrollTop - box.clientHeight > 40;
+      if (dynView.follow && away) dynSetFollow(false);
     });
   }
-  const sig = `${dynView.src}|${dynView.filter}|${dynView.only}|${dynView.matchSig || ''}`;
+  const sig = `${dynView.src}|${dynView.filter}|${dynView.only}|${dynView.matchSig || ''}|${by}|${dir}`;
   let r = dynView.evr;
   const rebuild = !r || r.sig !== sig || r.arr !== dynView.events || r.idx > dynView.events.length;
   if (rebuild) {
@@ -7250,16 +8188,40 @@ function dynRenderList() {
     dynRenderDetail();
   }
   const keep = box.scrollTop;
-  let html = '';
-  for (; r.idx < dynView.events.length; r.idx++) {
-    const e = dynView.events[r.idx];
-    if (!dynEvMatches(e)) continue;
-    r.total++; r.shown++;
-    html += dynEvRow(e);
+  if (by === 'time' && dir === 'asc') {
+    let html = '';
+    for (; r.idx < dynView.events.length; r.idx++) {
+      const e = dynView.events[r.idx];
+      if (!dynEvMatches(e)) continue;
+      r.total++; r.shown++;
+      html += dynEvRow(e);
+    }
+    box.querySelector('.dyn-ev-none')?.remove();
+    if (html) box.insertAdjacentHTML('beforeend', html);
+    while (r.shown > DYN_EV_CAP) { box.firstElementChild?.remove(); r.shown--; }
+  } else if (by === 'time' && dir === 'desc') {
+    const batch = [];
+    for (; r.idx < dynView.events.length; r.idx++) {
+      const e = dynView.events[r.idx];
+      if (dynEvMatches(e)) batch.push(e);
+    }
+    if (batch.length) {
+      batch.sort((a, b) => dynCompareEvents(a, b, 'time', 'desc'));
+      box.querySelector('.dyn-ev-none')?.remove();
+      r.total += batch.length;
+      const take = rebuild ? batch.slice(0, DYN_EV_CAP) : batch;
+      r.shown += take.length;
+      box.insertAdjacentHTML(rebuild ? 'beforeend' : 'afterbegin', take.map(dynEvRow).join(''));
+      while (r.shown > DYN_EV_CAP) { box.lastElementChild?.remove(); r.shown--; }
+    }
+  } else if (rebuild || r.idx < dynView.events.length) {
+    r.idx = dynView.events.length;
+    const all = dynView.events.filter(dynEvMatches).sort((a, b) => dynCompareEvents(a, b, by, dir));
+    r.total = all.length;
+    const slice = all.slice(0, DYN_EV_CAP);
+    r.shown = slice.length;
+    box.innerHTML = slice.map(dynEvRow).join('');
   }
-  box.querySelector('.dyn-ev-none')?.remove();
-  if (html) box.insertAdjacentHTML('beforeend', html);
-  while (r.shown > DYN_EV_CAP) { box.firstElementChild?.remove(); r.shown--; }
   if (!r.shown) {
     box.innerHTML = `<div class="dyn-ev-none muted" style="padding:.75rem">${dynView.events.length ? 'No events match these filters.' : 'No events yet. Interact with the app on the device.'}</div>`;
   }
@@ -7268,10 +8230,16 @@ function dynRenderList() {
   const cap = document.getElementById('dyn-ev-cap');
   if (cap) {
     cap.hidden = r.total <= r.shown;
-    if (!cap.hidden) cap.textContent = `Showing the latest ${r.shown} of ${r.total} matching events. Older ones stay in the session.`;
+    if (!cap.hidden) cap.textContent = by === 'time'
+      ? `Showing the latest ${r.shown} of ${r.total} matching events. Older ones stay in the session.`
+      : `Showing ${r.shown} of ${r.total} matching events in the current order.`;
   }
-  if (dynView.follow) { dynView.progAt = performance.now(); box.scrollTop = box.scrollHeight; }
-  else box.scrollTop = keep;
+  if (dynView.follow && by === 'time') {
+    dynView.progAt = performance.now();
+    box.scrollTop = dir === 'desc' ? 0 : box.scrollHeight;
+  } else {
+    box.scrollTop = keep;
+  }
 }
 function dynSetSrc(k) { dynView.src = k; dynRenderList(); }
 function dynLogFilter(v) { dynView.logQ = v || ''; dynRenderLogs(); }
@@ -7321,12 +8289,16 @@ function dynRenderLogs() {
   const det = document.getElementById('dyn-log-detail');
   if (det) {
     const cur = all.find(e => e.seq === dynView.logSel);
-    det.innerHTML = cur ? `<h4><span class="mono">${esc((cur.data || {}).tag || cur.kind)}</span></h4>
+    const curLv = cur ? String((cur.data || {}).level || 'I').toUpperCase() : '';
+    det.innerHTML = cur ? `<div class="dyn-det-head">
+        <h4><span class="dyn-log-lvl dyn-log-lvl-${escAttr(curLv)}">${esc(curLv)}</span><span class="mono">${esc((cur.data || {}).tag || cur.kind)}</span></h4>
+        <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-log-msg')">Copy log</button></div>
+      </div>
       <dl class="dyn-evd-dl"><dt>Time</dt><dd>${esc(dynTime(cur.ts_ms))} <span class="muted">· seq ${esc(cur.seq)}</span></dd>
         <dt>Level</dt><dd>${esc((cur.data || {}).level || '—')}</dd>
         ${(cur.data || {}).pid != null ? `<dt>PID / TID</dt><dd class="mono">${esc(cur.data.pid)} / ${esc(cur.data.tid ?? '—')}</dd>` : ''}
-      </dl><pre class="dyn-pre">${esc((cur.data || {}).message || '')}</pre>`
-      : '<p class="dyn-evd-empty" style="margin:0">Select a log line to inspect its full message and metadata.</p>';
+      </dl><pre class="dyn-pre" id="dyn-log-msg">${esc((cur.data || {}).message || '')}</pre>`
+      : '<div class="dyn-evd-empty-box"><span class="muted">Select a log line to inspect its full message and metadata.</span></div>';
   }
 }
 function dynSetOnly(on) { dynView.only = !!on; dynRenderList(); }
@@ -7334,7 +8306,13 @@ function dynSetFollow(on) {
   dynView.follow = !!on;
   const cb = document.getElementById('dyn-follow');
   if (cb) cb.checked = dynView.follow;
-  if (dynView.follow) { const box = document.getElementById('dyn-events'); if (box) { dynView.progAt = performance.now(); box.scrollTop = box.scrollHeight; } }
+  if (dynView.follow && (dynView.evSort || 'time') === 'time') {
+    const box = document.getElementById('dyn-events');
+    if (box) {
+      dynView.progAt = performance.now();
+      box.scrollTop = (dynView.evDir || 'asc') === 'desc' ? 0 : box.scrollHeight;
+    }
+  }
 }
 function dynSelectEvent(e) {
   dynView.sel = e;
@@ -7350,7 +8328,7 @@ function dynRenderDetail() {
   const box = document.getElementById('dyn-ev-detail');
   if (!box) return;
   const e = dynView.sel;
-  if (!e) { box.innerHTML = '<p class="dyn-evd-empty" style="margin:0">Select an event to see its arguments, stack and linked finding.</p>'; return; }
+  if (!e) { box.innerHTML = `<div class="dyn-evd-empty-box">${ico('activity')}<span>Select an event in the timeline to inspect its arguments, stack trace, and linked finding.</span></div>`; return; }
   const pid = String(e.probe_id || '').split('@')[0];
   const probe = pid && (dynView.probes || []).find(x => x.id === pid);
   const rules = probe ? probe.rules || [] : [];
@@ -7358,11 +8336,14 @@ function dynRenderDetail() {
     const m = /^(.+)\.[^.(]+\(/.exec(fr);
     const cls = m ? m[1] : '';
     const sys = !cls || DYN_SYS_FRAME.test(cls + '.');
-    const link = !sys ? `<a href="${escAttr(decHash(dynView.scanId, 'functions', {class: cls}))}">View in Decompiled ›</a>` : '';
-    return `<li class="mono">${esc(fr)}${link}</li>`;
+    const link = !sys ? `<a class="dyn-frame-btn" href="${escAttr(decHash(dynView.scanId, 'functions', {class: cls}))}">View in Decompiled ›</a>` : '';
+    return `<li class="mono ${sys ? 'dyn-frame-sys' : 'dyn-frame-app'}">${esc(fr)}${link}</li>`;
   }).join('');
   box.innerHTML = `
-    <h4><span class="mono">${esc(e.kind)}</span> ${e.severity_hint ? sevBadge(e.severity_hint) : ''}</h4>
+    <div class="dyn-det-head">
+      <h4><span class="mono">${esc(e.kind)}</span> ${e.severity_hint ? sevBadge(e.severity_hint) : ''}</h4>
+      <div class="dyn-det-acts"><button type="button" class="btn btn-ghost btn-sm" onclick="dynCopyText(this,'dyn-ev-json')">Copy JSON</button></div>
+    </div>
     <dl class="dyn-evd-dl">
       <dt>Time</dt><dd>${esc(dynTime(e.ts_ms))} <span class="muted">· seq ${esc(e.seq)}</span></dd>
       <dt>Source</dt><dd>${esc(DYN_SRC[e.source] || e.source || '')}</dd>
@@ -7371,7 +8352,7 @@ function dynRenderDetail() {
       ${rules.length ? `<dt>Verifies</dt><dd>${rules.map(r => `<span class="mono">${esc(r)}</span> <span class="muted">${esc(dynLaunch.titles.get(r) || 'no static finding in this scan')}</span>`).join('<br>')}</dd>` : ''}
     </dl>
     <p class="dyn-evd-k">Arguments${e.redacted ? ' (redacted)' : ''}</p>
-    <pre class="dyn-pre">${esc(JSON.stringify(e.data, null, 2))}</pre>
+    <pre class="dyn-pre" id="dyn-ev-json">${esc(JSON.stringify(e.data, null, 2))}</pre>
     ${frames ? `<p class="dyn-evd-k">Stack</p><ol class="dyn-frames">${frames}</ol>` : ''}`;
 }
 
@@ -10827,7 +11808,7 @@ async function assessDynFill(a) {
   const ses = box.querySelector('#assess-dyn-ses');
   if (ses) ses.onclick = go(() => dynOpen(ctx.id, last.session_id));
   const hb = box.querySelector('#assess-dyn-hist');
-  if (hb) hb.onclick = go(() => { dynView.sid = null; goTab(ctx.id, 'dynamic'); goWhen('#dyn-verdicts', el => el.scrollIntoView({block: 'start'})); });
+  if (hb) hb.onclick = go(() => { dynView.sid = null; dynView.pendingSub = 'verdicts'; goTab(ctx.id, 'dynamic'); goWhen('#dyn-verdicts', el => el.scrollIntoView({block: 'start'})); });
 }
 
 async function tabAssessment(el, id, detail) {
@@ -11118,10 +12099,12 @@ async function tabVulnerabilities(el, id, detail) {
           · ${findings.length} occurrence${findings.length===1?'':'s'}
           · summary counts unique open/active issues
         </p>
-        ${vulnDyn.available && groups.some(g => vulnDyn.byRule[dynBaseRule(g.rule_id)]?.length) ? `<button class="btn btn-outline btn-sm" type="button" id="dynb-open" onclick="dynbOpen()"
-                title="Verify several rules in one dynamic session">${ico('crosshair')} Verify dynamically…</button>` : ''}
-        <button class="btn btn-ae btn-sm" type="button" onclick="openAutoEnhance()"
-                title="Run AI Fix over many findings at once">${ico('sparkles')} Auto Enhance</button>
+        <div class="vuln-toolbar-acts">
+          ${vulnDyn.available && groups.some(g => vulnDyn.byRule[dynBaseRule(g.rule_id)]?.length) ? `<button class="btn btn-outline btn-sm" type="button" id="dynb-open" onclick="dynbOpen()"
+                  title="Verify several rules in one dynamic session">${ico('crosshair')} Verify dynamically…</button>` : ''}
+          <button class="btn btn-ae btn-sm" type="button" onclick="openAutoEnhance()"
+                  title="Run AI Fix over many findings at once">${ico('sparkles')} Auto Enhance</button>
+        </div>
       </div>
       <div id="vuln-report-warn">${dynReportWarnHtml()}</div>
       <div id="dynb-banner-slot" data-scan="${escAttr(id)}"></div>
@@ -11701,9 +12684,10 @@ function renderVulnCard(group, i, id) {
             <div class="dynv-head">
               ${dynState ? `${dynVerdictChip(dynState)}${dynOver ? dynOverMark() : ''}
               <span>${esc(dynOver ? DYN_OVERRIDE_LINES[dynOver.verdict] || '' : DYN_VERDICT[dynState]?.line || '')}</span>` : '<span>No verdict yet. Flows below were attached as evidence.</span>'}
-              <span class="dyn-spacer"></span>
-              ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
-              ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
+              <span class="dynv-acts">
+                ${dynSid && vulnDyn.available ? `<button type="button" class="btn btn-ghost btn-sm" onclick="dynOpen('${id}','${escAttr(dynSid)}')">Open session</button>` : ''}
+                ${vulnDyn.available && dynProbes.length ? `<button type="button" class="btn btn-outline btn-sm" onclick="verifyDynamically('${id}','${escAttr(v.rule_id || '')}')">◎ ${dynV ? 'Re-verify' : 'Verify dynamically'}</button>` : ''}
+              </span>
             </div>
             ${dynOver ? `<div class="dynv-note dynv-over">${dynOver.session_verdict ? `Session${dynOver.session_id ? ` <span class="mono">${esc(String(dynOver.session_id).slice(0, 8))}</span>` : ''} said <strong>${esc(dynVerdictName(dynOver.session_verdict))}</strong>` : 'No session decided this rule'} · overridden by ${esc(dynOver.actor || 'a reviewer')}${dynOver.at ? ' on ' + esc(dynWhen(dynOver.at)) : ''}: ${esc(dynOver.reason || '')}</div>` : ''}
             ${dynRef?.reason ? `<div class="dynv-note">${dynOver ? 'Session: ' : ''}${esc(dynRef.reason)}</div>` : ''}

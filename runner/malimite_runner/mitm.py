@@ -28,13 +28,14 @@ def free_port() -> int:
 
 class MitmProxy:
     def __init__(self, confdir: Path, mitmdump: str = "mitmdump", popen: Callable[..., Any] = subprocess.Popen,
-                 port: int | None = None, socks: bool = False):
+                 port: int | None = None, socks: bool = False, raw_secrets: bool = False):
         self._confdir = Path(confdir)
         self._mitmdump = mitmdump
         self._popen = popen
         self.port = port or free_port()
         # A second listener for Malimite Agent's packet tunnel; same proxy, same addon, same CA.
         self.socks_port: int | None = free_port() if socks else None
+        self._raw_secrets = raw_secrets
         self._proc: Any = None
         self._thread: threading.Thread | None = None
 
@@ -46,6 +47,10 @@ class MitmProxy:
         self._confdir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent) + os.pathsep + env.get("PYTHONPATH", "")
+        if self._raw_secrets:
+            env["MALIMITE_RAW_SECRETS"] = "1"
+        else:
+            env.pop("MALIMITE_RAW_SECRETS", None)
         modes = ["--mode", f"regular@{self.port}"]
         if self.socks_port:
             modes += ["--mode", f"socks5@{self.socks_port}"]

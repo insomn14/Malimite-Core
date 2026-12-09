@@ -85,8 +85,8 @@ class AgentSectionTests(unittest.TestCase):
         self.assertIn("Focus on traffic.", html)
         self.assertIn('<option value="plan" selected>', html)
         self.assertIn('<option value="local_only" selected>', html)
-        self.assertIn('<option value="dynamic_get_events" selected>', html)
-        self.assertNotIn('<option value="dynamic_start_session" selected>', html)
+        self.assertIn('value="dynamic_get_events" checked', html)
+        self.assertNotIn('value="dynamic_start_session" checked', html)
         self.assertIn("disabled", html)   # the id of an existing definition is not editable
 
     def test_delegation_is_shown_in_the_table_and_offered_in_the_form(self):
@@ -99,11 +99,75 @@ class AgentSectionTests(unittest.TestCase):
 
     def test_the_new_form_offers_every_cap_and_tool_without_preselecting_one(self):
         html = self._run("renderAgentForm()", open_form="__new__")
-        self.assertIn("New agent", html)
+        self.assertIn("Create AI Agent", html)
+        self.assertNotIn("New agent", html)
+        self.assertIn("Start from:", html)
         self.assertIn('<option value="ask" selected>', html)     # the safe default
-        self.assertNotIn("selected>dynamic_start_session", html)
         for tool in AGENTS["tools"]:
             self.assertIn(tool, html)
+
+    def test_copy_mode_renders_duplicate_dialog_and_source_badge(self):
+        src = INDEX.read_text(encoding="utf-8")
+        script = "\n".join([
+            "const esc = s => String(s === undefined || s === null ? '' : s)"
+            ".replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');",
+            "const escAttr = esc;",
+            "const ico = () => '';",
+            "const providerLabel = p => p;",
+            "const providerDropdownOptionsHtml = () => '';",
+            f"const _agentsCache = {json.dumps(AGENTS)};",
+            f"const _configCache = {json.dumps(PROVIDERS)};",
+            "const _agentOpenForm = '__new__';",
+            "const _agentDraft = {id: 'traffic-copy', name: 'Traffic Analyst Copy', _copyFrom: 'Traffic Analyst'};",
+            _function(src, "agentCapsOf"),
+            _function(src, "agentToolWarning"),
+            _function(src, "renderAgentForm"),
+            "console.log(JSON.stringify(renderAgentForm()));",
+        ])
+        done = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        html = json.loads(done.stdout)
+        self.assertIn("Duplicate AI Agent", html)
+        self.assertIn("from Traffic Analyst", html)
+        self.assertIn("Create copy", html)
+
+    def test_config_submenu_separates_providers_and_agents(self):
+        src = INDEX.read_text(encoding="utf-8")
+        script = "\n".join([
+            "const esc = s => String(s === undefined || s === null ? '' : s)"
+            ".replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');",
+            "const escAttr = esc;",
+            "const ico = () => '';",
+            "const providerLabel = p => p;",
+            "const providerDropdownOptionsHtml = (c, selected, dflt) => `<option value=''>${dflt}</option>`;",
+            "const CONFIG_PROVIDER_ORDER = ['claude-oauth', 'claude', 'ollama'];",
+            "const cfgpAdded = (d, p) => p === 'claude';",
+            "const renderConfigProviderCard = (d, p) => `<div class='cfgp-card' data-p='${p}'>${p}</div>`;",
+            "const renderCustomProviderCard = (d, p) => '';",
+            "const CFG_SUBS = [['providers', 'LLM Providers'], ['agents', 'AI Agents']];",
+            "let _configSub = 'providers';",
+            f"const _agentsCache = {json.dumps(AGENTS)};",
+            f"const _configCache = {json.dumps(PROVIDERS)};",
+            "const _agentOpenForm = null;",
+            "const _agentDraft = {};",
+            _function(src, "agentCapsOf"),
+            _function(src, "agentToolWarning"),
+            _function(src, "renderAgentsSection"),
+            _function(src, "renderAgentForm"),
+            _function(src, "renderConfigPage"),
+            "console.log(JSON.stringify({providers: renderConfigPage(_configCache, 'providers'), agents: renderConfigPage(_configCache, 'agents')}));",
+        ])
+        done = subprocess.run([shutil.which("node"), "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        res = json.loads(done.stdout)
+        self.assertIn('id="cfg-tabs"', res["providers"])
+        self.assertIn("Your LLM Providers", res["providers"])
+        self.assertNotIn('id="agents-table"', res["providers"])
+        self.assertIn('id="cfg-tab-providers"', res["providers"])
+        self.assertIn('aria-selected="true"', res["providers"].split('id="cfg-tab-agents"')[0])
+        self.assertIn('id="agents-table"', res["agents"])
+        self.assertNotIn("Your LLM Providers", res["agents"])
+        self.assertIn('aria-labelledby="cfg-tab-agents"', res["agents"])
 
 
 if __name__ == "__main__":

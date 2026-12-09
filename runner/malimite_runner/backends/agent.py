@@ -207,7 +207,7 @@ class AgentBridgeBackend(Backend):
             self._tunnels[serial] = local
 
         def ended(reason: str | None) -> None:  # the app died or detached: its tunnel is of no use any more
-            self._close_tunnel(serial)
+            self._close_tunnel(serial, expected_port=local)
             on_end(reason)
 
         try:
@@ -225,9 +225,12 @@ class AgentBridgeBackend(Backend):
         pid = self._cmd(serial, "app_pid", {"session_id": session_id, "package": package}).get("pid")
         return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else None
 
-    def _close_tunnel(self, serial: str) -> None:
+    def _close_tunnel(self, serial: str, expected_port: int | None = None) -> None:
         with self._lock:
-            local = self._tunnels.pop(serial, None)
+            if expected_port is not None and self._tunnels.get(serial) != expected_port:
+                local = expected_port
+            else:
+                local = self._tunnels.pop(serial, None)
         if local is None:
             return
         try:
