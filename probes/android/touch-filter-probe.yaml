@@ -1,0 +1,25 @@
+id: android.ui.touch-filter-probe
+version: 1.0.0
+platform: android
+title: Inspect and test touch-obscured tapjacking filtering on sensitive views
+category: UI_SECURITY
+phase: UI
+intrusiveness: active
+tests:
+  rules: [MASTG-TEST-0340, MASTG-TEST-0340b]
+  assessment_controls: [ASSESS-TOUCH-FILTER]
+script: touch-filter-probe.js
+params:
+  max_events_per_sec: {type: int, default: 25}
+emits: [runtime.touch_filter]
+requires: {frida: ">=16"}
+verdict:
+  - when: {kind: runtime.touch_filter, data.filtered: true}
+    rule: MASTG-TEST-0340
+    result: CONFIRMED
+    confidence: HIGH
+    severity: INFO
+  - when: {kind: runtime.touch_filter, data.filtered: true}
+    rule: MASTG-TEST-0340b
+    result: REFUTED
+    confidence: HIGH

@@ -767,12 +767,19 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
         self.assertFalse(sessions.transition_allowed("created", "running"))
 
     def test_probe_listing_filters_by_intrusiveness(self):
-        rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active"}).json()
-        self.assertEqual(rows, [])
-        bypass = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "bypass"}).json()
-        self.assertEqual([r["id"] for r in bypass], ["android.net.pinning-bypass"])
-        rows = self.client.get("/api/v1/dynamic/probes").json()
-        self.assertEqual(len(rows), 8)
+        rows = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "active", "origin": "builtin"}).json()
+        self.assertEqual(
+            sorted(r["id"] for r in rows),
+            ["android.biometric.auth-test", "android.ui.flag-secure-bypass",
+             "android.ui.touch-filter-probe", "android.webview.debug-enable"],
+        )
+        bypass = self.client.get("/api/v1/dynamic/probes", params={"intrusiveness": "bypass", "origin": "builtin"}).json()
+        self.assertEqual(
+            sorted(r["id"] for r in bypass),
+            ["android.detect.emulator-debug-bypass", "android.detect.root-frida-bypass", "android.net.pinning-bypass"],
+        )
+        rows = self.client.get("/api/v1/dynamic/probes", params={"origin": "builtin"}).json()
+        self.assertEqual(len(rows), 16)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
 
 

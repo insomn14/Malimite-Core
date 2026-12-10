@@ -1,0 +1,21 @@
+id: android.detect.emulator-debug-bypass
+version: 1.0.0
+platform: android
+title: Defeat emulator and debugger checks during lab analysis (intrusive bypass)
+category: ROOT_DETECTION
+phase: ENVIRONMENT
+intrusiveness: bypass
+tests:
+  rules: [MASTG-TEST-0352]
+  assessment_controls: [ASSESS-EMULATOR-DETECTION, ASSESS-DEBUG-DETECTION]
+script: detect-emulator-debug-bypass.js
+params:
+  max_events_per_sec: {type: int, default: 30}
+emits: [detect.emulator, detect.debug]
+requires: {frida: ">=16"}
+verdict:
+  - when: {kind: detect.debug}
+    rule: MASTG-TEST-0352
+    result: CONFIRMED
+    confidence: HIGH
+    severity: INFO

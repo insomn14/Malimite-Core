@@ -25,14 +25,35 @@ class ProbeLintTests(unittest.TestCase):
     def test_android_probes_ship(self):
         self.assertEqual(
             sorted(self.catalog),
-            ["android.crypto.cipher-trace", "android.detect.root-frida", "android.ipc.intent-recv",
-             "android.net.pinning-bypass", "android.net.pinning-observe",
-             "android.storage.file-write", "android.storage.prefs-write", "android.webview.load"])
-        # Every probe is observe-only (passive) except the one sanctioned bypass, which the launcher and the
-        # runner both gate behind an explicit human confirmation.
+            ["android.biometric.auth-test",
+             "android.clipboard.write-trace",
+             "android.crypto.cipher-trace",
+             "android.detect.emulator-debug-bypass",
+             "android.detect.root-frida",
+             "android.detect.root-frida-bypass",
+             "android.ipc.intent-recv",
+             "android.keystore.key-trace",
+             "android.net.pinning-bypass",
+             "android.net.pinning-observe",
+             "android.storage.file-write",
+             "android.storage.prefs-write",
+             "android.ui.flag-secure-bypass",
+             "android.ui.touch-filter-probe",
+             "android.webview.debug-enable",
+             "android.webview.load"])
+        # Passive probes are observe-only; active probes modify runtime calls during testing;
+        # bypass probes deliberately disable security controls and require explicit launcher + runner confirmation.
         intrusive = {p.manifest.id: p.manifest.intrusiveness for p in self.catalog.values()
                      if p.manifest.intrusiveness != "passive"}
-        self.assertEqual(intrusive, {"android.net.pinning-bypass": "bypass"})
+        self.assertEqual(intrusive, {
+            "android.biometric.auth-test": "active",
+            "android.detect.emulator-debug-bypass": "bypass",
+            "android.detect.root-frida-bypass": "bypass",
+            "android.net.pinning-bypass": "bypass",
+            "android.ui.flag-secure-bypass": "active",
+            "android.ui.touch-filter-probe": "active",
+            "android.webview.debug-enable": "active",
+        })
 
     def test_no_probe_wraps_every_loaded_class(self):
         # Java.use over Java.enumerateLoadedClassesSync() blocked the Frida agent past its 25 s transport timeout

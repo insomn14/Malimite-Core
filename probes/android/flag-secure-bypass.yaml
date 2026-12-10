@@ -1,0 +1,25 @@
+id: android.ui.flag-secure-bypass
+version: 1.0.0
+platform: android
+title: Clear FLAG_SECURE on windows so screenshots can capture UI during lab testing
+category: UI_SECURITY
+phase: UI
+intrusiveness: active
+tests:
+  rules: [MASTG-TEST-0291, MASTG-TEST-0291b]
+  assessment_controls: [ASSESS-FLAG-SECURE]
+script: flag-secure-bypass.js
+params:
+  max_events_per_sec: {type: int, default: 20}
+emits: [runtime.flag_secure]
+requires: {frida: ">=16"}
+verdict:
+  - when: {kind: runtime.flag_secure}
+    rule: MASTG-TEST-0291
+    result: CONFIRMED
+    confidence: HIGH
+    severity: INFO
+  - when: {kind: runtime.flag_secure}
+    rule: MASTG-TEST-0291b
+    result: REFUTED
+    confidence: HIGH

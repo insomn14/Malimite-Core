@@ -1,0 +1,15 @@
+id: android.detect.root-frida-bypass
+version: 1.0.0
+platform: android
+title: Defeat root and Frida checks so protected apps run in lab sessions (intrusive bypass)
+category: ROOT_DETECTION
+phase: ENVIRONMENT
+intrusiveness: bypass
+tests:
+  rules: []
+  assessment_controls: [ASSESS-ROOT-DETECTION, ASSESS-FRIDA-DETECTION]
+script: detect-root-frida-bypass.js
+params:
+  max_events_per_sec: {type: int, default: 30}
+emits: [detect.root, detect.frida]
+requires: {frida: ">=16"}
