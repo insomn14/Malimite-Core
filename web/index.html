@@ -1128,7 +1128,8 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-send-btn{width:34px;height:34px;border:0;border-radius:10px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none;transition:opacity .12s}
 .chat-send-btn:hover{filter:brightness(1.08)}
 .chat-send-btn.stop{background:var(--red)}
-.chat-input:has(textarea:placeholder-shown) #chat-send{opacity:.45}
+.chat-input.is-drag{border-color:var(--accent);box-shadow:0 0 0 2px rgba(99,102,241,.18)}
+.chat-input:has(textarea:placeholder-shown):not(:has(.chat-attach-chip)) #chat-send{opacity:.45}
 .chat-note{margin-top:.5rem;font-size:.7rem;color:var(--muted)}
 .chat-attachments{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}
 .chat-queue{display:flex;flex-direction:column;gap:.25rem;margin-top:.45rem;padding:.4rem .55rem;border:1px solid #c7d2fe;border-radius:8px;background:#eef2ff;font-size:.76rem}
@@ -1145,7 +1146,7 @@ h3.chat-h{font-size:1.05rem;border-bottom:1px solid var(--border);padding-bottom
 .chat-sub-row{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.15rem 0}
 .chat-sub-task{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:28rem}
 .chat-attach-chip{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .55rem;border:1px solid var(--border);border-radius:999px;font-size:.75rem;background:var(--surface)}
-.chat-attach-chip img.chat-attach-thumb{width:18px;height:18px;object-fit:cover;border-radius:3px}
+.chat-attach-chip img.chat-attach-thumb{width:22px;height:22px;object-fit:cover;border-radius:4px}
 .chat-attach-chip button{border:none;background:none;cursor:pointer;color:var(--muted);font-size:.95rem;line-height:1;padding:0 0 0 .1rem}
 .chat-attach-chip button:hover{color:var(--red)}
 .chat-msg-images{display:flex;flex-wrap:wrap;gap:.4rem;margin:.35rem 0}
@@ -1594,6 +1595,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 /* The Dynamic tab gets the mockup's width (1440px) so the console's three columns fit; focus mode also hides the
    scan header and tabs (the focus bar links back). Other tabs keep the 1100px page. */
 #app:has(.dyn-stack){max-width:1440px}
+#app:has(.dyn-stack.is-focus),#app:has(.dynlc.has-ai){max-width:min(1680px,100%);padding:1rem 1.25rem}
 #app:has(.dyn-stack.is-focus)>.sd-head,#app:has(.dyn-stack.is-focus)>.sd-tabs{display:none}
 /* Session console (mockup screen 3) and session results (screen 4) */
 .dyn-pill{display:inline-flex;align-items:center;padding:.15rem .6rem;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:.74rem;color:#374151}
@@ -1645,11 +1647,11 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-sort{display:inline-flex;align-items:center;gap:.3rem;flex:none}
 .dyn-sort select{height:32px;font-size:.8rem;padding:0 .5rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text)}
 .dyn-sort-dir{height:32px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .55rem;font-size:.78rem;font-weight:600;white-space:nowrap}
-.dynlc.has-ai{grid-template-columns:250px minmax(0,1fr) 390px}
+.dynlc.has-ai{grid-template-columns:224px minmax(0,1fr) clamp(320px,28vw,380px)}
 .dynlc.has-ai>.dynlc-rules{display:none}
 .dynlc.is-wide{grid-template-columns:minmax(0,1fr)}
 .dynlc.is-wide>.dynlc-side:not(.dynlc-ai){display:none}
-.dynlc.is-wide.has-ai{grid-template-columns:minmax(0,1fr) 390px}
+.dynlc.is-wide.has-ai{grid-template-columns:minmax(0,1fr) clamp(330px,30vw,400px)}
 .dyn-mode-pill{display:inline-flex;align-items:center;padding:.08rem .42rem;border-radius:999px;font-size:.7rem;font-weight:700;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;line-height:1.2}
 .btn-primary .dyn-mode-pill{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.35)}
 .dynlc-ai{display:flex;flex-direction:column;min-height:540px;max-height:calc(100vh - 110px);background:var(--surface)}
@@ -1828,9 +1830,20 @@ textarea.ctl.dyn-rep-ta-body{min-height:170px}
 .dynr-table td.t{white-space:normal;min-width:10rem}
 .dynr-table .sub{display:block;font-size:.72rem;color:#4b5563;margin-top:.15rem;white-space:normal}
 .dyn-stack{container-type:inline-size}
-@container (max-width:1240px){.dynlc.has-ai{grid-template-columns:240px minmax(0,1fr)}.dynlc.has-ai>.dynlc-ai{grid-column:1/-1;max-height:none}}
-@container (max-width:1150px){.dynlc{grid-template-columns:240px minmax(0,1fr)}.dynlc>.dynlc-rules{grid-column:1/-1}}
-@container (max-width:720px){.dynlc,.dynlc.no-rules,.dynlc.has-ai,.dynlc.is-wide.has-ai,.dynr{grid-template-columns:minmax(0,1fr)}.dynlc>.dynlc-main{order:-1}.dynr-dh .btn{margin-left:0}.dynlc-body,.dynlc-ai{max-height:none}}
+@container (max-width:1180px){
+  .dynlc.has-ai{grid-template-columns:minmax(0,1fr) clamp(300px,34cqi,360px)}
+  .dynlc.has-ai>.dynlc-main{grid-column:1;grid-row:1}
+  .dynlc.has-ai>.dynlc-ai{grid-column:2;grid-row:1 / span 2}
+  .dynlc.has-ai>.dynlc-side:not(.dynlc-ai){grid-column:1;grid-row:2;max-height:none}
+  .dynlc.has-ai>.dynlc-side:not(.dynlc-ai) .dynlc-body{max-height:240px}
+}
+@container (max-width:1150px){.dynlc:not(.has-ai){grid-template-columns:230px minmax(0,1fr)}.dynlc:not(.has-ai)>.dynlc-rules{grid-column:1/-1}}
+@container (max-width:780px){
+  .dynlc,.dynlc.no-rules,.dynlc.has-ai,.dynlc.is-wide.has-ai,.dynr{grid-template-columns:minmax(0,1fr)}
+  .dynlc>.dynlc-main,.dynlc.has-ai>.dynlc-main{grid-column:1;grid-row:auto;order:-1}
+  .dynlc.has-ai>.dynlc-ai,.dynlc.has-ai>.dynlc-side:not(.dynlc-ai){grid-column:1;grid-row:auto}
+  .dynr-dh .btn{margin-left:0}.dynlc-body,.dynlc-ai{max-height:none}
+}
 .dyn-strip{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding-bottom:.75rem;border-bottom:1px solid var(--border);margin-bottom:.75rem}
 .dyn-rec{display:inline-flex;align-items:center;gap:.4rem;padding:.25rem .6rem;border-radius:6px;font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;border:1px solid #b91c1c;color:#b91c1c;background:#fef2f2}
 .dyn-rec::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
@@ -4957,6 +4970,7 @@ function uiDialog(o) {
     const inerted = [...document.body.children].filter(e => e.tagName !== 'SCRIPT' && !e.hasAttribute('inert'));
     inerted.forEach(e => e.setAttribute('inert', ''));
     document.body.appendChild(ov);
+    if (typeof o.onOpen === 'function') o.onOpen(ov);
     const inp = ov.querySelector('#' + uid + '-i');
     const okBtn = ov.querySelector('[data-r=ok]'), boxes = [...ov.querySelectorAll('[data-check]')];
     const allTicked = () => boxes.every(b => b.checked);
@@ -6784,7 +6798,9 @@ async function dynOpenCompare(id) {
             <td><span class="badge ${chgBadge(r.change)}">${esc(r.change.replace('_', ' '))}</span></td>
           </tr>`).join('')}</tbody></table></div>` : '<p class="muted">Neither finalized session has verdicts yet.</p>'}
         ${(ep.added_in_b || []).length ? `<h4 style="margin:.75rem 0 .25rem;font-size:.86rem">New HTTP endpoints in B (${ep.added_in_b.length})</h4>
-          <ul class="dyn-cmp-ep">${ep.added_in_b.slice(0, 20).map(u => `<li class="mono">${esc(u)}</li>`).join('')}</ul>` : ''}`;
+          <ul class="dyn-cmp-ep">${ep.added_in_b.slice(0, 20).map(u => `<li class="mono">${esc(u)}</li>`).join('')}</ul>` : ''}
+        ${(ep.removed_from_a || []).length ? `<h4 style="margin:.75rem 0 .25rem;font-size:.86rem">Only in A (${ep.removed_from_a.length})</h4>
+          <ul class="dyn-cmp-ep">${ep.removed_from_a.slice(0, 20).map(u => `<li class="mono">${esc(u)}</li>`).join('')}</ul>` : ''}`;
     } catch (e) {
       box.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
     }
@@ -6795,7 +6811,7 @@ async function dynOpenCompare(id) {
         <label style="flex:1;min-width:12rem;font-size:.82rem">Session A <select class="ctl" id="dyn-cmp-a">${opts(aDef)}</select></label>
         <label style="flex:1;min-width:12rem;font-size:.82rem">Session B <select class="ctl" id="dyn-cmp-b">${opts(bDef)}</select></label>
       </div>
-      <div id="dyn-cmp-body"><div class="loading"><div class="spinner"></div></div></div>`,
+      <div id="dyn-cmp-body" style="max-height:55vh;overflow:auto"><div class="loading"><div class="spinner"></div></div></div>`,
     onOpen: ov => {
       ov.querySelectorAll('#dyn-cmp-a,#dyn-cmp-b').forEach(el => el.addEventListener('change', () => renderDiff(ov)));
       renderDiff(ov);
@@ -10614,7 +10630,7 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
   // Enter/Send themselves.
   if (st.prefill) { $in.value = st.prefill; st.prefill = null; st.draft = $in.value; }
   else if (st.draft) { $in.value = st.draft; }
-  const idlePh = compact ? 'Ask about live traffic, probes, or findings… (Enter to send)' : 'Ask about this scan… (Enter to send, Shift+Enter for newline)';
+  const idlePh = compact ? 'Ask or paste screenshot… (Enter to send)' : 'Ask about this scan or paste a screenshot (Ctrl+V)… (Enter to send, Shift+Enter for newline)';
   const busyPh = compact ? 'Keep typing next prompt while AI answers… (Enter to queue)' : 'Keep typing your next prompt while the AI finishes… (Enter to queue)';
   const syncSendBtn = b => {
     const snd = document.getElementById('chat-send');
@@ -11080,6 +11096,7 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
     box.querySelectorAll('[data-remove]').forEach(b => {
       b.onclick = () => { st.attachedFiles.splice(Number(b.dataset.remove), 1); renderAttachment(); };
     });
+    syncSendBtn(st.busy);
   }
 
   // DeepSeek-Harness-sized limits: generous per-file text cap, a handful of files per message.
@@ -11089,6 +11106,8 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
   const MAX_ATTACH_IMAGE_BYTES = 5 * 1024 * 1024;
   const MAX_ATTACH_COUNT = 5;
   const IMAGE_EXT_MEDIA_TYPE = {png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif'};
+  const IMAGE_MEDIA_EXT = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'};
+  const SUPPORTED_IMAGE_TYPES = new Set(Object.keys(IMAGE_MEDIA_EXT));
 
   function fileToBase64(file) {
     return new Promise((resolve, reject) => {
@@ -11099,22 +11118,83 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
     });
   }
 
-  async function addAttachment(file) {
+  function convertImageBlobToPng(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || img.width || 1;
+          canvas.height = img.naturalHeight || img.height || 1;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) { reject(new Error('canvas unsupported')); return; }
+          ctx.drawImage(img, 0, 0);
+          canvas.toBlob(out => out ? resolve(out) : reject(new Error('PNG conversion failed')), 'image/png');
+        } catch (err) { reject(err); } finally { URL.revokeObjectURL(url); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('unsupported image format')); };
+      img.src = url;
+    });
+  }
+
+  function nextScreenshotName(mediaType) {
+    const ext = IMAGE_MEDIA_EXT[mediaType] || 'png';
+    const used = new Set(st.attachedFiles.map(f => f.name));
+    let n = 1;
+    while (used.has(`screenshot-${n}.${ext}`)) n++;
+    return `screenshot-${n}.${ext}`;
+  }
+
+  function clipboardImageFiles(dt) {
+    if (!dt) return [];
+    const fromItems = [];
+    for (const item of Array.from(dt.items || [])) {
+      if (item.kind !== 'file') continue;
+      const t = String(item.type || '').split(';', 1)[0].trim().toLowerCase();
+      if (!t.startsWith('image/')) continue;
+      const f = item.getAsFile();
+      if (f) fromItems.push(f);
+    }
+    if (fromItems.length) return fromItems;
+    return Array.from(dt.files || []).filter(f => {
+      const t = String(f.type || '').split(';', 1)[0].trim().toLowerCase();
+      const ext = ((f.name || '').split('.').pop() || '').toLowerCase();
+      return t.startsWith('image/') || !!IMAGE_EXT_MEDIA_TYPE[ext];
+    });
+  }
+
+  async function addAttachment(file, opts = {}) {
     if (st.attachedFiles.length >= MAX_ATTACH_COUNT) {
       showErr(`You can attach at most ${MAX_ATTACH_COUNT} files per message. Remove one first.`);
       return;
     }
-    const ext = (file.name.split('.').pop() || '').toLowerCase();
-    const mediaType = file.type && file.type.startsWith('image/') ? file.type : IMAGE_EXT_MEDIA_TYPE[ext];
-    if (mediaType) {
-      if (file.size > MAX_ATTACH_IMAGE_BYTES) {
-        showErr(`"${file.name}" is too large (${file.size.toLocaleString()} bytes, max ${MAX_ATTACH_IMAGE_BYTES.toLocaleString()}). Use a smaller image.`);
+    const rawName = (file.name || '').trim();
+    const ext = (rawName.split('.').pop() || '').toLowerCase();
+    const rawType = String(file.type || '').split(';', 1)[0].trim().toLowerCase();
+    const isImage = rawType.startsWith('image/') || !!IMAGE_EXT_MEDIA_TYPE[ext];
+    if (isImage) {
+      let blob = file;
+      let mediaType = SUPPORTED_IMAGE_TYPES.has(rawType) ? rawType : (IMAGE_EXT_MEDIA_TYPE[ext] || '');
+      if (!mediaType) {
+        try {
+          blob = await convertImageBlobToPng(file);
+          mediaType = 'image/png';
+        } catch (err) {
+          showErr(`"${rawName || 'Clipboard image'}" could not be converted (${err.message}). Supported images: PNG, JPEG, WebP, GIF.`);
+          return;
+        }
+      }
+      const genericClipboardName = !rawName || /^(image|clipboard|pasted|blob)(\.[a-z0-9]+)?$/i.test(rawName);
+      const name = (opts.fromClipboard && genericClipboardName) || !rawName ? nextScreenshotName(mediaType) : rawName;
+      if (blob.size > MAX_ATTACH_IMAGE_BYTES) {
+        showErr(`"${name}" is too large (${blob.size.toLocaleString()} bytes, max ${MAX_ATTACH_IMAGE_BYTES.toLocaleString()}). Use a smaller image.`);
         return;
       }
       let b64;
-      try { b64 = await fileToBase64(file); }
-      catch (err) { showErr('Could not read "' + file.name + '": ' + err.message); return; }
-      st.attachedFiles.push({kind: 'image', name: file.name, content: b64, mediaType});
+      try { b64 = await fileToBase64(blob); }
+      catch (err) { showErr('Could not read "' + name + '": ' + err.message); return; }
+      st.attachedFiles.push({kind: 'image', name, content: b64, mediaType});
       renderAttachment();
       return;
     }
@@ -11133,15 +11213,19 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
     renderAttachment();
   }
 
+  async function attachFiles(files, opts = {}) {
+    if (!files?.length) return;
+    showErr('');
+    for (const file of files) {
+      await addAttachment(file, opts);   // sequential: each call's own error must not be clobbered by the next
+    }
+  }
+
   document.getElementById('chat-attach').onclick = () => document.getElementById('chat-file').click();
   document.getElementById('chat-file').onchange = async e => {
     const picked = Array.from(e.target.files || []);
     e.target.value = '';   // lets the same file(s) be re-picked later
-    if (!picked.length) return;
-    showErr('');
-    for (const file of picked) {
-      await addAttachment(file);   // sequential: each call's own error must not be clobbered by the next
-    }
+    await attachFiles(picked);
   };
 
   document.getElementById('chat-export').onclick = () => exportChat(id, st, detail);
@@ -11223,6 +11307,30 @@ async function mountAssistantChat(el, id, detail, opts = {}) {
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send($in.value); }
   };
+  $in.addEventListener('paste', async e => {
+    const imgs = clipboardImageFiles(e.clipboardData);
+    if (!imgs.length) return;
+    e.preventDefault();
+    await attachFiles(imgs, {fromClipboard: true});
+  });
+  const $chatBox = $in.closest('.chat-input');
+  if ($chatBox) {
+    $chatBox.addEventListener('dragover', e => {
+      if (!Array.from(e.dataTransfer?.types || []).includes('Files')) return;
+      e.preventDefault();
+      $chatBox.classList.add('is-drag');
+    });
+    $chatBox.addEventListener('dragleave', e => {
+      if (!$chatBox.contains(e.relatedTarget)) $chatBox.classList.remove('is-drag');
+    });
+    $chatBox.addEventListener('drop', async e => {
+      const files = Array.from(e.dataTransfer?.files || []);
+      $chatBox.classList.remove('is-drag');
+      if (!files.length) return;
+      e.preventDefault();
+      await attachFiles(files);
+    });
+  }
   document.getElementById('chat-msgs').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.p) send(b.dataset.p);

@@ -697,6 +697,66 @@ const api = async (path, opts) => {{
         self.assertTrue(out["afterHasResp"])
         self.assertEqual(out["histLen"], 1)
 
+    def test_compare_sessions_modal_invokes_onOpen_and_fetches_diff(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn("if (typeof o.onOpen === 'function') o.onOpen(ov);", src)
+        fns = "\n\n".join([
+            _function(src, "esc"),
+            _function(src, "escAttr"),
+            _function(src, "dynSessNo"),
+            f"async {_function(src, 'dynOpenCompare')}",
+        ])
+        script = f"""
+let opened = false;
+const els = {{
+  '#dyn-cmp-a': {{ value: 's1', addEventListener() {{}} }},
+  '#dyn-cmp-b': {{ value: 's2', addEventListener() {{}} }},
+  '#dyn-cmp-body': {{ innerHTML: '' }},
+}};
+const ov = {{
+  querySelector: s => els[s] || null,
+  querySelectorAll: () => [els['#dyn-cmp-a'], els['#dyn-cmp-b']],
+}};
+const uiDialog = async (o) => {{
+  if (typeof o.onOpen === 'function') {{ opened = true; await o.onOpen(ov); }}
+}};
+const dynView = {{
+  scanId: 'scan-1',
+  sessions: [
+    {{ session_id: 's2', mode: 'manual', device_label: 'Phone', state: 'done' }},
+    {{ session_id: 's1', mode: 'manual', device_label: 'Phone', state: 'aborted' }},
+  ],
+}};
+const apiCalls = [];
+const api = async (u) => {{
+  apiCalls.push(u);
+  return {{
+    summary: {{ total_rules: 2, confirmed_new: 1, resolved: 0 }},
+    verdict_diff: [{{ rule_id: 'MASTG-TEST-0232', verdict_a: null, verdict_b: 'CONFIRMED', change: 'confirmed_new' }}],
+    endpoints: {{ added_in_b: ['GET https://api.example.com/v1/me'], removed_from_a: [] }},
+  }};
+}};
+{fns}
+(async () => {{
+  await dynOpenCompare('scan-1');
+  await new Promise(r => setTimeout(r, 10));
+  console.log(JSON.stringify({{ opened, apiCalls, body: els['#dyn-cmp-body'].innerHTML }}));
+}})();
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["opened"])
+        self.assertEqual(out["apiCalls"], ["/scans/scan-1/dynamic/compare?a=s1&b=s2"])
+        self.assertIn("MASTG-TEST-0232", out["body"])
+        self.assertIn("CONFIRMED", out["body"])
+        self.assertIn("api.example.com/v1/me", out["body"])
+
+    def test_live_console_keeps_ai_panel_docked_on_right_down_to_780px(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn(".dynlc.has-ai>.dynlc-ai{grid-column:2;grid-row:1 / span 2}", src)
+        self.assertNotIn("@container (max-width:1240px){.dynlc.has-ai{grid-template-columns:240px minmax(0,1fr)}.dynlc.has-ai>.dynlc-ai{grid-column:1/-1", src)
+
     def test_human_readable_audit_log_helpers_filter_and_pagination(self):
         src = INDEX.read_text(encoding="utf-8")
         fns = "\n\n".join([
@@ -761,6 +821,73 @@ console.log(JSON.stringify({{ deduped, offline }}));
         ag_out = json.loads(ag_proc.stdout)
         self.assertEqual(ag_out["deduped"], "")
         self.assertIn("dyng-agents", ag_out["offline"])
+
+    def test_chat_composer_supports_clipboard_screenshot_paste_and_drop(self):
+        src = INDEX.read_text(encoding="utf-8")
+        for marker in (
+            ".chat-input.is-drag",
+            ".chat-input:has(textarea:placeholder-shown):not(:has(.chat-attach-chip)) #chat-send{opacity:.45}",
+            "$in.addEventListener('paste', async e =>",
+            "clipboardImageFiles(e.clipboardData)",
+            "$chatBox.addEventListener('drop', async e =>",
+        ):
+            self.assertIn(marker, src)
+
+        block = src[src.index("  function renderAttachment() {"):src.index("  document.getElementById('chat-attach').onclick =")]
+        script = f"""
+const box = {{ hidden: true, innerHTML: '', querySelectorAll: () => [] }};
+const errors = [];
+let sendSyncs = [];
+const st = {{ busy: false, attachedFiles: [] }};
+const esc = s => String(s);
+const showErr = msg => errors.push(msg);
+const syncSendBtn = b => sendSyncs.push({{ busy: b, count: st.attachedFiles.length }});
+const document = {{ getElementById: id => id === 'chat-attachment' ? box : null }};
+class FileReader {{
+  readAsDataURL(blob) {{
+    const raw = blob._bytes || 'PNG';
+    this.result = 'data:' + (blob.type || 'image/png') + ';base64,' + Buffer.from(raw).toString('base64');
+    queueMicrotask(() => this.onload && this.onload());
+  }}
+}}
+{block}
+(async () => {{
+  const textOnly = clipboardImageFiles({{ items: [{{ kind: 'string', type: 'text/plain', getAsFile: () => null }}], files: [] }});
+  const blankPng = {{ name: '', type: 'image/png', size: 12, _bytes: 'png1' }};
+  const genericPng = {{ name: 'image.png', type: 'image/png;charset=utf-8', size: 12, _bytes: 'png2' }};
+  const pasted = clipboardImageFiles({{
+    items: [
+      {{ kind: 'string', type: 'text/plain', getAsFile: () => null }},
+      {{ kind: 'file', type: 'image/png', getAsFile: () => blankPng }},
+      {{ kind: 'file', type: 'image/png', getAsFile: () => genericPng }},
+    ],
+    files: [blankPng, genericPng],
+  }});
+  await attachFiles(pasted, {{ fromClipboard: true }});
+  await attachFiles([{{ name: 'capture.webp', type: 'image/webp', size: 10, _bytes: 'webp1' }}]);
+  console.log(JSON.stringify({{
+    textOnlyCount: textOnly.length,
+    pastedCount: pasted.length,
+    attached: st.attachedFiles.map(f => ({{ kind: f.kind, name: f.name, mediaType: f.mediaType }})),
+    boxHidden: box.hidden,
+    sendSyncs,
+    errors,
+  }}));
+}})();
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["textOnlyCount"], 0)
+        self.assertEqual(out["pastedCount"], 2)
+        self.assertFalse(out["boxHidden"])
+        self.assertEqual(out["errors"], ["", ""])
+        self.assertEqual(out["attached"], [
+            {"kind": "image", "name": "screenshot-1.png", "mediaType": "image/png"},
+            {"kind": "image", "name": "screenshot-2.png", "mediaType": "image/png"},
+            {"kind": "image", "name": "capture.webp", "mediaType": "image/webp"},
+        ])
+        self.assertGreaterEqual(len(out["sendSyncs"]), 3)
 
 
 if __name__ == "__main__":
