@@ -757,6 +757,12 @@ const api = async (u) => {{
         self.assertIn(".dynlc.has-ai>.dynlc-ai{grid-column:2;grid-row:1 / span 2}", src)
         self.assertNotIn("@container (max-width:1240px){.dynlc.has-ai{grid-template-columns:240px minmax(0,1fr)}.dynlc.has-ai>.dynlc-ai{grid-column:1/-1", src)
 
+    def test_wide_view_keeps_full_width_under_1150px_container(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIn(".dynlc.is-wide,.dynlc.is-wide:not(.has-ai){grid-template-columns:minmax(0,1fr)}", src)
+        self.assertIn("@container (max-width:1150px){.dynlc:not(.has-ai):not(.is-wide){grid-template-columns:230px minmax(0,1fr)}.dynlc:not(.has-ai):not(.is-wide)>.dynlc-rules{grid-column:1/-1}}", src)
+        self.assertNotIn("@container (max-width:1150px){.dynlc:not(.has-ai){", src)
+
     def test_human_readable_audit_log_helpers_filter_and_pagination(self):
         src = INDEX.read_text(encoding="utf-8")
         fns = "\n\n".join([
@@ -888,6 +894,44 @@ class FileReader {{
             {"kind": "image", "name": "capture.webp", "mediaType": "image/webp"},
         ])
         self.assertGreaterEqual(len(out["sendSyncs"]), 3)
+
+    def test_api_handles_204_no_content_without_json_error(self):
+        src = INDEX.read_text(encoding="utf-8")
+        fn = src[src.index("async function api("):src.index("/* Plain <a href=")]
+        script = f"""
+const headers = h => h;
+const apiKey = () => '';
+const keyEl = () => null;
+const formatApiErrorDetail = d => String(d);
+const responses = [
+  {{ ok: true, status: 204, text: async () => '', json: async () => {{ throw new SyntaxError('Unexpected end of JSON input'); }} }},
+  {{ ok: true, status: 200, text: async () => '' }},
+  {{ ok: true, status: 200, text: async () => '{{"ok":true}}' }},
+];
+const fetch = async () => responses.shift();
+{fn}
+(async () => {{
+  const r204 = await api('/dynamic/probes/x', {{ method: 'DELETE' }});
+  const rEmpty = await api('/empty');
+  const rJson = await api('/ok');
+  console.log(JSON.stringify({{ r204, rEmpty, rJson }}));
+}})();
+"""
+        proc = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertIsNone(out["r204"])
+        self.assertIsNone(out["rEmpty"])
+        self.assertEqual(out["rJson"], {"ok": True})
+
+    def test_draft_approve_uses_styled_ui_confirm_instead_of_browser_confirm(self):
+        src = INDEX.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r'(?<![A-Za-z_])confirm\(', "\n".join(
+            l for l in src.splitlines() if not l.lstrip().startswith("//")
+        )))
+        fn = _function(src, "dynDraftDecide")
+        self.assertIn("await uiConfirm(", fn)
+        self.assertIn("Approve AI probe?", fn)
 
 
 if __name__ == "__main__":

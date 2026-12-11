@@ -45,7 +45,8 @@ BUILTIN: dict[str, dict[str, Any]] = {
 
 _READ_DYNAMIC = ["dynamic_list_sessions", "dynamic_get_events", "dynamic_get_flows",
                  "dynamic_get_flow_detail", "dynamic_get_verdicts", "dynamic_triage_session",
-                 "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session"]
+                 "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session",
+                 "dynamic_recon_controls"]
 _READ_SCAN = ["scan_overview", "get_vulnerabilities", "get_assessments", "get_manifest", "search_code",
               "get_source", "search_strings"]
 
@@ -75,14 +76,16 @@ BUILTIN.update({d["id"]: d for d in [
             "to disk or SharedPreferences in the clear. Compare the static finding with the events "
             "before you judge it. If no catalog probe covers what you need, draft a PASSIVE one — a "
             "draft is text until a human approves it.",
-            _READ_DYNAMIC + _READ_SCAN + ["dynamic_propose_probe", "dynamic_mark_evidence", "dynamic_tick_checklist"], "ask"),
+            _READ_DYNAMIC + _READ_SCAN + ["dynamic_propose_probe", "dynamic_trace_symbols",
+                                          "dynamic_mark_evidence", "dynamic_tick_checklist"], "ask"),
     _preset("poc-writer", "PoC Writer",
             "Drafts reproduction steps and probes. Everything it produces needs a human's accept.",
             "You write reproduction steps for a finding that a dynamic session already evidenced: exact "
             "steps, the event or flow each step is grounded in, and what a reader should see. Never "
             "claim a result you have no evidence for, and never present a draft as verified. Anything "
             "you produce is a proposal the analyst accepts or rejects.",
-            _READ_DYNAMIC + _READ_SCAN + ["dynamic_propose_probe", "dynamic_mark_evidence", "propose_finding"], "ask"),
+            _READ_DYNAMIC + _READ_SCAN + ["dynamic_propose_probe", "dynamic_trace_symbols",
+                                          "dynamic_mark_evidence", "propose_finding"], "ask"),
     _preset("device-operator", "Device Operator",
             "Starts, pauses, resumes, reattaches, navigates screens and stops sessions on the device. Every action approved by a human unless Bypass is on.",
             "You drive the device: start a session with the probes the plan names, inspect the UI hierarchy "

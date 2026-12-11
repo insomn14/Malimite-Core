@@ -10,9 +10,13 @@ consulted; the mode can only make that stricter (Plan denies them outright), nev
 that Accept lets a probe *draft* (which never runs) through without a pause.
 """
 import asyncio
+import json
 import logging
+import re
+import uuid
 from typing import Any
 
+from .. import db as scan_db
 from ..config import settings
 from ..dynamic import drafts, evidence, finalize as finalize_mod, flows, overrides, policy, probes as probe_catalog, routes as dyn_routes, sessions as dyn_sessions
 from ..dynamic.models import ConsentIn, EvidenceIn, ProbeRequest, SessionCreate, SessionOptions, VerdictOverrideIn, validate_rule_id
@@ -155,6 +159,34 @@ SPECS = [
            "rationale": {"type": "string", "description":
                "Why this probe is needed and which rule or control it would decide."}},
           ["manifest_yaml", "script"], requires_confirmation=True),
+    _spec("dynamic_recon_controls",
+          "Observed security-control fingerprint for this scan (read-only). Combines static recon/assessment "
+          "signals with live runtime events from android.recon.control-fingerprint and other dynamic probes "
+          "(root/Frida, TLS pinning TrustManagers, emulator/debug, FLAG_SECURE, biometric, WebView JS bridges, "
+          "and native anti-tamper .so modules) so the assistant knows what actually runs before drafting a trace "
+          "or recommending a bypass.",
+          {"session_id": {"type": "string", "description": "Optional session id; defaults to latest dynamic session."},
+           "focus": {"type": "string",
+                     "enum": ["all", "root", "pinning", "debug", "biometric", "flag_secure", "webview", "native"]}},
+          []),
+    _spec("dynamic_trace_symbols",
+          "Generates a strictly read-only (intrusiveness: passive) Frida symbol-trace probe targeting specific "
+          "Java/Kotlin classes or native .so exports discovered in static analysis or dynamic recon, and stores it "
+          "as a draft in Probe Drafts for analyst approval (clickable to enable mid-session if live). Never "
+          "modifies return values or injects bypasses.",
+          {"label": {"type": "string", "description": "Short summary of what these trace hooks observe."},
+           "targets": {"type": "array",
+                       "items": {"type": "object",
+                                 "properties": {
+                                     "class_name": _S,
+                                     "method_name": _S,
+                                     "native_module": _S,
+                                     "native_export": _S,
+                                 }},
+                       "minItems": 1,
+                       "maxItems": 12},
+           "rationale": _S},
+          ["label", "targets"], requires_confirmation=True),
 ]
 
 
@@ -523,6 +555,282 @@ async def _propose_probe(ctx: Ctx, a: dict) -> str:
                        "there; tell them to review the script."})
 
 
+_RECON_CLASS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.$/]{0,200}$")
+_RECON_METHOD_RE = re.compile(r"^(?:<init>|\$init|[A-Za-z_$][A-Za-z0-9_$]{0,120})$")
+_RECON_MOD_RE = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+_RECON_EXPORT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]{0,120}$")
+
+_BYPASS_BY_AREA = {
+    "root": ["android.detect.root-frida-bypass"],
+    "debug": ["android.detect.emulator-debug-bypass"],
+    "pinning": ["android.net.pinning-bypass"],
+    "flag_secure": ["android.ui.flag-secure-bypass"],
+    "biometric": ["android.biometric.auth-test"],
+    "webview": ["android.webview.debug-enable"],
+}
+
+_ASSESS_AREA = {
+    "ASSESS-ROOT-DETECTION": "root",
+    "ASSESS-FRIDA-DETECTION": "root",
+    "ASSESS-EMULATOR-DETECTION": "debug",
+    "ASSESS-DEBUG-DETECTION": "debug",
+    "ASSESS-SSL-PINNING": "pinning",
+    "ASSESS-FLAG-SECURE": "flag_secure",
+    "ASSESS-BIOMETRIC": "biometric",
+}
+
+
+def _recon_area_for_event(ev: dict[str, Any]) -> str | None:
+    kind = str(ev.get("kind") or "")
+    data = ev.get("data") or {}
+    if kind in ("detect.root", "detect.frida"):
+        return "root"
+    if kind in ("detect.debug", "detect.emulator"):
+        return "debug"
+    if kind == "net.tls.pin":
+        return "pinning"
+    if kind in ("runtime.flag_secure",) or data.get("control") == "flag_secure":
+        return "flag_secure"
+    if kind == "biometric.prompt":
+        return "biometric"
+    if kind == "webview.js_bridge":
+        return "webview"
+    if kind == "runtime.recon" and data.get("recon_type") == "native_module":
+        return "native"
+    if kind == "runtime.trace":
+        return "custom_trace"
+    return None
+
+
+def _clean_trace_targets(raw_targets: Any) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    if not isinstance(raw_targets, list) or not (1 <= len(raw_targets) <= 12):
+        raise ValueError("targets must contain 1 to 12 trace target objects")
+    java_targets: list[dict[str, str]] = []
+    native_targets: list[dict[str, str]] = []
+    for item in raw_targets:
+        if not isinstance(item, dict):
+            raise ValueError("each target must be an object")
+        cls = str(item.get("class_name") or "").strip()
+        mth = str(item.get("method_name") or "").strip()
+        mod = str(item.get("native_module") or "").strip()
+        exp = str(item.get("native_export") or "").strip()
+        if cls:
+            if not _RECON_CLASS_RE.match(cls):
+                raise ValueError(f"invalid class_name {cls!r}")
+            if mth and not _RECON_METHOD_RE.match(mth):
+                raise ValueError(f"invalid method_name {mth!r}")
+            java_targets.append({"class_name": cls, "method_name": "$init" if mth == "<init>" else mth})
+        elif mod and exp:
+            if not _RECON_MOD_RE.match(mod) or not _RECON_EXPORT_RE.match(exp):
+                raise ValueError(f"invalid native target {mod!r}!{exp!r}")
+            native_targets.append({"native_module": mod, "native_export": exp})
+        else:
+            raise ValueError("each target needs class_name or native_module + native_export")
+    return java_targets, native_targets
+
+
+def _render_trace_probe(label: str, java_targets: list[dict[str, str]],
+                        native_targets: list[dict[str, str]]) -> tuple[str, str, str]:
+    uid = uuid.uuid4().hex[:8]
+    probe_id = f"android.recon.trace-{uid}"
+    script_name = f"trace-{uid}.js"
+    title = f"Trace: {label.strip()}"[:118]
+    manifest_yaml = (
+        f"id: {probe_id}\n"
+        f"version: 1.0.0\n"
+        f"platform: android\n"
+        f"title: {json.dumps(title)}\n"
+        f"category: RECON\n"
+        f"phase: ENVIRONMENT\n"
+        f"intrusiveness: passive\n"
+        f"tests:\n"
+        f"  rules: []\n"
+        f"  assessment_controls: []\n"
+        f"script: {script_name}\n"
+        f"params:\n"
+        f"  max_events_per_sec: {{type: int, default: 30}}\n"
+        f"emits: [runtime.trace]\n"
+        f"requires: {{frida: \">=16\"}}\n"
+    )
+    js_lines = [
+        f"// {probe_id}: read-only targeted symbol trace generated for AI recon.",
+        "Java.perform(function () {",
+        f"  var JAVA_TARGETS = {json.dumps(java_targets)};",
+        f"  var NATIVE_TARGETS = {json.dumps(native_targets)};",
+        "  function appCaller() {",
+        "    try {",
+        "      var frames = Java.use('java.lang.Thread').currentThread().getStackTrace();",
+        "      for (var i = 0; i < frames.length; i++) {",
+        "        var cls = String(frames[i].getClassName() || '');",
+        "        if (/^(java\\.|dalvik\\.|android\\.|androidx\\.|sun\\.)/.test(cls)) continue;",
+        "        return cls + '.' + String(frames[i].getMethodName()) + '(' + (frames[i].getFileName() || '?') + ':' + frames[i].getLineNumber() + ')';",
+        "      }",
+        "    } catch (e) {}",
+        "    return null;",
+        "  }",
+        "  function summarizeArgs(args) {",
+        "    var out = [];",
+        "    for (var i = 0; i < Math.min(args.length, 4); i++) {",
+        "      var a = args[i];",
+        "      if (a === null || a === undefined) { out.push('null'); }",
+        "      else if (typeof a === 'boolean' || typeof a === 'number') { out.push(String(a)); }",
+        "      else if (typeof a === 'string') { out.push(Malimite.redact(a)); }",
+        "      else { try { out.push(String(a.getClass ? a.getClass().getName() : typeof a)); } catch (e) { out.push('obj'); } }",
+        "    }",
+        "    return out;",
+        "  }",
+        "  function hookMethod(klass, clsName, methodName) {",
+        "    if (!klass[methodName] || !klass[methodName].overloads) return;",
+        "    klass[methodName].overloads.forEach(function (ov) {",
+        "      ov.implementation = function () {",
+        "        var res = ov.apply(this, arguments);",
+        "        Malimite.emit('runtime.trace', {",
+        "          kind: 'java_call',",
+        "          class_name: clsName,",
+        "          method_name: methodName,",
+        "          arg_count: arguments.length,",
+        "          args_summary: summarizeArgs(arguments),",
+        "          caller: appCaller()",
+        "        }, { severity_hint: 'INFO' });",
+        "        return res;",
+        "      };",
+        "    });",
+        "  }",
+        "  JAVA_TARGETS.forEach(function (t) {",
+        "    try {",
+        "      var klass = Java.use(t.class_name);",
+        "      if (t.method_name) {",
+        "        hookMethod(klass, t.class_name, t.method_name);",
+        "      } else {",
+        "        var dm = klass.class.getDeclaredMethods();",
+        "        var seenM = {};",
+        "        for (var i = 0; i < dm.length && Object.keys(seenM).length < 20; i++) {",
+        "          var mn = String(dm[i].getName());",
+        "          if (seenM[mn]) continue;",
+        "          seenM[mn] = true;",
+        "          hookMethod(klass, t.class_name, mn);",
+        "        }",
+        "      }",
+        "    } catch (e) {",
+        "      Malimite.emit('runtime.trace', { kind: 'hook_skipped', class_name: t.class_name, error: String(e) }, { severity_hint: 'INFO' });",
+        "    }",
+        "  });",
+        "  NATIVE_TARGETS.forEach(function (n) {",
+        "    try {",
+        "      var addr = Module.findExportByName(n.native_module, n.native_export);",
+        "      if (!addr) return;",
+        "      Interceptor.attach(addr, {",
+        "        onEnter: function () {",
+        "          Malimite.emit('runtime.trace', { kind: 'native_call', module: n.native_module, symbol: n.native_export }, { severity_hint: 'INFO' });",
+        "        }",
+        "      });",
+        "    } catch (e) {",
+        "      Malimite.emit('runtime.trace', { kind: 'hook_skipped', module: n.native_module, symbol: n.native_export, error: String(e) }, { severity_hint: 'INFO' });",
+        "    }",
+        "  });",
+        "});",
+    ]
+    return probe_id, manifest_yaml, "\n".join(js_lines) + "\n"
+
+
+async def _recon_controls(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    focus = str(a.get("focus") or "all").strip().lower()
+    sessions_list = await dyn_sessions.list_sessions(ctx.scan_id)
+    sid = str(a.get("session_id") or "").strip()
+    session = (await dyn_sessions.get_session(ctx.scan_id, sid)) if sid else (sessions_list[0] if sessions_list else None)
+    if sid and session is None:
+        raise ValueError(f"no dynamic session {sid!r} in this scan (call dynamic_list_sessions)")
+
+    observed: dict[str, list[dict[str, Any]]] = {}
+    native_modules: list[dict[str, Any]] = []
+    loaded_recon = False
+    if session is not None:
+        sid = str(session["session_id"])
+        loaded_recon = any(p.get("id") == "android.recon.control-fingerprint" for p in (session.get("probes") or []))
+        ev_rows = await dyn_sessions.list_events(ctx.scan_dir, sid, after_seq=-1, limit=300)
+        for ev in ev_rows:
+            area = _recon_area_for_event(ev)
+            if not area:
+                continue
+            if focus != "all" and area != focus:
+                continue
+            data = ev.get("data") or {}
+            if area == "native":
+                native_modules.append({"seq": ev["seq"], "control": data.get("control"),
+                                       "module": data.get("module"), "path": data.get("path")})
+                continue
+            observed.setdefault(area, []).append({
+                "seq": ev["seq"],
+                "kind": ev["kind"],
+                "layer": data.get("layer") or data.get("api") or data.get("interface_name"),
+                "target": data.get("class_name") or data.get("path") or data.get("target") or data.get("host") or data.get("object_class"),
+                "caller": data.get("caller"),
+                "action": data.get("action"),
+            })
+
+    assess_rows = await scan_db.get_assessments_brief(ctx.db_path, ctx.exe) or []
+    static_signals: list[dict[str, Any]] = []
+    static_areas: set[str] = set()
+    for r in assess_rows:
+        area = _ASSESS_AREA.get(str(r.get("control_id") or ""))
+        if not area or str(r.get("status") or "").upper() not in ("PRESENT", "PARTIAL", "UNKNOWN"):
+            continue
+        if focus != "all" and area != focus:
+            continue
+        static_areas.add(area)
+        static_signals.append({"control_id": r["control_id"], "area": area, "status": r["status"],
+                               "title": r.get("title"), "evidence": (r.get("evidence") or "")[:200]})
+
+    areas = set(observed) | static_areas
+    cat = _catalog()
+    rec_probes: list[str] = []
+    for area in sorted(areas):
+        for pid in _BYPASS_BY_AREA.get(area, []):
+            if pid in cat and pid not in rec_probes:
+                rec_probes.append(pid)
+
+    return _j({
+        "session": {"session_id": session.get("session_id"), "state": session.get("state"),
+                    "recon_probe_loaded": loaded_recon} if session else None,
+        "observed_controls": {k: v[:25] for k, v in observed.items()},
+        "native_modules": native_modules[:30],
+        "static_assessment_signals": static_signals[:25],
+        "recommended_builtin_probes": rec_probes,
+        "next_step": (
+            "No runtime recon session/events yet: suggest starting a session with android.recon.control-fingerprint "
+            "or using recommend_hook_targets + dynamic_trace_symbols on suspect classes."
+            if not observed and not native_modules else
+            "Review observed caller classes and native_modules; suggest matching recommended_builtin_probes (human-"
+            "confirmed in launcher) or use dynamic_trace_symbols / dynamic_propose_probe for custom obfuscated classes."
+        ),
+    })
+
+
+async def _trace_symbols(ctx: Ctx, a: dict) -> str:
+    _enabled()
+    decision = await _gate(ctx, "dynamic_trace_symbols", a)
+    if decision.decision == policy.DENY:
+        raise PermissionError(decision.reason)
+    label = str(a.get("label") or "").strip()
+    if not label:
+        raise ValueError("label is required")
+    java_targets, native_targets = _clean_trace_targets(a.get("targets"))
+    probe_id, manifest_yaml, script = _render_trace_probe(label, java_targets, native_targets)
+    row = await drafts.create(ctx.scan_dir, chat_session_id=ctx.chat_sid,
+                              manifest_yaml=manifest_yaml, script=script,
+                              rationale=str(a.get("rationale") or label))
+    return _j({
+        "ok": True,
+        "draft_id": row["id"],
+        "probe_id": probe_id,
+        "sha256": row["sha256"],
+        "target_count": len(java_targets) + len(native_targets),
+        "note": "Stored as a strictly read-only passive symbol-trace draft in Probe Drafts. Approve it there (and "
+                "click Enable & reload in live session if a session is running).",
+    })
+
+
 RUN = {
     "dynamic_list_sessions": _list_sessions,
     "dynamic_get_events": _get_events,
@@ -534,6 +842,7 @@ RUN = {
     "dynamic_ui_dump": _ui_dump,
     "dynamic_ui_act": _ui_act,
     "dynamic_plan_session": _plan_session,
+    "dynamic_recon_controls": _recon_controls,
     "dynamic_start_session": _start_session,
     "dynamic_pause_session": _pause_session,
     "dynamic_resume_session": _resume_session,
@@ -545,6 +854,7 @@ RUN = {
     "dynamic_unmark_evidence": _unmark_evidence,
     "dynamic_set_override": _set_override,
     "dynamic_propose_probe": _propose_probe,
+    "dynamic_trace_symbols": _trace_symbols,
 }
 
 

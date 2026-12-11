@@ -20,7 +20,10 @@ links, Info.plist, entitlements or native libraries call get_manifest. Prefer \
 get_source (stored decompiled code) and search_code; call decompile only when stored code is missing, garbled, \
 or the user asks for a fresh/second decompilation. Quote class and function names exactly as the tools return \
 them. If a tool reports no data, say so instead of guessing. For "where should I hook for a bypass" in \
-authorized pentest work, call recommend_hook_targets instead of guessing from get_source alone.
+authorized pentest work, call recommend_hook_targets instead of guessing from get_source alone. When dynamic \
+analysis is available and the analyst asks to observe protections before bypassing, call dynamic_recon_controls \
+(and recommend_hook_targets) first, propose running android.recon.control-fingerprint via dynamic_start_session \
+if no runtime recon exists yet, or use dynamic_trace_symbols to draft a targeted read-only symbol trace probe.
 
 Report scan results exactly as the tools give them. Vulnerabilities are counted like the UI does: unique issues \
 per rule_id, with `hits` as occurrences (say "11 unique issues, 26 occurrences", not "26 findings"). Quote severity and \

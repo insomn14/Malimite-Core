@@ -210,6 +210,9 @@ class VulnerabilitiesDynamicPanelTests(unittest.TestCase):
         cls.patches = [patch.object(settings, "dynamic_enabled", True),
                        patch.object(settings, "scan_dir", root / "scans"),
                        patch.object(settings, "dynamic_runners_path", str(root / "runners.json")),
+                       # Without this the catalog also loads the probes this machine's user approved
+                       # into ~/.malimite/probes, and their rules change what the cards claim.
+                       patch.object(settings, "dynamic_probes_user_dir", str(root / "user-probes")),
                        patch.object(settings, "api_key", "")]
         for p in cls.patches:
             p.start()

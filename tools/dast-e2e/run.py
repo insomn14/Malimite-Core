@@ -447,6 +447,18 @@ def start_services(a, repo: Path, work: Path, jar: Path, frida_server: str | Non
         return any(d["device_id"] == device_id for d in api.ok("GET", "/api/v1/dynamic/devices"))
     wait_for("runner device", device_listed, 60)
     check("runner connected and lists the device", True)
+
+    # An adb device is not allowed to host a session until a human turns it on in Devices & Runner
+    # (paired agents are allowed by pairing itself). Check the gate really refuses first, then open
+    # it the same way the UI does, so the rest of the run exercises an allowed device.
+    listed = next(d for d in api.ok("GET", "/api/v1/dynamic/devices") if d["device_id"] == device_id)
+    check("device allowlist: an adb device starts out refused", listed.get("allowlist") is False, listed)
+    allowed = api.ok("PUT", f"/api/v1/dynamic/devices/{device_id}/allowlist",
+                     body={"allowed": True, "reason": "dast-e2e"})
+    check("device allowlist: allowing it in Devices & Runner sticks",
+          allowed.get("allowed") is True
+          and next(d for d in api.ok("GET", "/api/v1/dynamic/devices")
+                   if d["device_id"] == device_id).get("allowlist") is True, allowed)
     return api, scans, device_id, runner_log
 
 

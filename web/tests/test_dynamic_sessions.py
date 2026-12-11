@@ -779,7 +779,7 @@ class RecoveryAndGatingTests(DynamicSessionTestCase):
             ["android.detect.emulator-debug-bypass", "android.detect.root-frida-bypass", "android.net.pinning-bypass"],
         )
         rows = self.client.get("/api/v1/dynamic/probes", params={"origin": "builtin"}).json()
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 17)
         self.assertTrue(all(len(r["sha256"]) == 64 for r in rows))
 
 

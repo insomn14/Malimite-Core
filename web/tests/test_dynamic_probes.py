@@ -35,6 +35,7 @@ class ProbeLintTests(unittest.TestCase):
              "android.keystore.key-trace",
              "android.net.pinning-bypass",
              "android.net.pinning-observe",
+             "android.recon.control-fingerprint",
              "android.storage.file-write",
              "android.storage.prefs-write",
              "android.ui.flag-secure-bypass",

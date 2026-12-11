@@ -463,6 +463,57 @@ class Phase2CopilotTriageTests(DynamicToolTestCase):
             self.assertFalse(ok)
             self.assertIn("No such flow", out)
 
+    async def test_recon_controls_and_trace_symbols_workflow(self):
+        await self._session(state="running", events=[
+            ("runtime.recon", {"recon_type": "native_module", "control": "anti_tamper_sdk",
+                               "module": "libtoolChecker.so", "path": "/data/app/lib/arm64/libtoolChecker.so"}),
+            ("net.tls.pin", {"layer": "recon.trust_manager", "class_name": "o.PinManager", "action": "recon_discovered"}),
+            ("detect.root", {"layer": "File.exists", "path": "/system/xbin/su",
+                             "caller": "com.example.SecGuard.isRooted(SecGuard.java:42)", "action": "recon_observed"}),
+        ])
+        assess = [{"control_id": "ASSESS-ROOT-DETECTION", "title": "Root detection", "status": "PRESENT", "evidence": "su"},
+                  {"control_id": "ASSESS-FLAG-SECURE", "title": "FLAG_SECURE", "status": "PRESENT", "evidence": "FLAG_SECURE"}]
+        with patch("web.app.db.get_assessments_brief", return_value=assess):
+            ok, out = await self.run_tool("dynamic_recon_controls", {"session_id": "s-1"})
+        self.assertTrue(ok, out)
+        recon = json.loads(out.replace("<tool_data>", "").replace("</tool_data>", ""))
+        self.assertEqual(recon["observed_controls"]["pinning"][0]["target"], "o.PinManager")
+        self.assertEqual(recon["observed_controls"]["root"][0]["caller"], "com.example.SecGuard.isRooted(SecGuard.java:42)")
+        self.assertEqual(recon["native_modules"][0]["module"], "libtoolChecker.so")
+        self.assertIn("android.detect.root-frida-bypass", recon["recommended_builtin_probes"])
+        self.assertIn("android.net.pinning-bypass", recon["recommended_builtin_probes"])
+        self.assertIn("android.ui.flag-secure-bypass", recon["recommended_builtin_probes"])
+
+        # Trace symbols generates a valid passive Frida draft and rejects unsafe identifiers
+        ok_tr, out_tr = await self.run_tool("dynamic_trace_symbols", {
+            "label": "Trace PinManager and SecGuard",
+            "targets": [{"class_name": "o.PinManager"},
+                        {"native_module": "libtoolChecker.so", "native_export": "JNI_OnLoad"}],
+            "rationale": "Observe exact pinning and root check calls before bypass.",
+        })
+        self.assertTrue(ok_tr, out_tr)
+        tr_data = json.loads(out_tr.replace("<tool_data>", "").replace("</tool_data>", ""))
+        self.assertTrue(tr_data["probe_id"].startswith("android.recon.trace-"))
+        self.assertEqual(tr_data["target_count"], 2)
+        from web.app.dynamic import drafts
+        saved = await drafts.get(self.scan_dir, tr_data["draft_id"])
+        self.assertIn("intrusiveness: passive", saved["manifest_yaml"])
+        self.assertIn("o.PinManager", saved["script"])
+        self.assertIn("libtoolChecker.so", saved["script"])
+        node = __import__("shutil").which("node")
+        if node:
+            js_file = self.scan_dir / "check-trace.js"
+            js_file.write_text(saved["script"], encoding="utf-8")
+            chk = __import__("subprocess").run([node, "--check", str(js_file)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        ok_bad, out_bad = await self.run_tool("dynamic_trace_symbols", {
+            "label": "bad",
+            "targets": [{"class_name": "com.foo; process.exit(1)"}],
+        })
+        self.assertFalse(ok_bad)
+        self.assertIn("invalid class_name", out_bad)
+
 
 class Phase3NavigationTests(DynamicToolTestCase):
     async def test_ui_dump_and_act_route_through_runner_rpc(self):

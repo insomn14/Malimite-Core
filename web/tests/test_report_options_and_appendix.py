@@ -187,6 +187,7 @@ class UiLogsBypassAndTemplateTests(unittest.TestCase):
         script = "\n".join([
             "const esc = s => String(s ?? '').replace(/[&<>\"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));",
             "const escAttr = esc;",
+            "const ico = () => '';",
             "const dynTimeMs = ms => '12:00:00.000';",
             "const dynTime = ms => '2026-12-09 12:00:00';",
             "const DYN_EV_CAP = 400;",

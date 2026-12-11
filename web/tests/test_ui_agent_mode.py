@@ -84,6 +84,10 @@ class ConfirmCardTests(unittest.TestCase):
                                      "reason": "Open settings screen"}})
         self.assertIn("120, 340", ui)
         self.assertIn("Open settings screen", ui)
+        tr = self._preview({"name": "dynamic_trace_symbols",
+                            "args": {"label": "Trace custom pinner",
+                                     "targets": [{"class_name": "com.app.NetPin", "method_name": "verify"}]}})
+        self.assertIn("com.app.NetPin.verify", tr)
 
 
 class ModeAndFloorTests(unittest.TestCase):
@@ -113,9 +117,11 @@ class ModeAndFloorTests(unittest.TestCase):
         for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
                      "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
                      "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
-                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe"):
+                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe",
+                     "dynamic_trace_symbols"):
             self.assertIn(tool, labels)
             self.assertIn(tool, _const(self.src, "CHAT_CONFIRM_TOOLS"))
+        self.assertIn("Security recon", _const(self.src, "DYN_PRESETS"))
 
     def test_the_safety_floor_lists_all_eight_rules(self):
         floor = _const(self.src, "DYN_AGENT_FLOOR")

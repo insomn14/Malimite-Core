@@ -697,6 +697,7 @@ class WriteToolTests(unittest.IsolatedAsyncioTestCase):
             "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
             "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
             "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe",
+            "dynamic_trace_symbols",
         }
         for spec in tools.TOOLS:
             if spec["name"] not in confirm_tools:

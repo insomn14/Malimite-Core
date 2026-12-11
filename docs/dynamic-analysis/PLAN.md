@@ -281,15 +281,36 @@ Hasil `GET /scans/{id}` ditambah `dynamic_session_count`, `dynamic_verdict_count
 
 Semua tool yang **menulis / menyentuh device** memakai `requires_confirmation=True` (mekanisme `tool_confirm_needed` / `awaiting_confirmation` di `loop.py` — tidak perlu infrastruktur baru). Tool baca-saja berjalan langsung.
 
-| Tool | Konfirmasi? | Fungsi |
-|---|---|---|
-| `dynamic_list_sessions` | tidak | Ringkas sesi scan ini |
-| `dynamic_get_events` | tidak | Query event/flow (filter kind, rentang seq; hasil dipotong `chat_tool_cap` dan **data sudah di-redact**) |
-| `dynamic_get_verdicts` | tidak | Verdict per finding |
-| `dynamic_plan_session` | tidak | Deterministik (seperti `recommend_hook_targets`): usulkan probe set dari finding + assessment terbuka |
-| `dynamic_start_session` | **ya** | Menampilkan device, probe, intrusiveness, flag intercept pada kartu konfirmasi; consent tetap dikumpulkan di UI (agen tidak boleh "menyetujui consent atas nama user") |
-| `dynamic_propose_probe` | **ya** | Menyimpan **draft** probe (JS + manifest) — tidak mengeksekusi; user wajib review di Probe Library |
-| `dynamic_stop_session` | **ya** (ringan) | Stop |
+Daftar di bawah adalah **seluruh 23 tool dynamic** yang terdaftar sekarang, dengan tier risikonya
+(§7.1) dan apakah ia berhenti untuk persetujuan manusia. Sumber kebenarannya tetap kode —
+`SPECS`/`RUN` di `web/app/agent/dynamic_tools.py` dan `TIERS` di `web/app/dynamic/policy.py`; tabel
+ini harus ikut diperbarui setiap tool ditambah.
+
+| Tool | Tier | Konfirmasi? | Fungsi |
+|---|---|---|---|
+| `dynamic_list_sessions` | read | tidak | Ringkas sesi scan ini |
+| `dynamic_get_events` | read | tidak | Query event (filter kind, rentang seq; dipotong `chat_tool_cap`, **data sudah di-redact**) |
+| `dynamic_get_flows` | read | tidak | Daftar flow HTTP yang tertangkap (host, metode, status, ukuran) |
+| `dynamic_get_flow_detail` | read | tidak | Satu flow beserta header/body yang sudah ter-redact |
+| `dynamic_get_verdicts` | read | tidak | Verdict per rule untuk sesi yang sudah di-finalize |
+| `dynamic_triage_session` | read | tidak | Ringkasan triage sesi: rule mana sudah diputuskan, mana belum |
+| `dynamic_list_overrides` | read | tidak | Override verdict yang dibuat reviewer |
+| `dynamic_ui_dump` | read | tidak | Hierarki UI layar yang sedang tampil (lewat RPC runner; tidak mengubah apa pun) |
+| `dynamic_plan_session` | read | tidak | Deterministik (seperti `recommend_hook_targets`): usulkan probe set dari finding + assessment terbuka |
+| `dynamic_recon_controls` | read | tidak | Fingerprint kontrol keamanan yang **benar-benar jalan**: event runtime (root/Frida, TrustManager, FLAG_SECURE, biometric, WebView bridge, modul native anti-tamper) digabung sinyal assessment statis. Dibaca sebelum menyarankan bypass |
+| `dynamic_tick_checklist` | observe | **ya** | Centang satu langkah checklist guided mode |
+| `dynamic_finalize_session` | observe | **ya** | Finalize sesi: korelasi, verdict, tulis `dynamic_summary.json`, render ulang report |
+| `dynamic_mark_evidence` | observe | **ya** | Tandai satu flow sebagai bukti untuk sebuah rule |
+| `dynamic_unmark_evidence` | observe | **ya** | Lepas tanda bukti itu |
+| `dynamic_set_override` | observe | **ya** | Simpan override verdict milik reviewer (tidak mengubah hasil sesi) |
+| `dynamic_propose_probe` | observe | **ya** | Menyimpan **draft** probe (JS + manifest) — tidak mengeksekusi; user wajib review di Probe Library |
+| `dynamic_trace_symbols` | observe | **ya** | Menghasilkan draft probe trace simbol (`intrusiveness: passive`, maks. 12 target Java/native, identifier divalidasi regex). Tidak mengubah nilai balik; tetap draft sampai manusia menyetujuinya |
+| `dynamic_start_session` | modify_device | **ya** | Kartu konfirmasi memuat device, probe, intrusiveness, flag intercept; Approve di kartu itulah consent-nya |
+| `dynamic_pause_session` | modify_device | **ya** | Jeda capture |
+| `dynamic_resume_session` | modify_device | **ya** | Lanjutkan sesi yang dijeda |
+| `dynamic_reattach_session` | modify_device | **ya** | Pasang ulang Frida ke app yang prosesnya mati/ganti |
+| `dynamic_ui_act` | modify_device | **ya** | Tap/swipe/ketik/keycode/launch/back. Runner menolak (`out_of_scope`) kalau app target tidak sedang di depan |
+| `dynamic_stop_session` | modify_device | **ya** (ringan) | Stop |
 
 Mitigasi prompt-injection: **konten event/flow (header, body, log aplikasi) adalah data tak tepercaya** — dibungkus `wrap()` seperti output tool lain (`tools.py:wrap`), tidak pernah dijadikan instruksi; tool tulis tidak menerima parameter yang dapat meng-override consent/allowlist.
 
@@ -305,6 +326,11 @@ Tier risiko tool (field baru `risk` di `_spec`, selain `requires_confirmation` y
 | `observe` | load/unload probe **pasif** yang sudah approved, screenshot, fsdiff snapshot, buat **draft** probe / PoC steps | DENY (hanya lewat Plan card) | ALLOW | ALLOW |
 | `modify_device` | install/uninstall, clear data, kirim input UI, launch/kill app, probe `active` | DENY | ASK | ALLOW (dalam scope) |
 | `bypass_probe` | probe intrusiveness `bypass` (mis. pinning bypass) | DENY | ASK (+ harus sudah diaktifkan manusia di launcher) | ALLOW **hanya** bila diaktifkan manusia di launcher |
+
+> Implementasi: `TIERS` hanya punya tiga tier (`read`, `observe`, `modify_device`). Baris
+> `bypass_probe` **tidak** menjadi tier tersendiri — mengarmir probe `bypass` ditolak lantai keamanan
+> #4 di **semua** mode (`_bypass_requested()` di `policy.py`), termasuk Bypass. Jadi kolom Bypass pada
+> baris itu lebih longgar daripada yang benar-benar dibangun, dan itu disengaja.
 
 Mode **Plan** menghasilkan *Plan card* (langkah, tool, target, tier) — `POST .../agent/plan/{id}/approve` mengubah rencana menjadi antrean aksi dan (opsional) menaikkan mode ke Accept edits.
 
@@ -436,6 +462,17 @@ Estimasi kasar untuk 1 engineer penuh-waktu familiar dengan codebase (rentang, b
 | 1.1 | `runner`: koneksi WS + token, `android_adb` backend (list device, install, start frida-server, spawn/attach) | Device muncul di Devices |
 | 1.2 | `frida_host`: load probe hash-pinned, relay pesan → event envelope, redaksi di runner | Event masuk web |
 | 1.3 | Probe awal (pasif): `crypto-cipher-trace`, `prefs-write-trace`, `file-write-trace`, `webview-load`, `intent-recv`, `detect-root/frida` (observe-only) | 6 probe + lint |
+
+Katalog probe Android sekarang **17** (lihat `probes/android/`), terbagi:
+
+| Intrusiveness | Probe |
+|---|---|
+| `passive` | `android.clipboard.write-trace`, `android.crypto.cipher-trace`, `android.detect.root-frida`, `android.storage.file-write`, `android.ipc.intent-recv`, `android.keystore.key-trace`, `android.net.pinning-observe`, `android.storage.prefs-write`, `android.recon.control-fingerprint`, `android.webview.load` |
+| `active` | `android.biometric.auth-test`, `android.ui.flag-secure-bypass`, `android.ui.touch-filter-probe`, `android.webview.debug-enable` |
+| `bypass` | `android.detect.emulator-debug-bypass`, `android.detect.root-frida-bypass`, `android.net.pinning-bypass` |
+
+`android.recon.control-fingerprint` (passive, kategori `RECON`) adalah probe recon pra-bypass: ia memetakan modul native anti-tamper, TrustManager/CertificatePinner non-platform, serta panggilan pengecekan root/Frida/debugger, FLAG_SECURE, biometric dan WebView bridge **tanpa mengubah perilaku** — sumber data `dynamic_recon_controls`. Ia tidak memutuskan rule apa pun (`tests.rules: []`), jadi `dynamic_plan_session` tidak pernah mengusulkannya; preset **Security recon** di launcher dan prompt sistem yang menyebut namanya adalah jalan masuknya.
+
 | 1.4 | `sessions.py` state machine + persist + reconcile; `routes.py` REST + SSE (resume) | API |
 | 1.5 | UI: Devices, Session launcher + consent gate, Live console (timeline + filter + stop), review sesi | UX_DESIGN §layar 1–4 |
 | 1.6 | Test: unit + kontrak `FakeBackend`; E2E emulator manual | CI hijau |

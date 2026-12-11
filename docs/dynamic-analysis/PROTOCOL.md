@@ -58,7 +58,7 @@ added without breaking v1.
 | `clipboard` | `clipboard.write` |
 | `log` | `log.line`, `log.leak` |
 | `biometric` | `biometric.prompt` |
-| `runtime` | `runtime.error` |
+| `runtime` | `runtime.error`, `runtime.recon` (a security control a recon probe saw in use: `data.control` = `root_frida` / `anti_frida` / `anti_tamper_sdk` / `tls_native` / `flag_secure`, `recon_type` = `native_module` or `control_observed`, plus the app `caller` frame when there is one), `runtime.flag_secure`, `runtime.touch_filter`, `runtime.trace` (one call of a symbol a generated trace probe watches: `kind` = `java_call` / `native_call` / `hook_skipped`, `class_name`/`method_name` or `module`/`symbol`, `args_summary` already redacted) |
 | `runner` | `runner.progress`, `runner.dropped` (events dropped under backpressure; never dropped silently), `runner.frida_client` (`data`: `state` = `installing` / `ready` / `failed`, `version`, `match` = `exact` / `major`, `error` when failed; before Frida starts), `runner.launch` (`data`: `state` = `attaching` or `spawning` (sent in attach mode: Android 15+ or `MALIMITE_FRIDA_SPAWN=never`, or when the port guard is weaker than `token+iptables`; with `spawn`, `frida_guard`, `frida_guard_reason`, `notes`) or `waiting` (open the app now; `timeout_s`, `reason`, `notes`) or `attached` (attach mode: the probes are loaded and the app is observed from now on; `package`, `pid`, `notes`)) |
 
 Any other first segment is rejected.

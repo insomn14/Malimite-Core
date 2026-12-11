@@ -31,7 +31,8 @@ class DecideTests(unittest.TestCase):
         for mode in policy.MODES:
             for tool in ("dynamic_list_sessions", "dynamic_get_events", "dynamic_get_flows",
                          "dynamic_get_flow_detail", "dynamic_get_verdicts", "dynamic_triage_session",
-                         "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session"):
+                         "dynamic_list_overrides", "dynamic_ui_dump", "dynamic_plan_session",
+                         "dynamic_recon_controls"):
                 d = policy.decide(tool, {}, mode=mode)
                 self.assertEqual((d.decision, d.tier), (policy.ALLOW, "read"), (mode, tool))
 
@@ -39,7 +40,8 @@ class DecideTests(unittest.TestCase):
         for tool in ("dynamic_start_session", "dynamic_pause_session", "dynamic_resume_session",
                      "dynamic_reattach_session", "dynamic_ui_act", "dynamic_stop_session",
                      "dynamic_tick_checklist", "dynamic_finalize_session", "dynamic_mark_evidence",
-                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe"):
+                     "dynamic_unmark_evidence", "dynamic_set_override", "dynamic_propose_probe",
+                     "dynamic_trace_symbols"):
             d = policy.decide(tool, {}, mode="plan")
             self.assertEqual(d.decision, policy.DENY, tool)
             self.assertIn("plan_mode", d.reason)
@@ -50,6 +52,7 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.decide("dynamic_reattach_session", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_ui_act", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="ask").decision, policy.ASK)
+        self.assertEqual(policy.decide("dynamic_trace_symbols", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_mark_evidence", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_unmark_evidence", {}, mode="ask").decision, policy.ASK)
         self.assertEqual(policy.decide("dynamic_set_override", {}, mode="ask").decision, policy.ASK)
@@ -58,6 +61,7 @@ class DecideTests(unittest.TestCase):
 
     def test_accept_mode_lets_a_draft_through_but_still_asks_before_the_device(self):
         self.assertEqual(policy.decide("dynamic_propose_probe", {}, mode="accept").decision, policy.ALLOW)
+        self.assertEqual(policy.decide("dynamic_trace_symbols", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_mark_evidence", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_unmark_evidence", {}, mode="accept").decision, policy.ALLOW)
         self.assertEqual(policy.decide("dynamic_set_override", {}, mode="accept").decision, policy.ALLOW)
@@ -92,10 +96,12 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(policy.decide("dynamic_start_session", {}, mode=None).decision, policy.ASK)
 
     def test_bypass_is_only_offered_on_a_lab_device(self):
-        self.assertTrue(policy.is_lab_device("emulator-5554", "Pixel_7 API 33"))
-        self.assertTrue(policy.is_lab_device("abc123", "Lab phone"))
-        self.assertFalse(policy.is_lab_device("R5CT30XXXXX", "Galaxy S21"))
-        self.assertFalse(policy.is_lab_device("", ""))
+        # Stated here, never inherited: this machine's web/.env may set the admin override.
+        with patch.object(settings, "dynamic_agent_bypass_physical", False):
+            self.assertTrue(policy.is_lab_device("emulator-5554", "Pixel_7 API 33"))
+            self.assertTrue(policy.is_lab_device("abc123", "Lab phone"))
+            self.assertFalse(policy.is_lab_device("R5CT30XXXXX", "Galaxy S21"))
+            self.assertFalse(policy.is_lab_device("", ""))
         with patch.object(settings, "dynamic_agent_bypass_physical", True):
             self.assertTrue(policy.is_lab_device("R5CT30XXXXX", "Galaxy S21"))
 
@@ -244,14 +250,16 @@ class AuditAndModeTests(ASYNC):
 
     async def test_bypass_is_refused_on_a_physical_device_unless_the_admin_allowed_it(self):
         await self._session("phone", device_id="R5CT30XXXXX", device_label="Galaxy S21")
-        with self.assertRaises(ValueError) as e:
-            await policy.set_mode(self.scan_dir, "phone", "bypass", acknowledged=True)
-        self.assertIn("lab device", str(e.exception))
+        with patch.object(settings, "dynamic_agent_bypass_physical", False):   # not web/.env's value
+            with self.assertRaises(ValueError) as e:
+                await policy.set_mode(self.scan_dir, "phone", "bypass", acknowledged=True)
+            self.assertIn("lab device", str(e.exception))
         with patch.object(settings, "dynamic_agent_bypass_physical", True):
             self.assertTrue(await policy.set_mode(self.scan_dir, "phone", "bypass", acknowledged=True))
             self.assertEqual((await policy.session_mode(self.scan_dir))[0], "bypass")
         # With the flag off again the stored value no longer holds: it reads back as Plan.
-        self.assertEqual(await policy.session_mode(self.scan_dir), ("plan", "phone"))
+        with patch.object(settings, "dynamic_agent_bypass_physical", False):
+            self.assertEqual(await policy.session_mode(self.scan_dir), ("plan", "phone"))
 
     async def test_bypass_drops_to_plan_once_the_session_is_no_longer_live(self):
         await self._session("s-1")

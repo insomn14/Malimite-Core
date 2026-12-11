@@ -1649,7 +1649,7 @@ select.ctl.dec-more.on{border-color:#c3c6f2;background-color:#eef0ff;color:var(-
 .dyn-sort-dir{height:32px;display:inline-flex;align-items:center;gap:.25rem;padding:0 .55rem;font-size:.78rem;font-weight:600;white-space:nowrap}
 .dynlc.has-ai{grid-template-columns:224px minmax(0,1fr) clamp(320px,28vw,380px)}
 .dynlc.has-ai>.dynlc-rules{display:none}
-.dynlc.is-wide{grid-template-columns:minmax(0,1fr)}
+.dynlc.is-wide,.dynlc.is-wide:not(.has-ai){grid-template-columns:minmax(0,1fr)}
 .dynlc.is-wide>.dynlc-side:not(.dynlc-ai){display:none}
 .dynlc.is-wide.has-ai{grid-template-columns:minmax(0,1fr) clamp(330px,30vw,400px)}
 .dyn-mode-pill{display:inline-flex;align-items:center;padding:.08rem .42rem;border-radius:999px;font-size:.7rem;font-weight:700;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;line-height:1.2}
@@ -1837,7 +1837,7 @@ textarea.ctl.dyn-rep-ta-body{min-height:170px}
   .dynlc.has-ai>.dynlc-side:not(.dynlc-ai){grid-column:1;grid-row:2;max-height:none}
   .dynlc.has-ai>.dynlc-side:not(.dynlc-ai) .dynlc-body{max-height:240px}
 }
-@container (max-width:1150px){.dynlc:not(.has-ai){grid-template-columns:230px minmax(0,1fr)}.dynlc:not(.has-ai)>.dynlc-rules{grid-column:1/-1}}
+@container (max-width:1150px){.dynlc:not(.has-ai):not(.is-wide){grid-template-columns:230px minmax(0,1fr)}.dynlc:not(.has-ai):not(.is-wide)>.dynlc-rules{grid-column:1/-1}}
 @container (max-width:780px){
   .dynlc,.dynlc.no-rules,.dynlc.has-ai,.dynlc.is-wide.has-ai,.dynr{grid-template-columns:minmax(0,1fr)}
   .dynlc>.dynlc-main,.dynlc.has-ai>.dynlc-main{grid-column:1;grid-row:auto;order:-1}
@@ -2574,7 +2574,9 @@ async function api(path, opts={}) {
     err.status = r.status;
     throw err;
   }
-  return r.json();
+  if (r.status === 204 || r.status === 205) return null;
+  const text = await r.text();
+  return text ? JSON.parse(text) : null;
 }
 
 /* Plain <a href="/api/v1/..."> links cannot send the X-Api-Key header, so with a key set they are fetched with it
@@ -5851,6 +5853,7 @@ async function tabDynamic(el, id, detail, nav = {}) {
 const dynLaunch = {package: '', openRules: new Set(), titles: new Map()};
 const DYN_PRESETS = [
   ['findings', 'From static findings', "Picks the probes that can verify this scan's open findings."],
+  ['recon', 'Security recon', 'Observe-only fingerprint of root/Frida checks, pinning TrustManagers, FLAG_SECURE, biometrics, and native security SDKs before choosing a bypass.'],
   ['passive', 'Passive baseline', 'Every probe that only observes. Safe to run on any build.'],
   ['storage', 'Storage & crypto', 'SharedPreferences, files and Cipher usage.'],
   ['network', 'Network & pinning', 'TLS trust failures and WebView loads. Observes only: the pinning bypass is a separate choice under Custom.'],
@@ -5879,6 +5882,7 @@ function dynPresetProbes(key, probes, scanId = '', bundleId = '') {
   const auto = probes.filter(p => p.intrusiveness !== 'bypass'
     && (p.origin !== 'ai' || (!!scanId && p.scan_id === scanId) || (!!bundleId && p.package === bundleId)));
   if (key === 'findings') return auto.filter(p => p.rules.some(r => dynLaunch.openRules.has(r))).map(p => p.id);
+  if (key === 'recon') return auto.filter(p => ['android.recon.control-fingerprint', 'android.detect.root-frida', 'android.net.pinning-observe'].includes(p.id) || p.category === 'RECON').map(p => p.id);
   if (key === 'all') return auto.map(p => p.id);
   if (key === 'passive') return auto.filter(p => p.intrusiveness === 'passive').map(p => p.id);
   if (DYN_PRESET_CATS[key]) return auto.filter(p => DYN_PRESET_CATS[key].includes(p.category)).map(p => p.id);
@@ -6192,7 +6196,9 @@ const DYN_TOOL_TITLES = {
   dynamic_triage_session: 'Triage dynamic session',
   dynamic_list_overrides: 'List verdict overrides',
   dynamic_plan_session: 'Plan dynamic test run',
+  dynamic_recon_controls: 'Fingerprint runtime protections',
   dynamic_propose_probe: 'Draft custom Frida probe',
+  dynamic_trace_symbols: 'Generate read-only symbol trace probe',
   dynamic_start_session: 'Start dynamic session on device',
   dynamic_pause_session: 'Pause active session',
   dynamic_resume_session: 'Resume paused session',
@@ -6544,7 +6550,10 @@ async function dynDraftView(btn) {
 
 async function dynDraftDecide(btn) {
   const approve = btn.dataset.approve === '1';
-  if (approve && !confirm('Approve this probe into your probe directory? It will then be loadable in a session and run inside the app.')) return;
+  if (approve && !await uiConfirm(
+    'This adds the probe to your local hash-pinned probe directory so it can be enabled and loaded into a live app session.',
+    {title: 'Approve AI probe?', confirmLabel: 'Approve probe', icon: 'plug'}
+  )) return;
   const msg = document.getElementById('dyn-agent-msg');
   try {
     const res = await api(`/scans/${btn.dataset.scan}/dynamic/probe-drafts/${encodeURIComponent(btn.dataset.draft)}/decide`,
@@ -6638,7 +6647,7 @@ document.addEventListener('click', e => {
   if (act) dynDraftDecide(act);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && document.getElementById('dyn-draft-modal')) {
+  if (e.key === 'Escape' && document.getElementById('dyn-draft-modal') && !document.querySelector('.ui-dlg-ov')) {
     e.preventDefault();
     dynCloseDraftModal();
   }
@@ -9872,7 +9881,8 @@ const CHAT_CONFIRM_TOOLS = new Set(['propose_finding', 'apply_triage', 'dynamic_
                                     'dynamic_reattach_session', 'dynamic_ui_act', 'dynamic_stop_session',
                                     'dynamic_tick_checklist', 'dynamic_finalize_session',
                                     'dynamic_mark_evidence', 'dynamic_unmark_evidence',
-                                    'dynamic_set_override', 'dynamic_propose_probe']);
+                                    'dynamic_set_override', 'dynamic_propose_probe',
+                                    'dynamic_trace_symbols']);
 
 const CHAT_PROMPTS = [
   'Give me a security overview of this app',
@@ -9897,6 +9907,8 @@ const SLASH_COMMANDS = [
    template: '{finding}Please update the triage for this finding: '},
   {cmd: '/probe', label: 'Propose Frida probe', desc: 'Draft a custom Frida script probe for review and approval',
    template: 'Write a custom Frida probe for Android (use dynamic_propose_probe with Java.perform and Malimite.emit/Malimite.redact) to trace '},
+  {cmd: '/recon', label: 'Security recon', desc: 'Observe active root/pinning/native checks before selecting a bypass',
+   template: 'Check dynamic_recon_controls and recommend_hook_targets to see what protections this app uses, and draft a read-only symbol trace if needed.'},
 ];
 
 /* mini markdown (headings, bold/italic, `code`, fenced code, lists, tables, quotes, hr).
@@ -10133,6 +10145,14 @@ function chatConfirmPreviewHtml(tu) {
       <div class="chat-confirm-block"><div class="k">Manifest</div><pre class="chat-code">${esc(String(a.manifest_yaml || ''))}</pre></div>
       <div class="chat-confirm-block"><div class="k">Script</div><pre class="chat-code">${esc(String(a.script || ''))}</pre></div>`;
   }
+  if (tu.name === 'dynamic_trace_symbols') {
+    const targets = Array.isArray(a.targets) ? a.targets.map(t => t.class_name ? `${t.class_name}${t.method_name ? '.' + t.method_name : '.*'}` : `${t.native_module || ''}!${t.native_export || ''}`).join(', ') : '';
+    return `<div class="chat-confirm-fields">
+      <div><span class="k">Trace</span><span class="v">${esc(String(a.label || ''))}</span></div>
+      <div><span class="k">Targets</span><span class="v">${esc(targets)}</span></div>
+      <div><span class="k">Stored as</span><span class="v">passive read-only trace draft \u2014 approve in Probe drafts to run</span></div>
+    </div>${a.rationale ? `<div class="chat-confirm-block"><div class="k">Why</div><p>${esc(a.rationale)}</p></div>` : ''}`;
+  }
   return `<pre class="chat-code">${esc(JSON.stringify(a, null, 1))}</pre>`;
 }
 
@@ -10149,7 +10169,8 @@ const CHAT_CONFIRM_LABEL = {propose_finding: 'Add this finding to Vulnerabilitie
                             dynamic_mark_evidence: 'Attach this flow as evidence?',
                             dynamic_unmark_evidence: 'Remove this flow evidence mark?',
                             dynamic_set_override: 'Set reviewer verdict override?',
-                            dynamic_propose_probe: 'Store this probe draft for review?'};
+                            dynamic_propose_probe: 'Store this probe draft for review?',
+                            dynamic_trace_symbols: 'Generate read-only symbol trace draft?'};
 /* The consent the launcher's gate shows, repeated here because Approve on a dynamic_start_session
    card IS the consent: the assistant proposes the session, the analyst accepts it. Keep this in
    step with the launcher's consent dialog and with CONSENT_VERSION in agent/dynamic_tools.py. */
@@ -10179,7 +10200,7 @@ function chatToolHtml(tu, result) {
         <button type="button" class="btn btn-primary btn-sm" data-confirm-approve="${escAttr(tu.id)}">${ico('check')} Approve</button>
         <button type="button" class="btn btn-ghost btn-sm" data-confirm-decline="${escAttr(tu.id)}">Decline</button>
       </div>`}
-      ${tu.name === 'dynamic_propose_probe' && label === 'approved' ? `<div style="margin-top:.45rem"><button type="button" class="btn btn-outline btn-sm" onclick="dynOpenProbeDrafts()">${ico('plug')} Review &amp; approve in Probe drafts</button></div>` : ''}
+      ${(tu.name === 'dynamic_propose_probe' || tu.name === 'dynamic_trace_symbols') && label === 'approved' ? `<div style="margin-top:.45rem"><button type="button" class="btn btn-outline btn-sm" onclick="dynOpenProbeDrafts()">${ico('plug')} Review &amp; approve in Probe drafts</button></div>` : ''}
     </div>`;
   }
   const status = !result ? 'running' : (result.is_error || result.ok === false ? 'error' : 'ok');
@@ -13776,7 +13797,8 @@ async function assessDynFill(a) {
       api(`/scans/${ctx.id}/dynamic/history`).catch(() => null), api(`/scans/${ctx.id}/dynamic/sessions`).catch(() => [])]);
   } catch (_) { return; }   // no catalog, no box: the static guidance above still stands
   if (box !== document.getElementById('assess-dyn')) return;   // another control was opened meanwhile
-  const cover = probes.filter(p => (p.assessment_controls || []).includes(a.control_id));
+  const cover = probes.filter(p => (p.assessment_controls || []).includes(a.control_id)
+    && dynProbeMatchesScan(p, ctx.id, ctx.detail?.bundle_id || ''));
   if (!cover.length) return;
   const ids = new Set(cover.map(p => p.id)), rules = new Set(cover.flatMap(p => p.rules || []));
   const seen = (hist?.rules || []).filter(r => rules.has(r.rule_id) && r.effective);
@@ -14072,8 +14094,14 @@ async function tabVulnerabilities(el, id, detail) {
     vulnDyn.available = dynamicAvailable(detail);
     vulnDyn.byRule = {};
     if (vulnDyn.available) {
-      try { for (const p of await api('/dynamic/probes')) for (const r of p.rules || []) (vulnDyn.byRule[r] ||= []).push(p); }
-      catch (_) { vulnDyn.available = false; }
+      // An AI probe belongs to the scan it was written for: one written against another app must not
+      // claim it covers a rule here, because "Verify dynamically" hands this list to the launcher.
+      try {
+        for (const p of await api('/dynamic/probes')) {
+          if (!dynProbeMatchesScan(p, id, detail?.bundle_id || '')) continue;
+          for (const r of p.rules || []) (vulnDyn.byRule[r] ||= []).push(p);
+        }
+      } catch (_) { vulnDyn.available = false; }
     }
     const hasDyn = vulnDyn.available || findings.some(f => f.dyn_verdict);
     vulnDyn.over = {};

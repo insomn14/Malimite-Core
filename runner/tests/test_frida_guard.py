@@ -146,7 +146,7 @@ class SpawnTests(unittest.TestCase):
         events = []
         req = {"op": "start", "address": "127.0.0.1:1", "package": "com.example", "java_bridge": None,
                "token": "sekret", "spawn": False, "probes": []}
-        with patch.object(frida_worker, "combined_script", lambda *_: ""):
+        with patch.object(frida_worker, "combined_script", lambda *_, **__: ""):
             _, _, resume = frida_worker.start(fake, req, events.append)
         fake.manager.add_remote_device.assert_called_once_with("127.0.0.1:1", token="sekret")
         device.spawn.assert_not_called()
