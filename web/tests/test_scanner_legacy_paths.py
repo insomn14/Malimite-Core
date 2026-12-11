@@ -57,3 +57,13 @@ class LegacyScanPathTests(unittest.TestCase):
         outside.write_text("nope")
         mapped = scanner._remap_legacy_path(str(outside), self.scan_dir)
         self.assertIsNone(mapped)
+
+    def test_detail_carries_version_name_and_native_abis(self):
+        # The dynamic launcher shows the app version and compares the APK's lib/<abi>/ ABIs with the device's.
+        scanner._write_meta(self.scan_id, {"scan_id": self.scan_id, "filename": "a.apk", "state": "done",
+                                           "created_at": "2026-01-01T00:00:00+00:00"})
+        (self.scan_dir / "scan.json").write_text(json.dumps({
+            "platform": "ANDROID", "versionName": "4.2.0", "architectures": ["arm64-v8a"]}))
+        detail = scanner.get_scan_detail(self.scan_id)
+        self.assertEqual(detail.version_name, "4.2.0")
+        self.assertEqual(detail.architectures, ["arm64-v8a"])

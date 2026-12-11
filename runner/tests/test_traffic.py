@@ -4,7 +4,9 @@ import io
 import json
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from malimite_runner import mitm_addon, traffic
 from malimite_runner.events import validate_event
@@ -34,6 +36,38 @@ class FlowToEventTests(unittest.TestCase):
         self.assertEqual(data["req_headers"]["user-agent"], "okhttp")
         self.assertEqual(data["query"], "user=bob&token=<redacted>&page=2")
         self.assertEqual(data["req_body"]["size"], len(b"password=hunter2"))
+        self.assertEqual(data["req_body"]["preview"], "password=<redacted>")
+        self.assertTrue(data["req_body"]["redacted"])
+
+    def test_body_preview_redacts_json_secrets_and_skips_binary(self):
+        data = traffic.flow_to_data(_flow(
+            req_headers=[("Content-Type", "application/json")],
+            req_content=b'{"username":"alice","password":"pw1","nested":{"jwt":"aaa.bbb.ccc"}}',
+            resp_content=b'{"ok":true,"token":"tok99","role":"user"}',
+        ))
+        self.assertIn('"username": "alice"', data["req_body"]["preview"])
+        self.assertIn('"password": "<redacted>"', data["req_body"]["preview"])
+        self.assertIn('"jwt": "<redacted>"', data["req_body"]["preview"])
+        self.assertNotIn("pw1", data["req_body"]["preview"])
+        self.assertIn('"ok": true', data["resp_body"]["preview"])
+        self.assertIn('"token": "<redacted>"', data["resp_body"]["preview"])
+        self.assertNotIn("tok99", data["resp_body"]["preview"])
+
+        bin_data = traffic.flow_to_data(_flow(
+            resp_headers=[("Content-Type", "image/png")],
+            resp_content=b"\x89PNG\r\n\x1a\n\x00\x00\x00",
+        ))
+        self.assertTrue(bin_data["resp_body"]["binary"])
+        self.assertNotIn("preview", bin_data["resp_body"])
+
+    def test_raw_secrets_opt_in_keeps_masked_fields_and_adds_raw_values(self):
+        data = traffic.flow_to_data(_flow(), raw_secrets=True)
+        auth = data["req_headers"]["authorization"]
+        self.assertEqual(auth["preview_masked"], "********")
+        self.assertEqual(auth["raw"], "Bearer very-secret")
+        self.assertEqual(data["req_body"]["preview"], "password=<redacted>")
+        self.assertEqual(data["req_body"]["raw_preview"], "password=hunter2")
+        self.assertEqual(data["query_raw"], "user=bob&token=abc123secret&page=2")
 
     def test_cleartext_and_token_in_url_flags(self):
         data = traffic.flow_to_data(_flow())
@@ -89,6 +123,34 @@ class AddonTests(unittest.TestCase):
         self.assertEqual(ev["data"]["token_in_url"], ["api_key"])
         self.assertNotIn("zzz", buf.getvalue())
 
+    def test_only_flows_from_the_socks5_listener_are_claimed_for_the_app(self):
+        req = SimpleNamespace(method="GET", scheme="http", pretty_host="example.com", port=80, path="/",
+                              headers=SimpleNamespace(items=lambda: []), raw_content=b"")
+        resp = SimpleNamespace(status_code=200, headers=SimpleNamespace(items=lambda: []), raw_content=b"")
+        owned = {}
+        for mode in ("socks5", "regular"):
+            client = SimpleNamespace(proxy_mode=SimpleNamespace(type_name=mode))
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                mitm_addon.MalimiteAddon().response(SimpleNamespace(id="f" * 32, request=req, response=resp,
+                                                                    client_conn=client))
+            owned[mode] = traffic.decode_line(buf.getvalue().strip())["data"].get("app_owned")
+        self.assertEqual(owned, {"socks5": True, "regular": None})
+
+    def test_mitmdump_gets_a_socks5_listener_only_in_tunnel_mode(self):
+        from malimite_runner.mitm import MitmProxy
+        for socks in (False, True):
+            cmds = []
+
+            def popen(cmd, **_):
+                cmds.append(cmd)
+                return SimpleNamespace(poll=lambda: 1, stdout=[])
+            proxy = MitmProxy(Path("/nonexistent"), popen=popen, port=18080, socks=socks)
+            with self.assertRaises(RuntimeError), patch.object(Path, "mkdir"):
+                proxy.start(lambda e: None)
+            modes = [cmds[0][i + 1] for i, a in enumerate(cmds[0]) if a == "--mode"]
+            self.assertEqual(modes, ["regular@18080"] + ([f"socks5@{proxy.socks_port}"] if socks else []))
+
     def test_tls_failed_client_hook(self):
         data = SimpleNamespace(context=SimpleNamespace(server=SimpleNamespace(address=("p.example.com", 443))),
                                conn=SimpleNamespace(error="unknown ca"))
@@ -97,6 +159,15 @@ class AddonTests(unittest.TestCase):
             mitm_addon.MalimiteAddon().tls_failed_client(data)
         ev = traffic.decode_line(buf.getvalue().strip())
         self.assertEqual((ev["kind"], ev["data"]["host"], ev["data"]["side"]), ("net.tls.pin", "p.example.com", "client"))
+
+    def test_tls_failed_client_names_the_sni_host_behind_socks5(self):
+        data = SimpleNamespace(context=SimpleNamespace(server=SimpleNamespace(address=("54.172.45.38", 443))),
+                               conn=SimpleNamespace(error="unknown ca", sni="httpbin.org"))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            mitm_addon.MalimiteAddon().tls_failed_client(data)
+        ev = traffic.decode_line(buf.getvalue().strip())
+        self.assertEqual((ev["data"]["host"], ev["data"]["port"]), ("httpbin.org", 443))
 
 
 if __name__ == "__main__":

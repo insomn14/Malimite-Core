@@ -35,6 +35,64 @@ class JadxIngestSplitTest {
         assertTrue(methods.stream().anyMatch(m -> m.name().equals("gamma")));
     }
 
+    /** Shapes from real JADX output of the dast-sample-app (D8-desugared Java lambdas) and Kotlin lambdas. */
+    @Test
+    void lambdaBodiesAreFoldedIntoTheEnclosingMethodAndBridgesDropped() {
+        String code = """
+                package com.example;
+                public class Main {
+                    private void webview() throws Exception {
+                        onMain(new UiStep() { public final void run() { this.f$0.m6lambda$webview$4$comexampleMain(); } });
+                    }
+
+                    /* JADX INFO: renamed from: lambda$webview$4$com-example-Main, reason: not valid java name */
+                    /* synthetic */ void m6lambda$webview$4$comexampleMain() throws Exception {
+                        this.web.getSettings().setAllowFileAccess(true);
+                    }
+
+                    private static final Unit onCreate$lambda$0(Main main, View view) {
+                        Cipher.getInstance("AES/ECB/PKCS5Padding");
+                        return Unit.INSTANCE;
+                    }
+
+                    public void onCreate(Bundle b) {
+                        super.onCreate(b);
+                    }
+
+                    private static /* synthetic */ void lambda$new$0() {
+                        Log.d("x", "ctor lambda");
+                    }
+
+                    @Override // java.util.function.Function
+                    public /* bridge */ /* synthetic */ Object apply(Object obj) {
+                        return apply((String) obj);
+                    }
+
+                    public final String apply(String s) {
+                        return s;
+                    }
+                }
+                """;
+        var methods = JadxIngest.splitMethods(code);
+        var byName = methods.stream().collect(Collectors.toMap(JadxIngest.MethodSlice::name, m -> m));
+        assertEquals(java.util.Set.of("webview", "onCreate", "lambda$new$0", "apply"), byName.keySet());
+        assertTrue(byName.get("webview").body().contains("setAllowFileAccess(true)"));
+        assertTrue(byName.get("onCreate").body().contains("AES/ECB"));
+        assertFalse(byName.get("apply").body().contains("(String) obj"), "bridge must not be sliced");
+    }
+
+    @Test
+    void lambdaEnclosingNames() {
+        assertEquals("onCreate", JadxIngest.lambdaEnclosing("lambda$onCreate$0"));
+        assertEquals("onCreate", JadxIngest.lambdaEnclosing("m2lambda$onCreate$0$iomalimitesamplewalletMainActivity"));
+        assertEquals("onCreate", JadxIngest.lambdaEnclosing("onCreate$lambda$0"));
+        assertEquals("onCreate", JadxIngest.lambdaEnclosing("onCreate$lambda$1$lambda$0"));
+        assertEquals("onCreate", JadxIngest.lambdaEnclosing("onCreate$lambda0"));
+        assertEquals(null, JadxIngest.lambdaEnclosing("onCreate"));
+        assertEquals(null, JadxIngest.lambdaEnclosing("invokeSuspend"));
+        assertEquals(null, JadxIngest.lambdaEnclosing("m1234a"));
+    }
+
     @Test
     @Timeout(value = 5, unit = TimeUnit.SECONDS)
     void pathologicalModifierRunsDoNotStackOverflow() {

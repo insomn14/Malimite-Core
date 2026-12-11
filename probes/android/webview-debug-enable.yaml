@@ -1,0 +1,21 @@
+id: android.webview.debug-enable
+version: 1.0.0
+platform: android
+title: Enable WebView debugging and trace addJavascriptInterface bridges
+category: WEBVIEW
+phase: UI
+intrusiveness: active
+tests:
+  rules: [MASTG-TEST-0334]
+  assessment_controls: []
+script: webview-debug-enable.js
+params:
+  max_events_per_sec: {type: int, default: 20}
+emits: [webview.js_bridge]
+requires: {frida: ">=16"}
+verdict:
+  - when: {kind: webview.js_bridge}
+    rule: MASTG-TEST-0334
+    result: CONFIRMED
+    confidence: HIGH
+    severity: HIGH

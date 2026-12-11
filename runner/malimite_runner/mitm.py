@@ -28,11 +28,14 @@ def free_port() -> int:
 
 class MitmProxy:
     def __init__(self, confdir: Path, mitmdump: str = "mitmdump", popen: Callable[..., Any] = subprocess.Popen,
-                 port: int | None = None):
+                 port: int | None = None, socks: bool = False, raw_secrets: bool = False):
         self._confdir = Path(confdir)
         self._mitmdump = mitmdump
         self._popen = popen
         self.port = port or free_port()
+        # A second listener for Malimite Agent's packet tunnel; same proxy, same addon, same CA.
+        self.socks_port: int | None = free_port() if socks else None
+        self._raw_secrets = raw_secrets
         self._proc: Any = None
         self._thread: threading.Thread | None = None
 
@@ -44,8 +47,14 @@ class MitmProxy:
         self._confdir.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent) + os.pathsep + env.get("PYTHONPATH", "")
-        cmd = [self._mitmdump, "-q", "--listen-host", "127.0.0.1", "--listen-port", str(self.port),
-               "--set", f"confdir={self._confdir}", "--set", "block_global=true", "-s", str(ADDON)]
+        if self._raw_secrets:
+            env["MALIMITE_RAW_SECRETS"] = "1"
+        else:
+            env.pop("MALIMITE_RAW_SECRETS", None)
+        modes = ["--mode", f"regular@{self.port}"]
+        if self.socks_port:
+            modes += ["--mode", f"socks5@{self.socks_port}"]
+        cmd = [self._mitmdump, "-q", "--listen-host", "127.0.0.1", *modes, "--set", f"confdir={self._confdir}", "--set", "block_global=true", "-s", str(ADDON)]
         try:
             self._proc = self._popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
         except FileNotFoundError as exc:
@@ -57,16 +66,17 @@ class MitmProxy:
         while time.time() < deadline:
             if self._proc.poll() is not None:
                 raise RuntimeError("mitmdump exited during startup")
-            if self._listening() and self.ca_pem.exists():
+            if all(self._listening(p) for p in (self.port, self.socks_port) if p) and self.ca_pem.exists():
                 return
             time.sleep(0.1)
         self.stop()
         raise RuntimeError("mitmdump did not start listening in time")
 
-    def _listening(self) -> bool:
+    @staticmethod
+    def _listening(port: int) -> bool:
         with socket.socket() as s:
             s.settimeout(0.2)
-            return s.connect_ex(("127.0.0.1", self.port)) == 0
+            return s.connect_ex(("127.0.0.1", port)) == 0
 
     def _pump(self, emit: Callable[[dict[str, Any]], None]) -> None:
         for line in self._proc.stdout:

@@ -270,11 +270,17 @@ def custom_status(pid: str) -> dict:
 
 def delete_provider(provider: str) -> bool:
     data = load()
-    if provider not in data["providers"]:
-        return False
-    del data["providers"][provider]
-    _save(data)
-    return True
+    removed = provider in data["providers"]
+    if removed:
+        del data["providers"][provider]
+    if data.get("default_provider") == provider:
+        data["default_provider"] = data["default_model"] = ""
+        removed_or_default = True
+    else:
+        removed_or_default = removed
+    if removed_or_default:
+        _save(data)
+    return removed
 
 
 def set_default(provider: str = "", model: str = "") -> dict:

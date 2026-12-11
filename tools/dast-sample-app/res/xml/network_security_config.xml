@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext allowed everywhere and user-installed CAs trusted, so a proxy CA can capture this app's TLS
+     traffic (except the pinned call in the "pinning" scenario). Both are findings on purpose.
+     The pin-set expired in 2020 (MASTG-TEST-0243), so Android no longer enforces it; the domain is never
+     contacted anyway. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+    <domain-config>
+        <domain includeSubdomains="true">pins.malimite-wallet.invalid</domain>
+        <pin-set expiration="2020-01-01">
+            <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>

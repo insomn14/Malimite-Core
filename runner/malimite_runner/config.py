@@ -11,13 +11,17 @@ class Config:
     label: str = "runner"
     api_key: str = ""            # the web service's API_KEY, if it has one
     adb: str = "adb"
-    frida_server: str | None = None  # managed mode: path to a frida-server binary matching the Frida client
+    frida_server: str | None = None  # managed mode: a frida-server binary, or a directory of frida-server-<ver>-android-<arch>
     frida_port: int | None = None    # external mode: local port the operator forwarded to frida-server
+    frida_server_port: int | None = None  # managed mode: device port the managed frida-server listens on (27042)
     java_bridge: str | None = None   # Frida 17: bundle built by runner/tools/build-java-bridge.sh
     adb_connect: list[str] = field(default_factory=list)  # e.g. ["192.168.0.111:5555"]
+    serials: list[str] = field(default_factory=list)  # MALIMITE_SERIALS: the only adb devices used; empty = all
     workdir: Path = Path.home() / ".malimite-runner"
     heartbeat_s: float = 15.0
     mitmdump: str = "mitmdump"   # traffic capture (D2); not bundled
+    traffic_mode: str = "proxy"  # "tunnel": all of the app's TCP through Malimite Agent's packet tunnel
+    backend: str = "android"     # "agent": phones reached through the web's Malimite Agent bridge (AGENT_BRIDGE.md)
 
     @property
     def ws_url(self) -> str:
@@ -29,16 +33,30 @@ class Config:
         return base + "/api/v1/dynamic/runners/connect"
 
 
-def _port(raw: str) -> int | None:
+def _port(raw: str, name: str = "MALIMITE_FRIDA_PORT") -> int | None:
     if not raw.strip():
         return None
     try:
         port = int(raw)
     except ValueError:
-        raise SystemExit(f"MALIMITE_FRIDA_PORT must be a port number, got {raw!r}")
+        raise SystemExit(f"{name} must be a port number, got {raw!r}")
     if not 1 <= port <= 65535:
-        raise SystemExit("MALIMITE_FRIDA_PORT is out of range")
+        raise SystemExit(f"{name} is out of range")
     return port
+
+
+def _traffic_mode(raw: str) -> str:
+    mode = raw.strip().lower() or "proxy"
+    if mode not in ("proxy", "tunnel"):
+        raise SystemExit(f"MALIMITE_TRAFFIC_MODE must be proxy or tunnel, got {raw!r}")
+    return mode
+
+
+def _backend(raw: str) -> str:
+    name = raw.strip().lower() or "android"
+    if name not in ("android", "agent"):
+        raise SystemExit(f"MALIMITE_BACKEND must be android or agent, got {raw!r}")
+    return name
 
 
 def from_env(env: dict[str, str] | None = None) -> Config:
@@ -55,8 +73,12 @@ def from_env(env: dict[str, str] | None = None) -> Config:
         adb=env.get("MALIMITE_ADB", "adb"),
         frida_server=env.get("MALIMITE_FRIDA_SERVER") or None,
         frida_port=_port(env.get("MALIMITE_FRIDA_PORT", "")),
+        frida_server_port=_port(env.get("MALIMITE_FRIDA_SERVER_PORT", ""), "MALIMITE_FRIDA_SERVER_PORT"),
         java_bridge=env.get("MALIMITE_JAVA_BRIDGE") or None,
         adb_connect=connect,
+        serials=[t.strip() for t in env.get("MALIMITE_SERIALS", "").split(",") if t.strip()],
         workdir=Path(env.get("MALIMITE_RUNNER_WORKDIR", str(Path.home() / ".malimite-runner"))),
         mitmdump=env.get("MALIMITE_MITMDUMP", "mitmdump"),
+        traffic_mode=_traffic_mode(env.get("MALIMITE_TRAFFIC_MODE", "")),
+        backend=_backend(env.get("MALIMITE_BACKEND", "")),
     )

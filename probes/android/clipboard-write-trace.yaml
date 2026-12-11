@@ -1,0 +1,15 @@
+id: android.clipboard.write-trace
+version: 1.0.0
+platform: android
+title: Trace ClipboardManager writes (clip text redacted)
+category: STORAGE
+phase: SECRETS
+intrusiveness: passive
+tests:
+  rules: []
+  assessment_controls: []
+script: clipboard-write-trace.js
+params:
+  max_events_per_sec: {type: int, default: 25}
+emits: [clipboard.write]
+requires: {frida: ">=16"}

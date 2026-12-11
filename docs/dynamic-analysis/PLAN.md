@@ -281,15 +281,36 @@ Hasil `GET /scans/{id}` ditambah `dynamic_session_count`, `dynamic_verdict_count
 
 Semua tool yang **menulis / menyentuh device** memakai `requires_confirmation=True` (mekanisme `tool_confirm_needed` / `awaiting_confirmation` di `loop.py` — tidak perlu infrastruktur baru). Tool baca-saja berjalan langsung.
 
-| Tool | Konfirmasi? | Fungsi |
-|---|---|---|
-| `dynamic_list_sessions` | tidak | Ringkas sesi scan ini |
-| `dynamic_get_events` | tidak | Query event/flow (filter kind, rentang seq; hasil dipotong `chat_tool_cap` dan **data sudah di-redact**) |
-| `dynamic_get_verdicts` | tidak | Verdict per finding |
-| `dynamic_plan_session` | tidak | Deterministik (seperti `recommend_hook_targets`): usulkan probe set dari finding + assessment terbuka |
-| `dynamic_start_session` | **ya** | Menampilkan device, probe, intrusiveness, flag intercept pada kartu konfirmasi; consent tetap dikumpulkan di UI (agen tidak boleh "menyetujui consent atas nama user") |
-| `dynamic_propose_probe` | **ya** | Menyimpan **draft** probe (JS + manifest) — tidak mengeksekusi; user wajib review di Probe Library |
-| `dynamic_stop_session` | **ya** (ringan) | Stop |
+Daftar di bawah adalah **seluruh 23 tool dynamic** yang terdaftar sekarang, dengan tier risikonya
+(§7.1) dan apakah ia berhenti untuk persetujuan manusia. Sumber kebenarannya tetap kode —
+`SPECS`/`RUN` di `web/app/agent/dynamic_tools.py` dan `TIERS` di `web/app/dynamic/policy.py`; tabel
+ini harus ikut diperbarui setiap tool ditambah.
+
+| Tool | Tier | Konfirmasi? | Fungsi |
+|---|---|---|---|
+| `dynamic_list_sessions` | read | tidak | Ringkas sesi scan ini |
+| `dynamic_get_events` | read | tidak | Query event (filter kind, rentang seq; dipotong `chat_tool_cap`, **data sudah di-redact**) |
+| `dynamic_get_flows` | read | tidak | Daftar flow HTTP yang tertangkap (host, metode, status, ukuran) |
+| `dynamic_get_flow_detail` | read | tidak | Satu flow beserta header/body yang sudah ter-redact |
+| `dynamic_get_verdicts` | read | tidak | Verdict per rule untuk sesi yang sudah di-finalize |
+| `dynamic_triage_session` | read | tidak | Ringkasan triage sesi: rule mana sudah diputuskan, mana belum |
+| `dynamic_list_overrides` | read | tidak | Override verdict yang dibuat reviewer |
+| `dynamic_ui_dump` | read | tidak | Hierarki UI layar yang sedang tampil (lewat RPC runner; tidak mengubah apa pun) |
+| `dynamic_plan_session` | read | tidak | Deterministik (seperti `recommend_hook_targets`): usulkan probe set dari finding + assessment terbuka |
+| `dynamic_recon_controls` | read | tidak | Fingerprint kontrol keamanan yang **benar-benar jalan**: event runtime (root/Frida, TrustManager, FLAG_SECURE, biometric, WebView bridge, modul native anti-tamper) digabung sinyal assessment statis. Dibaca sebelum menyarankan bypass |
+| `dynamic_tick_checklist` | observe | **ya** | Centang satu langkah checklist guided mode |
+| `dynamic_finalize_session` | observe | **ya** | Finalize sesi: korelasi, verdict, tulis `dynamic_summary.json`, render ulang report |
+| `dynamic_mark_evidence` | observe | **ya** | Tandai satu flow sebagai bukti untuk sebuah rule |
+| `dynamic_unmark_evidence` | observe | **ya** | Lepas tanda bukti itu |
+| `dynamic_set_override` | observe | **ya** | Simpan override verdict milik reviewer (tidak mengubah hasil sesi) |
+| `dynamic_propose_probe` | observe | **ya** | Menyimpan **draft** probe (JS + manifest) — tidak mengeksekusi; user wajib review di Probe Library |
+| `dynamic_trace_symbols` | observe | **ya** | Menghasilkan draft probe trace simbol (`intrusiveness: passive`, maks. 12 target Java/native, identifier divalidasi regex). Tidak mengubah nilai balik; tetap draft sampai manusia menyetujuinya |
+| `dynamic_start_session` | modify_device | **ya** | Kartu konfirmasi memuat device, probe, intrusiveness, flag intercept; Approve di kartu itulah consent-nya |
+| `dynamic_pause_session` | modify_device | **ya** | Jeda capture |
+| `dynamic_resume_session` | modify_device | **ya** | Lanjutkan sesi yang dijeda |
+| `dynamic_reattach_session` | modify_device | **ya** | Pasang ulang Frida ke app yang prosesnya mati/ganti |
+| `dynamic_ui_act` | modify_device | **ya** | Tap/swipe/ketik/keycode/launch/back. Runner menolak (`out_of_scope`) kalau app target tidak sedang di depan |
+| `dynamic_stop_session` | modify_device | **ya** (ringan) | Stop |
 
 Mitigasi prompt-injection: **konten event/flow (header, body, log aplikasi) adalah data tak tepercaya** — dibungkus `wrap()` seperti output tool lain (`tools.py:wrap`), tidak pernah dijadikan instruksi; tool tulis tidak menerima parameter yang dapat meng-override consent/allowlist.
 
@@ -305,6 +326,11 @@ Tier risiko tool (field baru `risk` di `_spec`, selain `requires_confirmation` y
 | `observe` | load/unload probe **pasif** yang sudah approved, screenshot, fsdiff snapshot, buat **draft** probe / PoC steps | DENY (hanya lewat Plan card) | ALLOW | ALLOW |
 | `modify_device` | install/uninstall, clear data, kirim input UI, launch/kill app, probe `active` | DENY | ASK | ALLOW (dalam scope) |
 | `bypass_probe` | probe intrusiveness `bypass` (mis. pinning bypass) | DENY | ASK (+ harus sudah diaktifkan manusia di launcher) | ALLOW **hanya** bila diaktifkan manusia di launcher |
+
+> Implementasi: `TIERS` hanya punya tiga tier (`read`, `observe`, `modify_device`). Baris
+> `bypass_probe` **tidak** menjadi tier tersendiri — mengarmir probe `bypass` ditolak lantai keamanan
+> #4 di **semua** mode (`_bypass_requested()` di `policy.py`), termasuk Bypass. Jadi kolom Bypass pada
+> baris itu lebih longgar daripada yang benar-benar dibangun, dan itu disengaja.
 
 Mode **Plan** menghasilkan *Plan card* (langkah, tool, target, tier) — `POST .../agent/plan/{id}/approve` mengubah rencana menjadi antrean aksi dan (opsional) menaikkan mode ke Accept edits.
 
@@ -361,8 +387,8 @@ Basis kode yang dipakai ulang: `LlmCfg` dan `resolve_llm(scan_provider, scan_mod
 - **Provider kustom** (`llm_config.get_custom`, protokol `openai|anthropic`, header tambahan, daftar `models` tersimpan) dan **Ollama native** (`/api/chat`, `options`, `think`) kini nyata: `PROVIDERS` tetap tuple 7 provider built-in, sedangkan provider kustom dinamis dan dapat dipilih per agent. Dropdown model agent memakai `models` dari `GET /config/providers` (bukan daftar hardcode UI).
 - **Fallback**: bila `LlmError` tetap muncul setelah retry bawaan `chat_step`, coba entri `fallback[]` berurutan; pemakaian fallback dicatat (`fallback_used`) dan tampil di UI/report.
 - **Metadata kapabilitas (baru)**: saat ini hanya ada `VISION_CAPABLE_PROVIDERS`; tidak ada data tool-use/context window. Tambah `PROVIDER_CAPS` dan ekspos lewat `GET /config/providers`. Agent bertool **tidak boleh** memakai provider `tool_use=none`; `experimental` (ollama, glm, dan **semua provider kustom** — tool-use tak dideklarasikan atau diprobe; `chat_step` selalu mengirim tools dan model yang menolaknya hanya memunculkan `LlmError` HTTP umum) diberi peringatan di editor agent. Opsional (D4b): probe tool-use ringan pada tombol "Test connection" di Config.
-- **Limiter per provider (baru, `web/app/agent/limiter.py`)**: `_chat_rate_limit` yang ada hanya menghitung request HTTP (30/menit global), bukan panggilan LLM, dan tidak ada throttle per provider. Dengan beberapa agent paralel, tambahkan semaphore/token bucket per provider (`LLM_PROVIDER_CONCURRENCY`, default 2; **`claude-oauth` = 1** karena burst-limit langganan lebih ketat; refresh token OAuth sendiri sudah aman terhadap konkurensi).
-- **Usage accounting (baru)**: belum ada pencatatan token/biaya. Tangkap token in/out dari respons `chat_step`, simpan di `agent_runs`, tampilkan di UI dan Appendix A report. **Perlu diverifikasi** bahwa `parse_anthropic`/`parse_openai` mengekspos `usage`; bila tidak, tambahkan.
+- **Limiter per provider (`web/app/agent/limiter.py`, selesai di D4c)**: `_chat_rate_limit` yang ada hanya menghitung request HTTP (30/menit global), bukan panggilan LLM, dan tidak ada throttle per provider. Dengan beberapa agent paralel, tambahkan semaphore/token bucket per provider (`LLM_PROVIDER_CONCURRENCY`, default 2; **`claude-oauth` = 1** karena burst-limit langganan lebih ketat; refresh token OAuth sendiri sudah aman terhadap konkurensi).
+- **Usage accounting (baru, D4d)**: belum ada pencatatan token/biaya. Tangkap token in/out dari respons `chat_step`, simpan di `agent_runs`, tampilkan di UI dan Appendix A report. **Perlu diverifikasi** bahwa `parse_anthropic`/`parse_openai` mengekspos `usage`; bila tidak, tambahkan.
 - **Egress data**: tiap agent bisa mengirim konteks ke vendor berbeda. Provider+model per agent dicatat di audit dan Appendix A; `data_policy=local_only` membatasi agent ke provider lokal. Output tool ke LLM tetap ter-redact (§9).
 
 ### 7.5 Izin, device, dan konkurensi lintas agent
@@ -370,7 +396,7 @@ Basis kode yang dipakai ulang: `LlmCfg` dan `resolve_llm(scan_provider, scan_mod
 - `effective_mode(agent) = min(agent.permission_cap, mode_induk, mode_sesi)` (urutan Plan < Ask < Accept < Bypass). `policy.decide(tool, args, session, mode, agent)` menerapkan `effective_mode` + `tools_allowlist ∩ tier`. **Safety floor (§7.1) berlaku per sesi untuk semua agent** dan tidak dapat dilonggarkan oleh `role_prompt`, definisi, maupun orchestrator.
 - **Device lock**: satu `asyncio.Lock` per device untuk aksi tier `modify_device`/`bypass_probe`/observe yang memutasi, per **aksi** (antrean FIFO), bukan per run; tier `read` berjalan paralel.
 - **Persetujuan (park-then-resume, selaras `main`)**: kontrak yang ada — `loop._loop` meng-emit `tool_confirm_needed` per tool lalu `awaiting_confirmation{pending_ids}` dan **run berakhir** (keluar dari `RUNS`, turn assistant dipersist); `POST /chat/{sid}/confirm-tool` memulai run baru lewat `resume_after_confirmation` dan harus mencakup persis `pending_ids`. Rancangan sebelumnya (Future per `tool_use_id`) **bentrok** dengan kontrak ini dan **dibatalkan**. Sebagai gantinya tiap sub-agent adalah run sendiri yang *parkir* di `awaiting_confirmation` dan dilanjutkan oleh `/confirm-tool` miliknya. **Antrean persetujuan terpadu** di UI = daftar run yang sedang parkir (berlabel agent) lintas sesi anak; tidak ada primitif baru di loop.
-- **Wake-up orchestrator**: `await_agents` mengembalikan peta status `{run_id: done|parked|running|error}` begitu semua selesai **atau** ada yang parkir menunggu persetujuan; orchestrator lalu mengakhiri turn-nya. Hook `finally_` sebuah sub-agent menulis hasil ringkas (dibungkus `wrap()`) ke riwayat induk dan, bila induk tidak sedang berjalan, membangunkannya lewat jalur yang sama dengan `resume_after_confirmation`. Ini bagian paling rumit di D4c — butuh test race (dua sub-agent selesai bersamaan, induk sedang parkir).
+- **Wake-up orchestrator** — *dibatalkan di D4c, lihat ADR-020*: `await_agents` memblokir di dalam tool call induk, jadi tidak ada hook bangun-tidur dan tidak ada race. Rancangan aslinya: `await_agents` mengembalikan peta status `{run_id: done|parked|running|error}` begitu semua selesai **atau** ada yang parkir menunggu persetujuan; orchestrator lalu mengakhiri turn-nya. Hook `finally_` sebuah sub-agent menulis hasil ringkas (dibungkus `wrap()`) ke riwayat induk dan, bila induk tidak sedang berjalan, membangunkannya lewat jalur yang sama dengan `resume_after_confirmation`. Ini bagian paling rumit di D4c — butuh test race (dua sub-agent selesai bersamaan, induk sedang parkir).
 - **Keterbatasan `runs.py`**: `RUNS` hanya di memori dan `Run.events` tidak dipangkas. Aman untuk agent (event dynamic bernilai besar ada di `dynamic.sqlite`, bukan di `RUNS`), tetapi restart web menghentikan semua agent yang sedang berjalan; sesi dynamic di runner direkonsiliasi (§5.2) dan agent harus dapat dilanjutkan dari transcript yang dipersist.
 - **Stop**: `Stop agent` memanggil `runs.stop(sid)` untuk setiap run anak + induk (jalur cancel yang sudah ada, `_loop` mem-shield persistensi dan mengisi tool_result `cancelled` sehingga riwayat tetap valid bagi provider); tersedia juga stop per run; `Stop & detach` tetap mutlak. Device terputus / anggaran habis / consent dicabut → semua agent turun ke Plan.
 - **Audit**: setiap aksi mencatat `run_id`, provider, model, dan approver (`user | auto_accept | bypass_mode`).
@@ -436,6 +462,17 @@ Estimasi kasar untuk 1 engineer penuh-waktu familiar dengan codebase (rentang, b
 | 1.1 | `runner`: koneksi WS + token, `android_adb` backend (list device, install, start frida-server, spawn/attach) | Device muncul di Devices |
 | 1.2 | `frida_host`: load probe hash-pinned, relay pesan → event envelope, redaksi di runner | Event masuk web |
 | 1.3 | Probe awal (pasif): `crypto-cipher-trace`, `prefs-write-trace`, `file-write-trace`, `webview-load`, `intent-recv`, `detect-root/frida` (observe-only) | 6 probe + lint |
+
+Katalog probe Android sekarang **17** (lihat `probes/android/`), terbagi:
+
+| Intrusiveness | Probe |
+|---|---|
+| `passive` | `android.clipboard.write-trace`, `android.crypto.cipher-trace`, `android.detect.root-frida`, `android.storage.file-write`, `android.ipc.intent-recv`, `android.keystore.key-trace`, `android.net.pinning-observe`, `android.storage.prefs-write`, `android.recon.control-fingerprint`, `android.webview.load` |
+| `active` | `android.biometric.auth-test`, `android.ui.flag-secure-bypass`, `android.ui.touch-filter-probe`, `android.webview.debug-enable` |
+| `bypass` | `android.detect.emulator-debug-bypass`, `android.detect.root-frida-bypass`, `android.net.pinning-bypass` |
+
+`android.recon.control-fingerprint` (passive, kategori `RECON`) adalah probe recon pra-bypass: ia memetakan modul native anti-tamper, TrustManager/CertificatePinner non-platform, serta panggilan pengecekan root/Frida/debugger, FLAG_SECURE, biometric dan WebView bridge **tanpa mengubah perilaku** — sumber data `dynamic_recon_controls`. Ia tidak memutuskan rule apa pun (`tests.rules: []`), jadi `dynamic_plan_session` tidak pernah mengusulkannya; preset **Security recon** di launcher dan prompt sistem yang menyebut namanya adalah jalan masuknya.
+
 | 1.4 | `sessions.py` state machine + persist + reconcile; `routes.py` REST + SSE (resume) | API |
 | 1.5 | UI: Devices, Session launcher + consent gate, Live console (timeline + filter + stop), review sesi | UX_DESIGN §layar 1–4 |
 | 1.6 | Test: unit + kontrak `FakeBackend`; E2E emulator manual | CI hijau |
@@ -461,17 +498,97 @@ Estimasi kasar untuk 1 engineer penuh-waktu familiar dengan codebase (rentang, b
 - Probe draft dari LLM → review UI (diff, hash, approve).
 - Evaluasi prompt-injection (event berisi "ignore previous instructions…") sebagai test.
 
+*Status D4a (selesai)*: tujuh tool di `web/app/agent/dynamic_tools.py` (empat baca, tiga lewat kartu konfirmasi),
+`web/app/dynamic/policy.py` dengan mode Plan/Ask/Accept per sesi (`dyn_sessions.agent_mode`), lantai keamanan,
+anggaran per sesi chat, dan audit log `dyn_agent_actions`. Draft probe disimpan di `dyn_probe_drafts` dan hanya
+manusia yang menyetujuinya ke `DYNAMIC_PROBES_USER_DIR` (ADR-015..017). Consent diberikan manusia lewat kartu
+Approve, bukan oleh agent. Mode **Bypass tidak ada** sebagai nilai di mana pun — menunggu §14 #6. Diuji di
+emulator lewat `tools/dast-e2e/run.py --agent` (85/85) dan tes unit `test_dynamic_agent_policy.py`,
+`test_agent_dynamic_tools.py`, `test_dynamic_agent_routes.py`, `test_ui_agent_mode.py`.
+
 **D4b — Definisi agent + provider/model per agent (≈1 minggu)**
 - `AgentDef` + `agents.json` + CRUD API; `resolve_agent_llm` (reuse `resolve_llm`); `PROVIDER_CAPS`; fallback provider.
 - Masih **satu agent aktif** (orchestrator memakai definisinya); murah karena override provider/model sudah ada di kode.
+
+*Status D4b (selesai)*: `web/app/agent/agents.py` (definisi di `~/.malimite/agents.json`, 0600, atomic write;
+preset bawaan **Orchestrator** tidak bisa diedit/dihapus, hanya dicopy) + CRUD `GET/PUT/DELETE /api/v1/agents`.
+Definisi hanya bisa **mempersempit**: `active_tools(agent)` menyaring tool yang ditawarkan ke model, dan
+`policy.decide()` menerapkan `effective_mode = min(mode sesi, permission_cap)`, `tools_allowlist`, serta
+`min(batas server, budget)` (ADR-018). `role_prompt` ditempel di bawah header yang menyatakan ia tak bisa
+melonggarkan apa pun; `can_spawn` dipaksa `false` sampai D4c. `llm.caps()` menambah metadata `tool_use`
+(`yes|experimental|none`), `vision`, `local`, `custom` dan diekspos di `GET /config/providers`;
+`resolve_agent_llm()` menyusun rantai provider (primary + `fallback[]`), menolak `tool_use=none` dan vendor
+non-lokal untuk `data_policy=local_only`. Fallback dipakai hanya bila provider gagal **sebelum** putaran itu
+mengeluarkan teks/tool call, dan memunculkan event `fallback` di UI (ADR-019). Audit row kini memuat
+`agent_id`, `provider`, `model` (skema dynamic v10). UI: editor agent di tab Config + pemilih agent di composer
+chat. Diuji di emulator lewat `tools/dast-e2e/run.py --agent` (99/99) dan tes unit `test_agent_defs.py`,
+`test_agent_def_loop.py`, `test_ui_agent_defs.py` (+ tambahan di `test_dynamic_agent_policy.py` dan
+`test_agent_dynamic_tools.py`). Belum dikerjakan di sini: limiter per provider dan usage accounting
+(dipindah ke D4c/D4d bersama sub-agent), serta override definisi per scan.
 
 **D4c — Sub-agent (≈2 minggu, risiko tertinggi di D4)**
 - Generalisasi `_loop` (tool set, cfg, budget, ctx), `spawn_agent/await_agents`, `agent_runs`, transcript sub-agent (`parent_session_id`).
 - Sub-agent sebagai run di `runs.py` (park-then-resume per run anak, wake-up induk), device lock, limiter per provider, `Stop agent`/stop per run.
 - **Tidak dirilis sebelum Bypass + safety floor lolos review keamanan** (§14 #6).
 
+*Status D4c (selesai)*: `web/app/agent/subagents.py` menambah tiga tool — `list_agents`, `spawn_agent`,
+`await_agents` — dan hanya ditawarkan ke definisi dengan `can_spawn`. Satu spawn = **satu sesi chat sendiri**
+(`ChatSessions.parent_id`) dengan run sendiri di `runs.py` dan satu baris di tabel baru `AgentRuns`; tidak ada
+primitif baru di `_loop` (yang sudah menerima tool set/cfg/budget/ctx sejak D4b). Tiga aturan ditegakkan di
+server: kedalaman 1 (`narrow_for_child()` mengosongkan `can_spawn`, dan tool spawn tidak ditawarkan ke anak),
+hanya mempersempit (cap, allowlist, budget, data_policy anak = miliknya **di-dalam** milik induk), dan hasil anak
+kembali lewat `wrap()` sebagai data. Definisi efektif di-*snapshot* ke baris run saat spawn, jadi mengedit atau
+menghapus definisi tidak mengubah run yang sedang jalan maupun run parkir yang nanti dilanjutkan (ADR-021).
+Anggaran aksi/waktu dibagi satu keluarga sesi lewat kolom baru `dyn_agent_actions.root_session_id` (skema
+dynamic v11). Limiter per provider ada di `web/app/agent/limiter.py` (semaphore per provider, `claude-oauth` = 1),
+device lock per device di `dynamic_tools.device_lock()`, dan `POST /chat/{sid}/stop` kini menghentikan induk +
+seluruh anak hidup (`children_stopped`), sedangkan stop per run = stop sesi anak itu sendiri.
+UI: strip "Sub-agents of this chat" di atas composer (nama agent, state, vendor, tombol buka transcript),
+transcript anak masuk daftar sesi di bawah induknya, dan checkbox *May delegate* di editor agent.
+
+**Wake-up orchestrator dibatalkan** (ADR-020): `await_agents` memblokir di dalam tool call induk (run sudah
+hidup di luar request HTTP dan loop mengirim `ping`), jadi tidak ada jalur bangun-tidur dan tidak ada race antara
+anak yang selesai dan induk yang parkir. Anak yang parkir dilaporkan `parked`; analis menyetujuinya di transcript
+anak itu (lewat `/confirm-tool` miliknya) dan hook route menutup barisnya — "antrean persetujuan terpadu" = daftar
+sesi dengan anak di bawah induk. Anak yang selesai tanpa ditunggu tidak hilang: ringkasannya ada di barisnya.
+
+Diuji di emulator lewat `tools/dast-e2e/run.py --agent` (110/110) dan tes unit `test_agent_subagents.py`,
+`test_ui_subagents.py` (+ tambahan di `test_agent_defs.py`, `test_agent_route.py`,
+`test_dynamic_agent_policy.py`). Belum dikerjakan di sini: usage/token accounting dan preset bawaan (D4d),
+serta mode **Bypass** yang tetap tidak ada sebagai nilai (§14 #6) — jadi catatan "tidak dirilis sebelum Bypass
++ safety floor lolos review keamanan" masih berlaku untuk rilis, bukan untuk kode ini.
+
 **D4d — Preset, reviewer, usage (≈1 minggu)**
 - Preset bawaan (Traffic Analyst, Crypto & Storage Verifier, PoC Writer, Device Operator, Independent Reviewer), usage accounting (token per run), rincian per agent di Appendix A report.
+
+*Status D4d (selesai)*: lima preset bawaan di `web/app/agent/agents.py` — **Traffic Analyst** (cap plan),
+**Crypto & Storage Verifier** (ask, boleh draft probe pasif), **PoC Writer** (ask), **Device Operator** (ask,
+hanya start/stop sesi), **Independent Reviewer** (plan, disarankan provider berbeda) — semuanya copy-only seperti
+Orchestrator, dan hanya **satu run hidup per definisi** per chat (aturan "maks. 1 Device Operator per device").
+Usage accounting nyata: parser stream memunculkan event `usage` (Anthropic dari `message_start`/`message_delta`,
+Ollama dari objek `done`, OpenAI/DeepSeek lewat `stream_options.include_usage`; endpoint kustom tidak dikirimi
+field itu dan memang tidak melaporkan apa pun), `_loop` mencatat tiap putaran ke tabel baru `AgentUsage`
+(session, provider, model), dan angkanya tampil di strip sub-agent serta `GET /chat/{sid}/agent-runs`. Tidak ada
+estimasi token (ADR-023). Appendix agent di report: `dynamic_summary.json` kini memuat `agents[]` (agent, vendor,
+model, allow/ask/deny, token, `role_hash`), `DynamicSummary` meneruskannya, dan template Android merender tabel
+"AI agents used in this session" — `TEMPLATE_VERSION` dinaikkan **15 → 16** bersama
+`_HTML_REPORT_TEMPLATE_VERSION`.
+
+**Mode Bypass (§7.1) dibangun** (ADR-022): nilai keempat `agent_mode`, satu-satunya efeknya tier `modify_device`
+jadi ALLOW. Lantai keamanan tidak berubah sedikit pun — scope lock, larangan mengarmir probe `bypass`, consent,
+anggaran bersama, dan cap definisi agent tetap berlaku. Dibatasi tiga hal: wajib `acknowledge: true` (dialog
+danger di UI), hanya device lab/emulator kecuali `DYNAMIC_AGENT_BYPASS_PHYSICAL=1`, dan `session_mode()`
+menurunkannya ke **Plan** setiap kali dibaca bila sesi tidak lagi `running`/`paused` atau device tak memenuhi
+syarat. Setiap aksi tercatat dengan `approver: bypass_mode` dan UI menampilkan banner permanen. Skema dynamic
+naik ke **v12** (CHECK `agent_mode` dibangun ulang agar menerima `bypass`). Catatan §14 #6 tetap: **review
+keamanan sebelum rilis** — yang dibangun sengaja kecil dan mudah ditinjau.
+
+Belum dikerjakan: *cost cap* dalam mata uang (butuh tabel harga per model, §14 #8) dan sinyal "consent dicabut"
+tersendiri (saat ini pencabutan consent = sesi berakhir, yang sudah menurunkan mode).
+
+Diuji di emulator lewat `tools/dast-e2e/run.py --agent` dan tes unit `test_agent_usage.py` (+ tambahan di
+`test_dynamic_agent_policy.py`, `test_dynamic_store.py`, `test_ui_agent_mode.py`, `test_agent_subagents.py`,
+`HtmlReporterTest.java`).
 
 Estimasi tambahan akibat multi-agent: **±3–4 minggu** di atas rencana D4 semula. Urutan wajib: D4a → D4b → D4c → D4d.
 
@@ -525,7 +642,7 @@ Modifikasi: `web/app/main.py` (include router, `ScanDetail` field, delete scan i
 3. **Multi-user**: apakah web dipakai tim (butuh per-user consent/audit, kini hanya satu `API_KEY` global)? Mempengaruhi D7.
 4. **Lisensi/distribusi**: boleh mem-bundle frida/mitmproxy di image Docker, atau hanya instruksi instalasi?
 5. **Corellium / device farm** di roadmap atau di luar scope?
-6. **Mode Bypass untuk agent (§7.1)**: apakah boleh ada sama sekali pada rilis pertama? Rekomendasi: D4 dirilis hanya dengan Plan + Accept edits; Bypass menyusul setelah review keamanan, terbatas pada emulator/lab.
+6. **Mode Bypass untuk agent (§7.1)**: *dijawab — dibangun di D4d* dengan batas emulator/lab + acknowledgement + penurunan otomatis ke Plan (ADR-022). Yang masih diperlukan: **review keamanan sebelum rilis**, bukan sebelum kode.
 7. **Independent Reviewer**: wajib memakai provider/model berbeda dari Orchestrator (cross-check sungguhan) atau hanya disarankan?
 8. **Batas biaya**: cukup batas token/aksi per sesi, atau perlu *cost cap* dalam mata uang per run (butuh tabel harga per model)?
 9. **Berbagi definisi agent per tim**: apakah definisi/preset perlu dibagikan antar pengguna (terkait #3 multi-user), atau tetap per instalasi?
@@ -554,3 +671,11 @@ Revisi ini memeriksa `main` @ `9a11f3c` (38 commit setelah `e2b8b39`) dan menyes
 3. Branch docs digabung dengan `main` agar referensi kode akurat.
 
 **Kandidat integrasi UI yang tersedia di `main`**: tombol "Verify dynamically" di kartu rule dan di drawer Assessment (bagian "Dynamic checking" sudah ada); batch memakai pola modal Select/Log Auto Enhance; empty state Vulnerabilities sudah menyebut "consider running dynamic analysis as well".
+
+---
+
+## 16. Backlog (Post-D2 Follow-ups)
+
+- **Expand Android dynamic probe coverage & rule clarity (`Verify dynamically…`)** *(2026-12-09)*: Keep the current 8 rule mappings across `probes/android/` for now, and revisit later:
+  1. Audit remaining static Android `MASTG-TEST-*` rules from real scans (e.g. insecure `TrustManager`/`HostnameVerifier`, `SQLite` plaintext storage, `Clipboard`, `Biometric`, weak `Random`/PRNG, etc.) and add runtime Frida probes + declarative verdicts where runtime behavior can conclusively decide the rule.
+  2. Keep purely structural/manifest/key-origin rules excluded (or explicitly explain static-only vs runtime-verifiable coverage in the **Verify dynamically…** modal).

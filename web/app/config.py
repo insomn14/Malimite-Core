@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 
 _WEB = Path(__file__).parent.parent
@@ -67,6 +69,56 @@ class Settings(BaseSettings):
     dynamic_runners_path: str = str(Path.home() / ".malimite" / "dynamic-runners.json")
     # How long the runner may fetch a scan's APK after a session start is sent.
     dynamic_apk_token_ttl_s: int = 600
+    # Agent bridge (docs/dynamic-analysis/AGENT_BRIDGE.md): sessions on a paired Malimite Agent without a runner next
+    # to the phone. On, the web starts `<python> -m malimite_runner` (MALIMITE_BACKEND=agent) from the repo's runner/
+    # directory and restarts it if it exits. Off by default.
+    dynamic_agent_bridge: bool = False
+    # The Python that runs the bridge runner. It needs no `frida` module: each session uses a client from the Frida
+    # client pool below. Empty: the web's own Python.
+    dynamic_agent_bridge_python: str = ""
+    # Frida client pool of the bridge runner (MALIMITE_FRIDA_CLIENTS): one venv per Frida version, <dir>/<version>/.
+    # The runner picks the client that matches each device's frida-server.
+    dynamic_frida_clients: str = str(Path.home() / ".cache" / "malimite" / "frida-clients")
+    # Install a missing client version from PyPI into the pool on first use (MALIMITE_FRIDA_AUTO_INSTALL).
+    dynamic_frida_auto_install: bool = True
+    # exact: the client version must equal the frida-server's. major: a pool client of the same major version will do.
+    dynamic_frida_match: Literal["exact", "major"] = "exact"
+    # Frida 17 Java bridge bundle, passed to the bridge runner as MALIMITE_JAVA_BRIDGE.
+    dynamic_agent_bridge_java_bridge: str = ""
+    # Where the bridge runner reaches this server. Empty: http://127.0.0.1:<PORT>, which assumes uvicorn listens on
+    # loopback (HOST 127.0.0.1 or 0.0.0.0) at the same PORT this file sets (web/run.sh and the Dockerfile read it).
+    dynamic_agent_bridge_web_url: str = ""
+    # The Malimite Agent APK offered for download at /agent/download (Pair a device and the phone's pairing page).
+    # Empty: no download is offered. The file name is shown as is, so name it with its version.
+    dynamic_agent_apk: str = ""
+    # AI Assistant on dynamic analysis (PLAN.md 7.1, D4a). The budget is per chat session and counts only
+    # tool calls that actually touched the device (tier != read); spending it drops the assistant back to
+    # reading and proposing. Probe drafts the assistant writes are approved into this directory, never into
+    # the repo's own probes/ tree, and are loaded alongside it (hash-pinned the same way).
+    dynamic_agent_max_actions: int = 150
+    dynamic_agent_max_minutes: float = 240.0
+    dynamic_budget_config_path: str = str(Path.home() / ".malimite" / "dynamic-budget.json")
+    # Bypass mode (PLAN.md 7.1): the assistant runs device actions inside the scope lock without
+    # asking each time. Offered only on a device that looks like an emulator or lab device; set this
+    # to allow it on a physical phone too. It never relaxes the safety floor — a bypass probe, the
+    # package lock, consent and the budget are unchanged in every mode.
+    dynamic_agent_bypass_physical: bool = False
+    dynamic_probes_user_dir: str = str(Path.home() / ".malimite" / "probes")
+
+    # Agent definitions the user creates in the Config tab (PLAN.md 7.2, D4b): same file pattern as
+    # llm_config_path (0600, atomic write). Built-in definitions live in code and are never written here.
+    agents_config_path: str = str(Path.home() / ".malimite" / "agents.json")
+
+    # Sub-agents (PLAN.md 7.3, D4c). Depth is fixed at 1: only an agent with can_spawn may spawn, and a
+    # sub-agent never can. The action/time budget above is shared by every agent of one chat session, so
+    # these only cap how many child runs may exist, not what they are allowed to do.
+    agent_max_subagents: int = 10       # spawns per parent chat session
+    agent_max_concurrent: int = 3       # child runs of one parent running at the same time
+    agent_await_timeout: float = 900.0  # seconds await_agents may block before reporting still-running children
+    agent_summary_chars: int = 4000     # of a child's final answer handed back to the orchestrator
+    # Concurrent in-flight LLM calls per provider, across every agent (PLAN.md 7.4). claude-oauth gets 1:
+    # the subscription burst limit is tighter than the API's.
+    llm_provider_concurrency: int = 2
 
     # AI Assistant (chat agent)
     chat_max_turns: int = 20

@@ -6,7 +6,10 @@ category: IPC
 phase: SESSION
 intrusiveness: passive
 tests:
-  rules: [MASTG-TEST-0372, MASTG-TEST-0374]
+  # None. MASTG-TEST-0372 (implicit intents for internal use) and 0374 (sensitive extras on implicit intents)
+  # are about the sender: on the receiving side every intent already names its component, and this probe does
+  # not read extras. Listing them would offer "Verify dynamically" for a session that can never decide them.
+  rules: []
   assessment_controls: []
 script: intent-recv.js
 params:

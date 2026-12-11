@@ -123,6 +123,7 @@ td.c,th.c{text-align:center}
 .vd{display:inline-block;padding:1px 8px;border-radius:5px;font-size:11px;font-weight:700;border:1px solid var(--line)}
 .vd.CONFIRMED{color:#b91c1c;border-color:#b91c1c}
 .vd.NOT_REPRODUCED,.vd.INCONCLUSIVE{color:var(--muted)}
+.vd.REFUTED{color:#0f5132;border-color:#198754}
 /* stat cards */
 .stats{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:8px 0 18px}
 @media (max-width:700px){.stats{grid-template-columns:repeat(3,1fr)}}
@@ -152,6 +153,9 @@ ol,ul{margin:0;padding-left:20px}
 .affected{display:flex;flex-wrap:wrap;gap:6px}
 .affected span{font-family:"IBM Plex Mono",monospace;font-size:11.5px;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
 .note{font-size:12px;padding:8px 12px;border-radius:8px;background:var(--med-bg);color:var(--med);margin-top:12px}
+.cov-note{font-size:12px;padding:8px 12px;border:1px solid;border-left-width:4px;border-radius:4px;margin-top:12px}
+.cov-note.dyn{border-color:var(--low);color:var(--ink);background:var(--low-bg)}
+.cov-note.consent{border-color:var(--med);color:var(--ink);background:var(--med-bg)}
 .sign td{height:56px}
 footer{text-align:center;font-size:11px;color:var(--faint);margin-top:8px}
 /* appendix: code surface */
@@ -247,8 +251,8 @@ const L = {
   llmNote:["Temuan ini dihasilkan analisis berbasis LLM dan perlu diverifikasi manual sebelum ditindaklanjuti.","This finding was produced by LLM-assisted analysis and requires manual verification before action."],
   aiAssistantNote:["Temuan ini ditambahkan secara manual melalui AI Assistant dan telah dikonfirmasi oleh peninjau sebelum disimpan.","This finding was manually added through the AI Assistant and was confirmed by a reviewer before being saved."],
   matrix:["Pemetaan MASVS","MASVS Mapping"],
-  dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED bukan bukti bahwa perilaku itu tidak dapat terjadi.","Observed runtime behavior. Any verdict other than CONFIRMED is not proof that the behavior cannot occur."],
-  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"],
+  dynamic:["Verifikasi Dinamis","Dynamic Verification"], dynNote:["Hasil pengamatan perilaku aplikasi saat dijalankan. Verdict selain CONFIRMED dan REFUTED bukan bukti bahwa perilaku itu tidak dapat terjadi. REFUTED berarti bukti runtime bertentangan dengan temuan; tinjau sebagai kemungkinan false positive.","Observed runtime behavior. Any verdict other than CONFIRMED and REFUTED is not proof that the behavior cannot occur. REFUTED means runtime evidence contradicts the finding; review it as a possible false positive."],
+  verdict:["Verdict","Verdict"], reasonL:["Alasan","Reason"], occRan:["Lokasi statis yang berjalan:","Static locations that ran:"], netObs:["Pengamatan Jaringan","Network Observations"], dynSession:["Sesi","Session"], staticEngine:["Mesin statis","Static engine"], reference:["Referensi","Reference"], consentL:["Persetujuan","Consent"], ovBy:["Diubah oleh peninjau","Overridden by reviewer"], ovSession:["sesi","session"], ovNone:["tidak ada","none"], aiAgents:["Agen AI yang bekerja pada sesi ini","AI agents used in this session"], aiAgentsNote:["Setiap agen berjalan di vendor LLM yang tercatat di bawah; argumen tool hanya disimpan sebagai hash. Token adalah angka yang dilaporkan vendor, bukan estimasi.","Each agent ran on the LLM vendor recorded below; tool arguments are stored only as hashes. Token counts are what the vendor reported, not an estimate."], agentL:["Agen","Agent"], vendorL:["Vendor / model","Vendor / model"], fbL:["Fallback","Fallback"], fbUsed:["Dipakai","Used"], fbNone:["Tidak dipakai","Not used"], actionsL:["Aksi (izin/tanya/tolak)","Actions (allow/ask/deny)"], tokensL:["Token masuk/keluar","Tokens in/out"], blockedL:["Diblok","Blocked"], egressTitle:["Egress data: vendor yang menerima konteks","Data egress: vendors that received context"], egressNote:["Konteks yang dikirim: keluaran tool yang sudah disamarkan. Argumen disimpan sebagai hash.","Context sent: redacted tool output only. Arguments are stored only as hashes."], policyL:["Kebijakan data","Data policy"], reviewerCrossOk:["Independent Reviewer memakai provider/model yang berbeda dari Orchestrator (cross-check).","The Independent Reviewer used a different provider/model than the Orchestrator (cross-check)."], reviewerCrossSame:["Catatan: Independent Reviewer memakai provider/model yang sama dengan Orchestrator.","Note: The Independent Reviewer used the same provider/model as the Orchestrator."], actionLogTitle:["Log aksi agen","Agent action log"], actionLogTime:["Waktu","Time"], actionLogDecision:["Keputusan","Decision"], actionLogApprover:["Penyetuju","Approver"], draftsTitle:["Draft probe belum direview","Unreviewed probe drafts"], draftsNote:["Draft berikut belum disetujui oleh peninjau manusia dan tidak dijalankan.","These drafts have not been approved by a human reviewer and were not executed."], transcriptTitle:["Transkrip chat AI","AI chat transcript"], evMarked:["Bukti dari lalu lintas yang ditandai peninjau","Evidence marked by a reviewer from captured traffic"],
   appendix:["Lampiran","Appendix"], surface:["Permukaan Kode","Code Surface"], entry:["Entry Points","Entry Points"],
   epType:["Tipe","Type"], component:["Komponen / Kelas","Component / Class"], topClasses:["Kelas dengan Fungsi Terbanyak","Classes with the Most Functions"],
   fnCount:["Jumlah Fungsi","Function Count"], clsN:["Kelas","Classes"], fnN:["Fungsi","Functions"],
@@ -278,6 +282,10 @@ const list = a => (a && a.length) ? a.map(esc).join(", ") : "—";
 const sev = s => `<span class="sev ${esc(s)}">${pair(SEVL,s)}</span>`;
 const st = s => `<span class="st ${esc(s)}">${pair(STL,s)}</span>`;
 const vd = v => `<span class="vd ${esc(v)}">${esc(v)}</span>`;
+// A reviewer's override: "Overridden by reviewer: <verdict> (session: <session verdict or none>) — <reason>".
+const ovl = d => d && d.override ? `<div class="small"><b>${t("ovBy")}:</b> ${vd(d.override.verdict)} (${t("ovSession")}: ${d.session_verdict ? esc(d.session_verdict) : t("ovNone")}) — ${esc(d.override.reason||"")}</div>` : "";
+// Flows a reviewer marked as evidence for the rule: "<method> <url> · <status> — <note> (<actor>, <time>)".
+const evl = a => (a && a.length) ? `<div class="small"><b>${t("evMarked")}:</b><ul>${a.map(e=>`<li><span class="mono">${esc(e.method||"")} ${esc(e.url||e.flow_id||"")}</span>${e.status!==undefined&&e.status!==null?` · ${esc(e.status)}`:""}${e.note?` — ${esc(e.note)}`:""} <span class="muted">(${esc(e.actor||"")}${e.at?`, ${esc(new Date(e.at*1000).toISOString().slice(0,16).replace("T"," "))} UTC`:""})</span></li>`).join("")}</ul></div>` : "";
 const kvRow = (k,v) => (v===undefined||v===null||v==="") ? "" : `<tr><td class="k">${k}</td><td>${v}</td></tr>`;
 
 /* ---------- derived data ---------- */
@@ -325,6 +333,9 @@ const cover = `
     <div class="kv"><span class="k">${t("preparedBy")}</span><span class="v">${list(M.prepared_by)}</span></div>
     <div class="kv"><span class="k">${t("tool")}</span><span class="v">${esc(M.tool_version||"Malimite")}</span></div>
   </div>
+  ${D.dynamic&&D.dynamic.session ? (s => `
+  <div class="cov-note dyn"><b>${bi("Verifikasi dinamis","Dynamic verification")}:</b> ${t("dynSession")} <span class="mono">${esc(String(s.session_id||"").slice(0,8))}</span> · ${esc(s.device||"—")} · ${esc(s.mode||"manual")} · ${(s.probes||[]).length} probe${s.static_engine?` · ${t("staticEngine")}: ${esc(s.static_engine)}`:""}</div>
+  ${s.consent&&s.consent.actor?`<div class="cov-note consent"><b>${t("consentL")}:</b> ${esc(s.consent.actor)}${s.consent.ts?` · ${esc(new Date(s.consent.ts*1000).toISOString().slice(0,16).replace("T"," "))} UTC`:""}${s.consent.statement_version?` · v${esc(s.consent.statement_version)}`:""}${s.consent.scope_note?` · ${esc(s.consent.scope_note)}`:""}</div>`:""}`)(D.dynamic.session) : ""}
   <div class="badge-class">${M.classification && M.classification!=="CONFIDENTIAL" ? esc(M.classification) : t("confidential")}</div>
   ${(M.history&&M.history.length)?`<h3>${t("history")}</h3><div class="tw"><table><thead><tr><th>${t("version")}</th><th>${t("date")}</th><th>${t("author")}</th><th>${t("change")}</th></tr></thead><tbody>
   ${M.history.map(h=>`<tr><td>${esc(h.version)}</td><td>${esc(h.date)}</td><td>${esc(h.author)}</td><td>${tx(h.change)}</td></tr>`).join("")}</tbody></table></div>`:""}
@@ -339,6 +350,9 @@ const exec = `
     `Malimite melakukan analisis statis${bySrc.LLM?" dan analisis berbantuan LLM":""} terhadap aplikasi <b>${esc(A.app_name||A.package_name)}</b> (${esc(A.platform||"Android")}) dan menemukan <b>${F.length} isu unik</b> dengan <b>${occ} kemunculan</b>.`,
     `Malimite performed static${bySrc.LLM?" and LLM-assisted":""} analysis of <b>${esc(A.app_name||A.package_name)}</b> (${esc(A.platform||"Android")}) and identified <b>${F.length} unique issues</b> across <b>${occ} occurrences</b>.`)}</p>
   ${D.summary?.executive_note?`<p>${tx(D.summary.executive_note)}</p>`:""}
+  ${D.dynamic&&D.dynamic.verdict_counts ? (c => `<p>${bi(
+    `Satu sesi dinamis memeriksa temuan saat aplikasi berjalan: <b>${c.CONFIRMED||0}</b> terkonfirmasi, <b>${c.REFUTED||0}</b> terbantah, <b>${(c.INCONCLUSIVE||0)+(c.NOT_REPRODUCED||0)}</b> belum dapat diputuskan.`,
+    `A dynamic session checked findings while the app ran: <b>${c.CONFIRMED||0}</b> confirmed, <b>${c.REFUTED||0}</b> refuted, <b>${(c.INCONCLUSIVE||0)+(c.NOT_REPRODUCED||0)}</b> not decided.`)}</p>`)(D.dynamic.verdict_counts) : ""}
   <div class="posture"><div><div class="small muted">${t("posture")}</div><div class="r">${sev(postureKey)}</div></div><div>${bi(postureTxt[0],postureTxt[1])}</div></div>
   <div class="stats">
     ${SEV.map(s=>`<div class="stat ${s}"><div class="n">${cnt[s]}</div><div class="t">${pair(SEVL,s)}</div></div>`).join("")}
@@ -450,7 +464,7 @@ const details = `
         :`<p>${tx(f.remediation)}</p>`}</div>
       ${f.reviewer_note?`<div class="f-sec"><div class="h">${t("reviewerNote")}</div><p>${tx(f.reviewer_note)}</p></div>`:""}
       ${f.reference?`<div class="f-sec"><div class="h">${t("reference")}</div><p class="small">${link(f.reference)}</p></div>`:""}
-      ${f.dynamic?`<div class="f-sec"><div class="h">${t("dynamic")}</div><p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p></div>`:""}
+      ${f.dynamic||f.dynamic_evidence?`<div class="f-sec"><div class="h">${t("dynamic")}</div>${f.dynamic?`<p>${vd(f.dynamic.verdict)} <span class="small muted">${esc(f.dynamic.confidence||"")}</span></p><p class="small">${esc(f.dynamic.reason||"")}</p>${ovl(f.dynamic)}`:""}${evl(f.dynamic_evidence)}</div>`:""}
       ${f.source==="LLM"?`<div class="note">${t("llmNote")}</div>`:""}
       ${f.source==="AI_ASSISTANT"?`<div class="note">${t("aiAssistantNote")}</div>`:""}
     </div>
@@ -458,7 +472,27 @@ const details = `
 </section>`;
 
 const DY = D.dynamic || null;
-const dynamicSec = DY ? `
+const RO = D.report_options || (DY && DY.report_options) || {};
+const agentEgress = agents => {
+  if ((DY && DY.egress) && DY.egress.length) return DY.egress;
+  const g = new Map();
+  for (const a of agents || []) {
+    const prov = a.provider || "—", model = a.model || "—", k = prov + "\0" + model;
+    if (!g.has(k)) g.set(k, {provider: prov, model, agents: [], local_only: false});
+    const row = g.get(k), nm = a.name || a.agent_id || "AI Assistant";
+    if (!row.agents.includes(nm)) row.agents.push(nm);
+    if (a.data_policy === "local_only") row.local_only = true;
+  }
+  return [...g.values()];
+};
+const reviewerCrossNote = agents => {
+  const orch = (agents || []).find(a => a.agent_id === "orchestrator" || a.name === "Orchestrator");
+  const rev = (agents || []).find(a => a.agent_id === "independent-reviewer" || a.name === "Independent Reviewer");
+  if (!orch || !rev) return "";
+  const diff = (orch.provider || "") !== (rev.provider || "") || (orch.model || "") !== (rev.model || "");
+  return `<div class="note">${diff ? t("reviewerCrossOk") : t("reviewerCrossSame")}</div>`;
+};
+const dynamicSec = (DY && RO.include_dynamic !== false) ? `
 <section class="page flow">
   ${H("dynamic")}
   <p class="small muted">${t("dynNote")}</p>
@@ -466,14 +500,36 @@ const dynamicSec = DY ? `
     ${kvRow(t("dynSession"), `<span class="mono small">${esc(DY.session.session_id)}</span>`)}
     ${kvRow("Device", esc(DY.session.device))}${kvRow("Mode", esc(DY.session.mode))}
     ${kvRow("Probes", esc((DY.session.probes||[]).join(", ")))}
+    ${kvRow(t("staticEngine"), DY.session.static_engine ? esc(DY.session.static_engine) : "")}
     ${kvRow("Consent", esc(((DY.session.consent||{}).actor||"") + (((DY.session.consent||{}).statement_version) ? " · v" + DY.session.consent.statement_version : "")))}
+    ${kvRow(t("reference"), (DY.session.consent||{}).scope_note ? esc(DY.session.consent.scope_note) : "")}
   </tbody></table></div>` : ""}
   ${(DY.verdicts||[]).length ? `<div class="tw"><table><thead><tr><th>${t("rule")}</th><th>${t("verdict")}</th><th>${t("reasonL")}</th></tr></thead><tbody>
-  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}</td></tr>`).join("")}
+  ${DY.verdicts.map(v=>`<tr><td class="mono small">${esc(v.rule_id)}</td><td>${vd(v.verdict)}<div class="small muted">${esc(v.confidence)}</div></td><td class="small">${esc(v.reason)}${(v.evidence_events||[]).length?` <span class="muted">(events ${esc(v.evidence_events.join(", "))})</span>`:""}${v.occurrences&&v.occurrences.attributable?`<div class="small muted">${t("occRan")} ${esc(v.occurrences.triggered)} / ${esc(v.occurrences.attributable)}</div>`:""}${ovl(v)}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
   ${(DY.network||[]).length ? `<h3>${t("netObs")}</h3><div class="tw"><table><thead><tr><th>${t("level")}</th><th>${t("title")}</th><th>${t("detail")}</th></tr></thead><tbody>
   ${DY.network.map(c=>`<tr><td>${sev(c.severity)}</td><td>${esc(c.title)}</td><td class="small">${esc(c.summary)}</td></tr>`).join("")}
   </tbody></table></div>` : ""}
+  ${(RO.include_agent_appendix !== false && (DY.agents||[]).length) ? `<h3>${t("aiAgents")}</h3><p class="small muted">${t("aiAgentsNote")}</p>
+  <div class="tw"><table><thead><tr><th>${t("agentL")}</th><th>${t("vendorL")}</th><th>${t("fbL")}</th><th class="c">${t("actionsL")}</th><th class="c">${t("tokensL")}</th><th class="c">${t("blockedL")}</th></tr></thead><tbody>
+  ${DY.agents.map(a=>`<tr><td>${esc(a.name||a.agent_id||"—")}${a.role_hash?`<div class="mono small muted">role ${esc(a.role_hash)}</div>`:""}</td><td class="small">${esc(a.provider||"—")}${a.model?` / <span class="mono">${esc(a.model)}</span>`:""}</td><td class="small">${a.fallback_used?`${t("fbUsed")} (${esc(a.fallback_used)})`:t("fbNone")}</td><td class="c small">${esc(a.allowed||0)} / ${esc(a.asked||0)} / ${esc(a.denied||0)}</td><td class="c small">${a.tokens_in||a.tokens_out?`${esc(a.tokens_in||0)} / ${esc(a.tokens_out||0)}`:"—"}</td><td class="c small">${esc(a.denied||0)}</td></tr>`).join("")}
+  </tbody></table></div>
+  ${reviewerCrossNote(DY.agents)}
+  <h3>${t("egressTitle")}</h3><p class="small muted">${t("egressNote")}</p>
+  <div class="tw"><table><thead><tr><th>Vendor</th><th>Model</th><th>${t("agentL")}</th><th>${t("policyL")}</th></tr></thead><tbody>
+  ${agentEgress(DY.agents).map(e=>`<tr><td class="small">${esc(e.provider||"—")}</td><td class="mono small">${esc(e.model||"—")}</td><td class="small">${esc((e.agents||[]).join(", "))}</td><td class="small">${e.local_only?"local_only":"redacted_only"}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(RO.include_action_log && (DY.agent_actions||[]).length) ? `<h3>${t("actionLogTitle")}</h3>
+  <div class="tw"><table><thead><tr><th>${t("actionLogTime")}</th><th>${t("agentL")}</th><th>Tool</th><th>Tier</th><th>${t("actionLogDecision")}</th><th>${t("actionLogApprover")}</th></tr></thead><tbody>
+  ${DY.agent_actions.map(a=>`<tr><td class="mono small">${esc(a.ts_ms?new Date(a.ts_ms).toISOString().slice(11,19)+"Z":"—")}</td><td class="small">${esc(a.agent_id||"—")}</td><td class="mono small">${esc(a.tool)}</td><td class="small">${esc(a.tier)}</td><td class="small">${esc(a.decision)}${a.reason?` <span class="muted">(${esc(a.reason)})</span>`:""}</td><td class="small">${esc(a.approver||"—")}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(RO.include_unreviewed_drafts && (DY.unreviewed_drafts||[]).length) ? `<h3>${t("draftsTitle")}</h3><p class="small muted">${t("draftsNote")}</p>
+  <div class="tw"><table><thead><tr><th>Probe</th><th>${t("title")}</th><th>Intrusiveness</th><th>SHA-256</th></tr></thead><tbody>
+  ${DY.unreviewed_drafts.map(d=>`<tr><td class="mono small">${esc(d.probe_id)}</td><td class="small">${esc(d.title)}${d.rationale?`<div class="muted">${esc(d.rationale)}</div>`:""}</td><td class="small">${esc(d.intrusiveness)}</td><td class="mono small">${esc(String(d.sha256||"").slice(0,16))}</td></tr>`).join("")}
+  </tbody></table></div>` : ""}
+  ${(RO.include_chat_transcript && (DY.chat_transcript||[]).length) ? `<h3>${t("transcriptTitle")}</h3>
+  ${DY.chat_transcript.map(s=>`<div class="f-sec"><div class="h">${esc(s.title||s.session_id)} <span class="muted small">(${esc(s.agent_id||"orchestrator")} · ${esc(s.provider||"—")})</span></div>
+  ${(s.messages||[]).map(m=>`<p class="small"><b>${esc(m.role)}:</b> ${esc(m.text)}</p>`).join("")}</div>`).join("")}` : ""}
   <p class="small muted">${esc(DY.disclaimer||"")}</p>
 </section>` : "";
 
@@ -596,7 +652,8 @@ const setLang = l => {
 btns.forEach(b=>b.addEventListener("click",()=>setLang(b.dataset.lang)));
 let saved = null; try{ saved = localStorage.getItem("malimite-lang"); }catch(e){}
 const qp = new URLSearchParams(location.search).get("lang");
-setLang(qp || saved || "both");
+const roLang = RO.default_lang && ["id","en","both"].includes(RO.default_lang) ? RO.default_lang : null;
+setLang(qp || (roLang && roLang !== "both" ? roLang : saved) || roLang || "both");
 })();
 </script>
 </body>

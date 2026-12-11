@@ -1,0 +1,26 @@
+id: android.biometric.auth-test
+version: 1.0.0
+platform: android
+title: Exercise BiometricPrompt and FingerprintManager auth without CryptoObject
+category: AUTH
+phase: AUTH
+intrusiveness: active
+tests:
+  rules: [MASTG-TEST-0326, MASTG-TEST-0327]
+  assessment_controls: [ASSESS-BIOMETRIC]
+script: biometric-auth-test.js
+params:
+  max_events_per_sec: {type: int, default: 20}
+emits: [biometric.prompt]
+requires: {frida: ">=16"}
+verdict:
+  - when: {kind: biometric.prompt, data.crypto_bound: false}
+    rule: MASTG-TEST-0327
+    result: CONFIRMED
+    confidence: HIGH
+    severity: MEDIUM
+  - when: {kind: biometric.prompt, data.device_credential_allowed: true}
+    rule: MASTG-TEST-0326
+    result: CONFIRMED
+    confidence: HIGH
+    severity: MEDIUM

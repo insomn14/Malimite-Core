@@ -1,0 +1,15 @@
+id: android.recon.control-fingerprint
+version: 1.0.0
+platform: android
+title: Fingerprint runtime security controls, obfuscated TrustManagers, and native defense SDKs (observe-only)
+category: RECON
+phase: ENVIRONMENT
+intrusiveness: passive
+tests:
+  rules: []
+  assessment_controls: [ASSESS-ROOT-DETECTION, ASSESS-FRIDA-DETECTION, ASSESS-DEBUG-DETECTION, ASSESS-FLAG-SECURE, ASSESS-SSL-PINNING, ASSESS-BIOMETRIC]
+script: recon-control-fingerprint.js
+params:
+  max_events_per_sec: {type: int, default: 40}
+emits: [runtime.recon, detect.root, detect.frida, detect.debug, net.tls.pin, biometric.prompt, webview.js_bridge]
+requires: {frida: ">=16"}

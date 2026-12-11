@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -334,6 +335,7 @@ def get_scan_detail(scan_id: str) -> Optional[ScanDetail]:
         detail.is_swift = scan_json.get("isSwift")
         detail.is_universal = scan_json.get("isUniversal")
         detail.architectures = scan_json.get("architectures", [])
+        detail.version_name = scan_json.get("versionName") or None
         detail.db_path = scan_json.get("dbPath")
         detail.ipa_path = scan_json.get("ipaPath") or scan_json.get("packagePath")
         detail.team_id = scan_json.get("bundleTeamId")
@@ -362,6 +364,35 @@ def delete_scan(scan_id: str) -> bool:
     import shutil
     shutil.rmtree(d)
     return True
+
+
+# Must match HtmlReporter.TEMPLATE_VERSION. Bump both when the HTML layout changes.
+HTML_REPORT_TEMPLATE_VERSION = "17"
+_TEMPLATE_META = re.compile(r'<meta name="malimite-report-template" content="(\d+)">')
+
+
+def report_template_version(html_path: Path) -> int | None:
+    """The template version report.html was written with, from its meta tag (in the first 4 KB), or None."""
+    try:
+        with open(html_path, encoding="utf-8", errors="replace") as f:
+            m = _TEMPLATE_META.search(f.read(4096))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def report_warning(scan_id: str) -> str | None:
+    """A message when report.html exists but was written by a malimite-cli.jar older than this server: such a report
+    silently lacks what the newer template shows (verdict overrides, the Dynamic section). None when it is current."""
+    html = _scan_dir(scan_id) / "report.html"
+    if not html.is_file():
+        return None
+    have, want = report_template_version(html), int(HTML_REPORT_TEMPLATE_VERSION)
+    if have is not None and have >= want:
+        return None
+    return (f"The HTML report was written by an older malimite-cli.jar (report template "
+            f"{have if have is not None else 'unknown'}, this server needs {want}), so it is missing newer sections "
+            f"such as verdict overrides. Rebuild the jar (mvn -pl cli -am package -DskipTests) and refresh the report.")
 
 
 async def regenerate_report(scan_id: str) -> bool:

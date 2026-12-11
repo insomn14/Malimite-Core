@@ -51,6 +51,22 @@ class TrafficOptionTests(base.DynamicSessionTestCase):
         finally:
             cm.__exit__(None, None, None)
 
+    def test_traffic_mode_reaches_the_runner_only_with_capture(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            self._create(runner_id, capture_traffic=True, traffic_mode="tunnel")
+            self.assertEqual(ws.receive_json()["traffic"], {"enabled": True, "system_ca": False, "mode": "tunnel"})
+        finally:
+            cm.__exit__(None, None, None)
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            self._create(runner_id, capture_traffic=False, traffic_mode="tunnel")
+            self.assertEqual(ws.receive_json()["traffic"], {"enabled": False, "system_ca": False})
+        finally:
+            cm.__exit__(None, None, None)
+
     def test_system_ca_without_capture_is_not_sent(self):
         runner_id, token = self._runner()
         cm, ws = self._connect(token)
@@ -140,6 +156,43 @@ class FlowStorageTests(base.DynamicSessionTestCase):
             self.assertEqual(detail.status_code, 200)
             self.assertEqual(detail.json()["req_headers"]["authorization"]["len"], 18)
             self.assertEqual(self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows/nope").status_code, 404)
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_raw_secrets_are_hidden_by_default_and_revealed_only_on_request(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        try:
+            body = base._body(f"{runner_id}:emu-5554")
+            body["options"] = {"capture_traffic": True, "capture_raw_secrets": True}
+            r = self.client.post(BUNDLE_SESSIONS, json=body)
+            self.assertEqual(r.status_code, 201, r.text)
+            sid = r.json()["session_id"]
+            start = ws.receive_json()
+            self.assertEqual(start["traffic"], {"enabled": True, "system_ca": False, "raw_secrets": True})
+            ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+            ev = _flow_event(
+                sid, 1, "f_secret", path="/auth",
+                req_headers={"authorization": {"len": 16, "sha256_8": "12345678", "preview_masked": "********",
+                                               "raw": "Bearer topsecret"}},
+                req_body={"size": 12, "sha256_8": "aaaa1111", "preview": "password=<redacted>",
+                          "redacted": True, "raw_preview": "password=abc"},
+            )
+            ws.send_json({"type": "event", "event": ev})
+            ws.receive_json()
+
+            masked = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows/f_secret").json()
+            self.assertTrue(masked["can_reveal"])
+            self.assertNotIn("raw", masked["req_headers"]["authorization"])
+            self.assertNotIn("raw_preview", masked["req_body"])
+            self.assertNotIn("topsecret", json.dumps(masked))
+
+            ev_rows = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/events").json()
+            self.assertNotIn("topsecret", json.dumps(ev_rows))
+
+            revealed = self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows/f_secret", params={"reveal": "true"}).json()
+            self.assertEqual(revealed["req_headers"]["authorization"]["raw"], "Bearer topsecret")
+            self.assertEqual(revealed["req_body"]["raw_preview"], "password=abc")
         finally:
             cm.__exit__(None, None, None)
 
@@ -235,6 +288,81 @@ class StoreMigrationTests(unittest.IsolatedAsyncioTestCase):
                     cols = {r[1] for r in await cur.fetchall()}
             self.assertIn("query", cols)
             self.assertIn("flags_json", cols)
+
+
+class RepeaterTests(base.DynamicSessionTestCase):
+    def _seed(self):
+        runner_id, token = self._runner()
+        cm, ws = self._connect(token)
+        sid = self.client.post(BUNDLE_SESSIONS, json=base._body(f"{runner_id}:emu-5554")).json()["session_id"]
+        ws.receive_json()
+        ws.send_json({"type": "session_state", "session_id": sid, "state": "running"})
+        ws.send_json({"type": "event", "event": _flow_event(sid, 1, "f1", host="api.example.com", scheme="https", port=443, cleartext=False)})
+        ws.receive_json()
+        return cm, sid
+
+    def test_repeater_blocks_ssrf_schemes_and_unobserved_hosts(self):
+        import ipaddress
+        from unittest.mock import patch
+        cm, sid = self._seed()
+        try:
+            url = f"{BUNDLE_SESSIONS}/{sid}/repeater"
+            self.assertEqual(self.client.post(url, json={"method": "GET", "url": "file:///etc/passwd"}).status_code, 422)
+            self.assertEqual(self.client.post(url, json={"method": "GET", "url": "http://127.0.0.1:7070/api/v1/scans"}).status_code, 403)
+            self.assertEqual(self.client.post(url, json={"method": "GET", "url": "http://localhost/admin"}).status_code, 403)
+            self.assertEqual(self.client.post(url, json={"method": "GET", "url": "https://unobserved.example/a"}).status_code, 403)
+            with patch.object(flows, "_resolve_ips", return_value=[ipaddress.ip_address("169.254.169.254")]):
+                r = self.client.post(url, json={"method": "GET", "url": "https://api.example.com/latest/meta-data/"})
+                self.assertEqual(r.status_code, 403)
+                self.assertIn("restricted", r.json()["detail"].lower())
+        finally:
+            cm.__exit__(None, None, None)
+
+    def test_repeater_replays_observed_host_and_keeps_captured_flows_untouched(self):
+        import ipaddress
+        from unittest.mock import patch
+        import httpx
+
+        sent = []
+
+        class _MockResp:
+            status_code = 200
+            reason_phrase = "OK"
+            headers = httpx.Headers({"content-type": "application/json", "x-replayed": "yes"})
+            content = b'{"ok":true,"role":"tester"}'
+            url = httpx.URL("https://api.example.com/v1/me?role=tester")
+
+        class _MockClient:
+            def __init__(self, *a, **kw): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+            async def request(self, method, url, headers=None, content=None):
+                sent.append((method, url, headers, content))
+                return _MockResp()
+
+        cm, sid = self._seed()
+        try:
+            with patch.object(flows, "_resolve_ips", return_value=[ipaddress.ip_address("93.184.216.34")]), \
+                 patch.object(flows.httpx, "AsyncClient", _MockClient):
+                r = self.client.post(f"{BUNDLE_SESSIONS}/{sid}/repeater", json={
+                    "method": "POST",
+                    "url": "https://api.example.com/v1/me?role=tester",
+                    "headers": {"Authorization": "Bearer abc", "Host": "evil.override", "Content-Length": "999"},
+                    "body": '{"ping":1}',
+                })
+            self.assertEqual(r.status_code, 200, r.text)
+            data = r.json()
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["status"], 200)
+            self.assertIn('"role":"tester"', data["body"])
+            self.assertEqual(sent[0][0], "POST")
+            self.assertNotIn("Host", sent[0][2])
+            self.assertNotIn("Content-Length", sent[0][2])
+            self.assertEqual(sent[0][2]["Authorization"], "Bearer abc")
+            # Captured flows table stays unmodified.
+            self.assertEqual([x["flow_id"] for x in self.client.get(f"{BUNDLE_SESSIONS}/{sid}/flows").json()], ["f1"])
+        finally:
+            cm.__exit__(None, None, None)
 
 
 if __name__ == "__main__":

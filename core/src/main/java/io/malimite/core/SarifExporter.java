@@ -3,6 +3,7 @@ package io.malimite.core;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -157,12 +158,22 @@ public final class SarifExporter {
             JsonObject res = result("MALIMITE004", level, truncate(message, 300), null, null);
             // Dynamic verification travels as a property, so SARIF consumers that ignore it see no change.
             // A verdict other than CONFIRMED is information, not an all-clear.
-            org.json.JSONObject dv = DynamicSummary.isDynamicRule(v.ruleId()) ? null
-                    : dynamic != null ? dynamic.verdictFor(v.ruleId()) : null;
-            String verdict = DynamicSummary.isDynamicRule(v.ruleId()) ? "CONFIRMED" : dv != null ? dv.optString("verdict") : null;
-            if (verdict != null) {
+            // dynamicVerdict is the effective verdict; a reviewer's override also travels as dynamicVerdictOverride.
+            org.json.JSONObject dv = dynamic == null ? null
+                    : DynamicSummary.isDynamicRule(v.ruleId()) ? dynamic.overrideForDynamicRule(v.ruleId())
+                    : dynamic.verdictFor(v.ruleId());
+            String verdict = dv != null ? dv.optString("verdict")
+                    : DynamicSummary.isDynamicRule(v.ruleId()) ? "CONFIRMED" : null;
+            org.json.JSONArray ev = dynamic == null ? null : dynamic.evidenceFor(v.ruleId());
+            if (verdict != null || ev != null) {
                 JsonObject props = new JsonObject();
-                props.addProperty("dynamicVerdict", verdict);
+                if (verdict != null) props.addProperty("dynamicVerdict", verdict);
+                if (dv != null && dv.has("override")) {
+                    props.add("dynamicVerdictOverride",
+                            JsonParser.parseString(dv.getJSONObject("override").toString()));
+                }
+                // Flows a reviewer marked as evidence for the rule (they never change the verdict).
+                if (ev != null) props.add("dynamicEvidence", JsonParser.parseString(ev.toString()));
                 res.add("properties", props);
             }
             results.add(res);

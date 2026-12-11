@@ -44,7 +44,7 @@ public final class HtmlReporter {
      * stale reports and re-render via {@link ReportRenderer}. Keep in sync with
      * {@code web/app/main.py}'s {@code _HTML_REPORT_TEMPLATE_VERSION}.
      */
-    public static final String TEMPLATE_VERSION = "10";
+    public static final String TEMPLATE_VERSION = "17";
 
     private static final String IOS_TEMPLATE_RESOURCE = "/report-template/va-report-ios.html";
     private static final String ANDROID_TEMPLATE_RESOURCE = "/report-template/va-report-android.html";
@@ -61,7 +61,7 @@ public final class HtmlReporter {
         boolean android = "ANDROID".equalsIgnoreCase(r.platform());
         String template = loadTemplate(android ? ANDROID_TEMPLATE_RESOURCE : IOS_TEMPLATE_RESOURCE);
 
-        String json = buildReportJson(r, DynamicSummary.load(outputDir)).toString(2);
+        String json = buildReportJson(r, DynamicSummary.load(outputDir), loadReportOptions(outputDir)).toString(2);
         // The data lives inside <script type="application/json">...</script>, read via
         // .textContent by the template's own JS — a literal "</script>" in evidence/description
         // text would otherwise truncate that block early. See both templates' top-of-file comment.
@@ -108,6 +108,10 @@ public final class HtmlReporter {
     /** {@code dynamic} is null for a scan that never had a finalized dynamic session; the result is then
      * exactly what it was before dynamic analysis existed (no "dynamic" key, no per-finding "dynamic"). */
     static JSONObject buildReportJson(AnalysisReport r, DynamicSummary dynamic) {
+        return buildReportJson(r, dynamic, null);
+    }
+
+    static JSONObject buildReportJson(AnalysisReport r, DynamicSummary dynamic, JSONObject reportOptions) {
         JSONObject root = new JSONObject();
         root.put("meta", buildMeta(r));
         root.put("app", "ANDROID".equalsIgnoreCase(r.platform()) ? buildAppAndroid(r) : buildAppIos(r));
@@ -121,7 +125,19 @@ public final class HtmlReporter {
             root.put("strings_total", r.stringCount());
         }
         if (dynamic != null) root.put("dynamic", dynamic.reportBlock());
+        if (reportOptions != null) root.put("report_options", reportOptions);
         return root;
+    }
+
+    private static JSONObject loadReportOptions(Path outputDir) {
+        if (outputDir == null) return null;
+        Path file = outputDir.resolve("report_options.json");
+        if (!Files.isRegularFile(file)) return null;
+        try {
+            return new JSONObject(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static JSONObject buildMeta(AnalysisReport r) {
@@ -265,7 +281,11 @@ public final class HtmlReporter {
             f.put("status", templateStatus(v.status()));
             // Dynamic verification. A DYN- finding exists only because a session observed it, so it is
             // CONFIRMED by construction. A static rule gets a verdict only when a finalized session covered it.
-            if (DynamicSummary.isDynamicRule(v.ruleId())) {
+            // A reviewer's override replaces that, and shows next to the session's own verdict.
+            JSONObject overridden = dynamic != null ? dynamic.overrideForDynamicRule(v.ruleId()) : null;
+            if (overridden != null) {
+                f.put("dynamic", overridden);
+            } else if (DynamicSummary.isDynamicRule(v.ruleId())) {
                 JSONObject d = new JSONObject();
                 d.put("verdict", "CONFIRMED");
                 d.put("confidence", "HIGH");
@@ -275,6 +295,9 @@ public final class HtmlReporter {
                 JSONObject d = dynamic.verdictFor(v.ruleId());
                 if (d != null) f.put("dynamic", d);
             }
+            // Flows a reviewer marked as evidence for the rule; never part of the verdict above.
+            JSONArray ev = dynamic != null ? dynamic.evidenceFor(v.ruleId()) : null;
+            if (ev != null) f.put("dynamic_evidence", ev);
             out.put(f);
         }
         return out;

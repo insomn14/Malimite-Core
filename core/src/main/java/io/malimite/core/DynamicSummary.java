@@ -40,7 +40,9 @@ final class DynamicSummary {
         return ruleId != null && ruleId.startsWith(RULE_PREFIX);
     }
 
-    /** {verdict, confidence, reason} for a static rule the session covered, or null. */
+    /** {verdict, confidence, reason} for a static rule a session or a reviewer decided, or null. {@code verdict}
+     * is the effective one; when a reviewer overrode it, {@code override} {verdict, reason, actor, at} and
+     * {@code session_verdict} (absent when no session decided the rule) are passed through too. */
     JSONObject verdictFor(String ruleId) {
         if (ruleId == null) return null;
         JSONArray all = json.optJSONArray("verdicts");
@@ -52,17 +54,59 @@ final class DynamicSummary {
                 out.put("verdict", v.optString("verdict"));
                 out.put("confidence", v.optString("confidence"));
                 out.put("reason", v.optString("reason"));
+                JSONObject override = v.optJSONObject("override");
+                if (override != null) {
+                    out.put("override", override);
+                    if (!v.isNull("session_verdict")) out.put("session_verdict", v.optString("session_verdict"));
+                }
                 return out;
             }
         }
         return null;
     }
 
+    /** The reviewer's override behind a {@code DYN-} finding (the summary lists it under the static rule id), or null. */
+    JSONObject overrideForDynamicRule(String ruleId) {
+        JSONObject v = isDynamicRule(ruleId) ? verdictFor(ruleId.substring(RULE_PREFIX.length())) : null;
+        return v != null && v.has("override") ? v : null;
+    }
+
+    /** The flows a reviewer marked as evidence for this rule (a {@code DYN-} finding reads its base rule, as the
+     * web UI does), flattened to {flow_id, session_id, method, url, status, note, actor, at}; null when none. A mark
+     * whose flow row is gone keeps its note and actor, with no method/url/status. */
+    JSONArray evidenceFor(String ruleId) {
+        JSONObject all = ruleId == null ? null : json.optJSONObject("evidence");
+        if (all == null) return null;
+        JSONArray marks = all.optJSONArray(isDynamicRule(ruleId) ? ruleId.substring(RULE_PREFIX.length()) : ruleId);
+        if (marks == null || marks.isEmpty()) return null;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < marks.length(); i++) {
+            JSONObject m = marks.optJSONObject(i);
+            if (m == null) continue;
+            JSONObject e = new JSONObject();
+            e.put("flow_id", m.optString("flow_id"));
+            e.put("session_id", m.optString("session_id"));
+            JSONObject f = m.optJSONObject("flow");
+            if (f != null) {
+                e.put("method", f.optString("method"));
+                e.put("url", f.optString("scheme", "http") + "://" + f.optString("host") + f.optString("path"));
+                if (!f.isNull("status")) e.put("status", f.opt("status"));
+            }
+            e.put("note", m.optString("note"));
+            e.put("actor", m.optString("actor"));
+            if (m.has("at") && !m.isNull("at")) e.put("at", m.opt("at"));
+            out.put(e);
+        }
+        return out.isEmpty() ? null : out;
+    }
+
     /** What the report template shows: counts, the verdict table, network observations, the consent record
      * and the disclaimer. Evidence is event numbers and masked summaries only. */
     JSONObject reportBlock() {
         JSONObject out = new JSONObject();
-        for (String key : new String[]{"session", "verdict_counts", "verdicts", "network", "disclaimer"}) {
+        for (String key : new String[]{"session", "verdict_counts", "verdicts", "network", "agents",
+                                       "egress", "agent_actions", "unreviewed_drafts", "chat_transcript",
+                                       "report_options", "disclaimer"}) {
             if (json.has(key)) out.put(key, json.get(key));
         }
         return out;

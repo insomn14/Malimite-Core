@@ -47,7 +47,36 @@ class ChatRouteTests(unittest.TestCase):
         sid = _events(self.client.post("/api/v1/scans/s1/chat", json={"message": "hi"}).text)[0]["session_id"]
         self.assertIsNone(self.client.get("/api/v1/scans/s1/chat").json()["active"])
         self.assertEqual(self.client.get(f"/api/v1/scans/s1/chat/{sid}/attach").status_code, 404)
-        self.assertEqual(self.client.post(f"/api/v1/scans/s1/chat/{sid}/stop").json(), {"stopped": False})
+        self.assertEqual(self.client.post(f"/api/v1/scans/s1/chat/{sid}/stop").json(),
+                         {"stopped": False, "children_stopped": 0})
+
+    def test_agent_runs_lists_a_sub_agents_run_and_the_child_is_not_a_chat_of_its_own(self):
+        """D4c: a sub-agent is its own chat session, linked to the parent — the UI lists it under
+        the chat that spawned it, and the run row is what the orchestrator's await reads."""
+        import asyncio
+        from web.app.agent import store as chat_store
+        sid = _events(self.client.post("/api/v1/scans/s1/chat", json={"message": "hi"}).text)[0]["session_id"]
+        db = chat_store.path_for(Path(self.tmp.name))
+
+        async def seed():
+            kid = await chat_store.create_session(db, "ollama", "m", "traffic", parent_id=sid,
+                                                  title="Traffic Analyst: flows")
+            return await chat_store.create_run(
+                db, parent_session_id=sid, child_session_id=kid, agent_id="traffic",
+                agent_name="Traffic Analyst", task="read the flows", provider="ollama", model="m",
+                role_hash="h", agent_json="{}")
+
+        run_id = asyncio.run(seed())
+        got = self.client.get(f"/api/v1/scans/s1/chat/{sid}/agent-runs").json()["runs"]
+        self.assertEqual([r["run_id"] for r in got], [run_id])
+        self.assertEqual(got[0]["state"], "running")
+        self.assertFalse(got[0]["live"])        # nothing is actually generating in this test
+        kid = got[0]["child_session_id"]
+        listed = self.client.get("/api/v1/scans/s1/chat").json()["sessions"]
+        self.assertEqual({s["id"]: s["parent_id"] for s in listed}, {sid: "", kid: sid})
+        # The parent's Stop covers its children; the child's own session id stops just that one.
+        self.assertEqual(self.client.post(f"/api/v1/scans/s1/chat/{sid}/stop").json(),
+                         {"stopped": False, "children_stopped": 0})
 
     def test_history_reports_a_running_generation_and_attach_replays_it(self):
         sid = _events(self.client.post("/api/v1/scans/s1/chat", json={"message": "hi"}).text)[0]["session_id"]

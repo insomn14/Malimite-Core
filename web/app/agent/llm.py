@@ -13,8 +13,9 @@ import json
 import logging
 import random
 import time
+import urllib.parse
 from dataclasses import dataclass
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 import httpx
 
@@ -37,6 +38,38 @@ _KEY_ENV = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "deepseek
 # query "does this exact model support vision" without a provider-specific models API call, so a
 # non-vision model's own error response is left to surface instead of guessing per-model.
 VISION_CAPABLE_PROVIDERS = frozenset({"claude", "claude-oauth", "openai", "ollama", "bedrock", "glm"})
+
+# Per-provider capability metadata (PLAN.md 7.4). `tool_use` is what an agent needs to exist at all:
+#   yes          - tool calling is documented and exercised by this code base
+#   experimental - the provider accepts a tools payload but the behavior is unverified here (ollama
+#                  depends on the pulled model, glm is untested, and a custom endpoint is whatever
+#                  the user pointed it at) — the agent editor warns, the call is still allowed
+#   none         - tool calling is not available; an agent may not run on it
+# Vision is the wire-format capability already tracked by VISION_CAPABLE_PROVIDERS, surfaced here too
+# so one GET /config/providers answers both questions.
+_TOOL_USE = {"claude": "yes", "claude-oauth": "yes", "openai": "yes", "deepseek": "yes",
+             "bedrock": "yes", "ollama": "experimental", "glm": "experimental"}
+# Providers that keep the conversation on this machine (agents.data_policy = local_only): ollama, and
+# a custom endpoint whose base_url is a loopback host.
+# OpenAI-compatible servers only report token usage on a stream when asked, and only these two
+# built-ins are known to accept the flag; everything else (custom endpoints, glm) is left alone and
+# simply reports no usage.
+_USAGE_IN_STREAM = ("openai", "deepseek")
+
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def caps(provider: str) -> dict:
+    """Capability metadata for one provider id, built-in or custom."""
+    p = (provider or "").strip().lower()
+    if p in PROVIDERS:
+        return {"tool_use": _TOOL_USE.get(p, "experimental"), "vision": p in VISION_CAPABLE_PROVIDERS,
+                "local": p == "ollama", "custom": False}
+    c = llm_config.get_custom(p)
+    if c is None:
+        return {"tool_use": "none", "vision": False, "local": False, "custom": False}
+    host = urllib.parse.urlsplit(c.get("base_url", "")).hostname or ""
+    return {"tool_use": "experimental", "vision": True, "local": host in _LOOPBACK, "custom": True}
 TRUNCATED = frozenset({"length", "max_tokens"})  # stop reasons meaning "cut off by the output limit" (openai-compat / anthropic)
 
 # Transient HTTP statuses worth retrying — same set pi-ai's provider-retry layer uses
@@ -172,6 +205,40 @@ def resolve_llm(scan_provider: str, scan_model: str,
     return LlmCfg(p, m, key, base.rstrip("/"), options=llm_config.ollama_options() if p == "ollama" else None)
 
 
+def resolve_agent_llm(agent: dict, scan_provider: str, scan_model: str, session: str = "") -> list[LlmCfg]:
+    """Every config one agent's turn may run on, primary first then its fallback[] entries.
+
+    Reuses resolve_llm() for the precedence (request override -> scan -> Config default -> settings),
+    so an agent that names no provider is exactly "Scan default". An entry that cannot be resolved at
+    all (not configured, no tool calling, or outside data_policy) is dropped; dropping ALL of them
+    raises, with the primary's own reason — a chat must not silently run on nobody's model.
+    """
+    wanted = [{"provider": agent.get("provider") or "", "model": agent.get("model") or ""}]
+    wanted += list(agent.get("fallback") or [])
+    local_only = (agent.get("data_policy") or "redacted_only") == "local_only"
+    out: list[LlmCfg] = []
+    first_error: Optional[LlmError] = None
+    for entry in wanted:
+        try:
+            cfg = resolve_llm(scan_provider, scan_model, entry.get("provider") or None,
+                              entry.get("model") or None, session=session)
+            c = caps(cfg.provider)
+            if c["tool_use"] == "none":
+                raise LlmError(f"Provider '{cfg.provider}' does not support tool calling, which this "
+                               f"agent needs.")
+            if local_only and not c["local"]:
+                raise LlmError(f"Agent '{agent.get('name') or agent.get('id')}' is local_only, so it "
+                               f"cannot run on '{cfg.provider}'. Pick Ollama or a local endpoint.")
+        except LlmError as e:
+            first_error = first_error or e
+            continue
+        if not any(x.provider == cfg.provider and x.model == cfg.model for x in out):
+            out.append(cfg)
+    if not out:
+        raise first_error or LlmError("No LLM provider configured for this agent.")
+    return out
+
+
 # ── message translation ───────────────────────────────────────────────────────
 
 def _openai_image_part(b: dict) -> dict:
@@ -272,6 +339,19 @@ def _args(raw) -> dict:
         return {"_invalid_json": str(raw)[:200]}
 
 
+def _usage_event(tokens_in: Any, tokens_out: Any) -> Optional[dict]:
+    """A `usage` event, or None when the provider did not report any (PLAN.md 7.4, D4d).
+
+    Every vendor names these differently and some never send them at all, so this is the one place
+    that normalizes them. Counts are what the provider says they are — this never estimates.
+    """
+    try:
+        tin, tout = int(tokens_in or 0), int(tokens_out or 0)
+    except (TypeError, ValueError):
+        return None
+    return {"type": "usage", "in": tin, "out": tout} if (tin or tout) else None
+
+
 # ── stream parsers (pure: take SSE `data:` payload strings) ───────────────────
 
 async def parse_anthropic(data: AsyncIterator[str]) -> AsyncIterator[dict]:
@@ -316,12 +396,18 @@ async def parse_anthropic(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     if not saw_visible:
         _log.warning("claude stream produced no visible text/tool_use: stop_reason=%s block_types=%s usage=%s",
                      reason, sorted(block_types_seen), usage)
+    ev = _usage_event(usage.get("input_tokens"), usage.get("output_tokens"))
+    if ev:
+        yield ev
     yield {"type": "stop", "reason": reason}
 
 
 async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     calls: dict[int, dict] = {}
     reason = "stop"
+    usage: dict = {}
+    saw_visible = False
+    saw_reasoning = False
     async for d in data:
         if d.strip() == "[DONE]":
             break
@@ -329,9 +415,14 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
             ev = json.loads(d)
         except ValueError:
             continue
+        if isinstance(ev.get("usage"), dict):   # only sent when the server was asked for it
+            usage = ev["usage"]
         for ch in ev.get("choices", []):
             dl = ch.get("delta") or {}
+            if dl.get("reasoning") or dl.get("reasoning_content"):
+                saw_reasoning = True
             if dl.get("content"):
+                saw_visible = True
                 yield {"type": "text", "text": dl["content"]}
             for tc in dl.get("tool_calls") or []:
                 c = calls.setdefault(tc.get("index", 0), {"id": None, "name": "", "args": ""})
@@ -344,8 +435,14 @@ async def parse_openai(data: AsyncIterator[str]) -> AsyncIterator[dict]:
                 elif a:
                     c["args"] += a
             reason = ch.get("finish_reason") or reason
+    if not saw_visible and not calls:
+        _log.warning("openai stream produced no visible content/tool_calls: finish_reason=%s reasoning=%s usage=%s",
+                     reason, saw_reasoning, usage)
     for i, c in sorted(calls.items()):
         yield {"type": "tool_use", "id": c["id"] or f"call_{i}", "name": c["name"], "input": _args(c["args"])}
+    ev = _usage_event(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if ev:
+        yield ev
     yield {"type": "stop", "reason": "tool_use" if calls else reason}
 
 
@@ -353,6 +450,7 @@ async def parse_ollama(data: AsyncIterator[str]) -> AsyncIterator[dict]:
     """Native /api/chat stream: one JSON object per line; tool calls arrive whole (args as an object)."""
     calls: list[dict] = []
     reason = "stop"
+    usage: dict | None = None
     async for d in data:
         try:
             ev = json.loads(d)
@@ -369,8 +467,11 @@ async def parse_ollama(data: AsyncIterator[str]) -> AsyncIterator[dict]:
                           "input": _args(fn.get("arguments"))})
         if ev.get("done"):
             reason = ev.get("done_reason") or reason
+            usage = _usage_event(ev.get("prompt_eval_count"), ev.get("eval_count"))
     for c in calls:
         yield {"type": "tool_use", **c}
+    if usage:
+        yield usage
     yield {"type": "stop", "reason": "tool_use" if calls else reason}
 
 
@@ -536,6 +637,8 @@ async def chat_step(cfg: LlmCfg, system: str, messages: list[dict], tools: list[
         headers.update(cfg.headers or {})
         body = {"model": cfg.model, "stream": True, "max_tokens": settings.chat_max_output_tokens,
                 "messages": to_openai(system, messages), "tools": _tools_openai(tools)}
+        if cfg.provider in _USAGE_IN_STREAM:   # not for custom endpoints: an unknown field can 400 them
+            body["stream_options"] = {"include_usage": True}
         if not allow_tools:
             body["tool_choice"] = "none"
         parse = parse_openai

@@ -24,21 +24,35 @@ NET_RULES = {
                       "Send secrets in a header or request body over TLS, not in the URL, which is logged by "
                       "servers, proxies and browsers."),
 }
+DISCLAIMER = ("Dynamic analysis can show that behavior occurs. A verdict other than CONFIRMED is not proof that the "
+              "behavior cannot occur.")
 _SEV_CVSS = {"CRITICAL": 9.0, "HIGH": 7.5, "MEDIUM": 5.3, "LOW": 3.1}
 
 
-async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str, Any]]) -> int:
-    """Set DynVerdict, DynSessionId and DynEvidenceRef on the rule's rows. The latest session wins. Returns rows updated."""
+async def apply_verdicts(db_path: str, session_id: str, verdicts: list[dict[str, Any]],
+                         by_vuln: dict[str, dict[int, dict[str, Any]]] | None = None) -> int:
+    """Set DynVerdict, DynSessionId and DynEvidenceRef on the rule's rows. The latest session wins. Returns rows updated.
+    by_vuln: {rule_id: {row id: occurrence}} from occurrences.attribute; each row's ref then says whether its own
+    location ran, next to the rule's counts."""
     updated = 0
     async with aiosqlite.connect(db_path) as db:
         await _ensure_triage_columns(db)
         for v in verdicts:
-            ref = json.dumps({"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
-                              "confidence": v["confidence"], "reason": v["reason"]})
-            cur = await db.execute(
-                "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE RuleId=?",
-                (v["verdict"], session_id, ref, v["rule_id"]))
-            updated += cur.rowcount
+            base = {"session_id": session_id, "probe_id": v.get("probe_id"), "events": v["evidence"],
+                    "confidence": v["confidence"], "reason": v["reason"]}
+            per_row = (by_vuln or {}).get(v["rule_id"])
+            if not per_row:
+                cur = await db.execute(
+                    "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE RuleId=?",
+                    (v["verdict"], session_id, json.dumps(base), v["rule_id"]))
+                updated += cur.rowcount
+                continue
+            for row_id, occ in per_row.items():
+                ref = json.dumps(dict(base, occurrences=v["occurrences"], occurrence=occ))
+                cur = await db.execute(
+                    "UPDATE Vulnerabilities SET DynVerdict=?, DynSessionId=?, DynEvidenceRef=? WHERE id=? AND RuleId=?",
+                    (v["verdict"], session_id, ref, row_id, v["rule_id"]))
+                updated += cur.rowcount
         await db.commit()
     return updated
 
@@ -147,8 +161,22 @@ async def upsert_network_findings(db_path: str, executable: str, session_id: str
     return {"inserted": inserted, "refreshed": refreshed}
 
 
+def network_observations(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """{base rule: {flow_count, hosts}} for the candidates that become DYN-NET findings (INFO is context only)."""
+    out: dict[str, dict[str, Any]] = {}
+    for c in candidates:
+        spec = NET_RULES.get(c["kind"])
+        if spec is None or c["severity"] == "INFO":
+            continue
+        o = out.setdefault(spec[0].removeprefix("DYN-"), {"flow_count": 0, "hosts": set()})
+        o["flow_count"] += c.get("flow_count", len(c["evidence_flow_ids"]))
+        o["hosts"].update(c["hosts"])
+    return {r: {"flow_count": o["flow_count"], "hosts": sorted(o["hosts"])} for r, o in out.items()}
+
+
 def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[str, Any]],
-                  candidates: list[dict[str, Any]], counts: dict[str, int]) -> Path:
+                  candidates: list[dict[str, Any]], counts: dict[str, int],
+                  agents: list[dict[str, Any]] | None = None) -> Path:
     """dynamic_summary.json is what ReportRenderer reads. Only counts and masked evidence go in; no flow bodies."""
     data = {
         "schema_version": 1,
@@ -156,18 +184,27 @@ def write_summary(scan_dir: Path, session: dict[str, Any], verdicts: list[dict[s
                     "mode": session.get("mode"), "state": session.get("state"),
                     "started_at": session.get("started_at"), "finished_at": session.get("finished_at"),
                     "probes": [p.get("id") for p in session.get("probes") or []],
+                    "static_engine": session.get("static_engine"),
                     "consent": {"statement_version": (session.get("consent") or {}).get("statement_version"),
                                 "actor": (session.get("consent") or {}).get("actor"),
-                                "ts": (session.get("consent") or {}).get("ts")}},
+                                "ts": (session.get("consent") or {}).get("ts"),
+                                "scope_note": (session.get("consent") or {}).get("scope_note") or None}},
         "verdict_counts": counts,
         "verdicts": [{"rule_id": v["rule_id"], "verdict": v["verdict"], "confidence": v["confidence"],
-                      "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"]}
+                      "probe_id": v.get("probe_id"), "evidence_events": v["evidence"], "reason": v["reason"],
+                      "occurrences": v.get("occurrences")}
                      for v in verdicts],
         "network": [{"kind": c["kind"], "severity": c["severity"], "title": c["title"], "hosts": c["hosts"],
                      "params": c["params"], "summary": c["summary"], "cwe": c["cwe"]} for c in candidates],
-        "disclaimer": "Dynamic analysis can show that behavior occurs. A verdict other than CONFIRMED is not proof "
-                      "that the behavior cannot occur.",
+        # Which AI agent acted, on which vendor, and what it cost (PLAN.md 7.4's egress record).
+        # Empty for a session no agent touched, and then the report renders no agent appendix.
+        "agents": agents or [],
+        "disclaimer": DISCLAIMER,
     }
+    return save_summary(scan_dir, data)
+
+
+def save_summary(scan_dir: Path, data: dict[str, Any]) -> Path:
     path = scan_dir / "dynamic_summary.json"
     tmp = scan_dir / "dynamic_summary.json.tmp"
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")

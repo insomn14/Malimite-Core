@@ -579,6 +579,26 @@ class HtmlReporterTest {
         assertEquals(HtmlReporter.buildReportJson(report).toString(), data.toString());
     }
 
+    @Test void agentAppendixIsPassedThroughForTheReportToRender(@TempDir Path tmp) throws Exception {
+        // D4d + D3 polish: which AI agent acted, on which vendor, fallback/blocked counts, egress, and report options.
+        Files.writeString(tmp.resolve("dynamic_summary.json"),
+                "{\"schema_version\":1,\"session\":{\"session_id\":\"s1\"},\"verdicts\":[],\"network\":[],"
+                + "\"agents\":[{\"agent_id\":\"traffic-analyst\",\"name\":\"Traffic Analyst\","
+                + "\"provider\":\"ollama\",\"model\":\"llama3.1\",\"allowed\":4,\"asked\":1,\"denied\":2,"
+                + "\"fallback_used\":1,\"tokens_in\":1800,\"tokens_out\":220,\"role_hash\":\"abc123\"}],"
+                + "\"egress\":[{\"provider\":\"ollama\",\"model\":\"llama3.1\",\"agents\":[\"Traffic Analyst\"],\"local_only\":true}],"
+                + "\"report_options\":{\"include_dynamic\":true,\"default_lang\":\"en\"},\"disclaimer\":\"x\"}");
+        JSONObject dyn = renderedData(reportWithFindings(), tmp).getJSONObject("dynamic");
+        JSONArray agents = dyn.getJSONArray("agents");
+        assertEquals(1, agents.length());
+        assertEquals("Traffic Analyst", agents.getJSONObject(0).getString("name"));
+        assertEquals("ollama", agents.getJSONObject(0).getString("provider"));
+        assertEquals(1800, agents.getJSONObject(0).getInt("tokens_in"));
+        assertEquals(1, agents.getJSONObject(0).getInt("fallback_used"));
+        assertEquals(1, dyn.getJSONArray("egress").length());
+        assertEquals("en", dyn.getJSONObject("report_options").getString("default_lang"));
+    }
+
     @Test void unreadableOrWrongVersionSummaryIsIgnored(@TempDir Path tmp) throws Exception {
         Files.writeString(tmp.resolve("dynamic_summary.json"), "{not json");
         assertFalse(renderedData(reportWithFindings(), tmp).has("dynamic"));
@@ -610,6 +630,101 @@ class HtmlReporterTest {
         JSONObject f = renderedData(reportWithFindings(net), tmp).getJSONArray("findings").getJSONObject(0);
         assertEquals("DYNAMIC", f.getString("source"));
         assertEquals("CONFIRMED", f.getJSONObject("dynamic").getString("verdict"));
+    }
+
+    @Test void reviewerOverrideIsTheVerdictAndKeepsTheSessionVerdict(@TempDir Path tmp) throws Exception {
+        String ov = "{\"verdict\":\"REFUTED\",\"reason\":\"unused SDK path\",\"actor\":\"api-key\",\"at\":5}";
+        writeSummary(tmp, "[{\"rule_id\":\"MASTG-TEST-0221\",\"verdict\":\"REFUTED\",\"session_verdict\":\"CONFIRMED\","
+                + "\"confidence\":\"HIGH\",\"reason\":\"1 event(s) matched\",\"override\":" + ov + "},"
+                + "{\"rule_id\":\"MASTG-TEST-0232\",\"verdict\":\"NOT_REPRODUCED\",\"session_verdict\":null,"
+                + "\"confidence\":\"\",\"reason\":\"\",\"override\":" + ov.replace("REFUTED", "NOT_REPRODUCED") + "}]");
+        var stat = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        var dyn = finding(2L, "DYN-MASTG-TEST-0232", "ECB", "CRYPTO", "MEDIUM", 5.3, "app", "a", "dynamic session s1");
+        JSONArray findings = renderedData(reportWithFindings(stat, dyn), tmp).getJSONArray("findings");
+        for (int i = 0; i < findings.length(); i++) {
+            JSONObject d = findings.getJSONObject(i).getJSONObject("dynamic");
+            if ("MASTG-TEST-0221".equals(findings.getJSONObject(i).getString("rule"))) {
+                assertEquals("REFUTED", d.getString("verdict"));
+                assertEquals("CONFIRMED", d.getString("session_verdict"));
+                assertEquals("unused SDK path", d.getJSONObject("override").getString("reason"));
+            } else {
+                assertEquals("NOT_REPRODUCED", d.getString("verdict"), "the override replaces a DYN- finding's CONFIRMED");
+                assertFalse(d.has("session_verdict"));
+            }
+        }
+        String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(t.contains("ovBy:[\"Diubah oleh peninjau\",\"Overridden by reviewer\"]"));
+        assertTrue(t.contains("${ovl(f.dynamic)}") && t.contains("${ovl(v)}"), "shown per finding and in the section");
+    }
+
+    @Test void aReviewerReasonCannotCloseTheDataScript(@TempDir Path tmp) throws Exception {
+        // The first field in the report a person types: it must stay data inside the embedded JSON.
+        String evil = "</script><img src=x onerror=alert(1)>";
+        writeSummary(tmp, "[{\"rule_id\":\"MASTG-TEST-0221\",\"verdict\":\"REFUTED\",\"session_verdict\":\"CONFIRMED\","
+                + "\"confidence\":\"HIGH\",\"reason\":\"r\",\"override\":{\"verdict\":\"REFUTED\",\"reason\":\""
+                + evil.replace("\"", "\\\"") + "\",\"actor\":\"api-key\",\"at\":5}}]");
+        var stat = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        String html = Files.readString(HtmlReporter.generate(reportWithFindings(stat), tmp));
+        assertFalse(html.contains(evil), "the raw reason must not appear in the page");
+        assertEquals(evil, renderedData(reportWithFindings(stat), tmp).getJSONArray("findings").getJSONObject(0)
+                .getJSONObject("dynamic").getJSONObject("override").getString("reason"), "but it survives as data");
+    }
+
+    private static void writeEvidenceSummary(Path dir, String note) throws Exception {
+        org.json.JSONObject flow = new org.json.JSONObject().put("method", "POST").put("scheme", "http")
+                .put("host", "api.example.com").put("path", "/login").put("status", 200).put("cleartext", true);
+        org.json.JSONObject mark = new org.json.JSONObject().put("rule_id", "NET-CLEARTEXT").put("flow_id", "f1")
+                .put("session_id", "s1").put("note", note).put("actor", "api-key").put("at", 1700000000).put("flow", flow);
+        org.json.JSONObject gone = new org.json.JSONObject().put("rule_id", "MASTG-TEST-0221").put("flow_id", "f9")
+                .put("session_id", "s1").put("note", "").put("actor", "alice").put("at", 5).put("flow", org.json.JSONObject.NULL);
+        Files.writeString(dir.resolve("dynamic_summary.json"), new org.json.JSONObject().put("schema_version", 1)
+                .put("verdicts", new JSONArray()).put("evidence", new org.json.JSONObject()
+                        .put("NET-CLEARTEXT", new JSONArray().put(mark)).put("MASTG-TEST-0221", new JSONArray().put(gone)))
+                .toString());
+    }
+
+    @Test void markedEvidenceIsListedOnItsFindingAndADynRuleReadsItsBaseRule(@TempDir Path tmp) throws Exception {
+        writeEvidenceSummary(tmp, "token in body");
+        var net = finding(3L, "DYN-NET-CLEARTEXT", "Cleartext", "NETWORK", "MEDIUM", 5.3, "host", "api.example.com", "s");
+        var stat = finding(1L, "MASTG-TEST-0221", "Weak cipher", "CRYPTO", "HIGH", 7.0, "CLASS", "a.B", "a.B");
+        var other = finding(2L, "MASTG-TEST-0999", "Other", "CRYPTO", "LOW", 2.0, "CLASS", "a.C", "a.C");
+        JSONArray findings = renderedData(reportWithFindings(net, stat, other), tmp).getJSONArray("findings");
+        for (int i = 0; i < findings.length(); i++) {
+            JSONObject f = findings.getJSONObject(i);
+            switch (f.getString("rule")) {
+                case "DYN-NET-CLEARTEXT" -> {
+                    JSONObject e = f.getJSONArray("dynamic_evidence").getJSONObject(0);
+                    assertEquals("POST", e.getString("method"));
+                    assertEquals("http://api.example.com/login", e.getString("url"));
+                    assertEquals(200, e.getInt("status"));
+                    assertEquals("token in body", e.getString("note"));
+                    assertEquals("api-key", e.getString("actor"));
+                    assertEquals(1700000000, e.getLong("at"));
+                    assertEquals("CONFIRMED", f.getJSONObject("dynamic").getString("verdict"), "evidence leaves the verdict alone");
+                }
+                case "MASTG-TEST-0221" -> {
+                    JSONObject e = f.getJSONArray("dynamic_evidence").getJSONObject(0);
+                    assertEquals("f9", e.getString("flow_id"));
+                    assertFalse(e.has("url"), "a mark whose flow row is gone has no URL");
+                    assertFalse(f.has("dynamic"), "evidence alone is not a verdict");
+                }
+                default -> assertFalse(f.has("dynamic_evidence"));
+            }
+        }
+        String t = new String(HtmlReporter.class.getResourceAsStream("/report-template/va-report-android.html").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(t.contains("${evl(f.dynamic_evidence)}"), "the template lists them per finding");
+    }
+
+    @Test void anEvidenceNoteCannotCloseTheDataScript(@TempDir Path tmp) throws Exception {
+        String evil = "</script><img src=x onerror=alert(1)>";
+        writeEvidenceSummary(tmp, evil);
+        var net = finding(3L, "DYN-NET-CLEARTEXT", "Cleartext", "NETWORK", "MEDIUM", 5.3, "host", "api.example.com", "s");
+        String html = Files.readString(HtmlReporter.generate(reportWithFindings(net), tmp));
+        assertFalse(html.contains(evil), "the raw note must not appear in the page");
+        assertEquals(evil, renderedData(reportWithFindings(net), tmp).getJSONArray("findings").getJSONObject(0)
+                .getJSONArray("dynamic_evidence").getJSONObject(0).getString("note"), "but it survives as data");
     }
 
     @Test void androidTemplateRendersTheDynamicSectionOnlyFromData() throws Exception {
